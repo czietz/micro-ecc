@@ -36,12 +36,14 @@
         #define uECC_PLATFORM uECC_riscv64
     #elif defined(__riscv) && (__riscv_xlen == 32) /* 32-bit RISC-V (RV32IM asm when __riscv_mul && !__riscv_32e) */
         #define uECC_PLATFORM uECC_riscv32
+    #elif defined(__mc68000__)
+        #define uECC_PLATFORM uECC_m68k
     #else
         #define uECC_PLATFORM uECC_arch_other
     #endif
 #endif
 
-#if (uECC_PLATFORM < uECC_arch_other) || (uECC_PLATFORM > uECC_riscv64)
+#if (uECC_PLATFORM < uECC_arch_other) || (uECC_PLATFORM > uECC_m68k)
     #error "Unsupported value for uECC_PLATFORM"
 #endif
 

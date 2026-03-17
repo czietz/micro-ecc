@@ -607,6 +607,10 @@ static const void *uECC_comb_subtable(const void *base,
     #include "asm_riscv64.inc"
 #endif
 
+#if (uECC_PLATFORM == uECC_m68k)
+    #include "asm_m68k.inc"
+#endif
+
 #if (uECC_PLATFORM == uECC_x86_64) && uECC_HAVE_GNU_ASM && (uECC_WORD_SIZE == 8) && \
     (uECC_X64_ASM || uECC_X25519_X64_ASM || uECC_X64_SAFEGCD62 || \
      uECC_X64_DESKTOP_TABLES || uECC_USE_X64_P256_POINT_ASM || \
