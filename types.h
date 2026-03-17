@@ -18,6 +18,8 @@
         #define uECC_PLATFORM uECC_x86
     #elif defined(__amd64__) || defined(_M_X64)
         #define uECC_PLATFORM uECC_x86_64
+    #elif defined(__mc68000__)
+        #define uECC_PLATFORM uECC_m68k
     #else
         #define uECC_PLATFORM uECC_arch_other
     #endif
