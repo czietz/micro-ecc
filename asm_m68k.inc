@@ -9,13 +9,15 @@
 #define asm_mult 1
 
 /*
- * The 68000 and 68010 don't have a 32 bit x 32 bit = 64 bit multiply. The
+ * The 68000/010/060 CPUs don't have a 32 bit x 32 bit = 64 bit multiply. The
  * compiler uses a library call that performs a full 64 bit x 64 bit multiply,
  * which is wasteful. multWord2Dword implements the 32 bit x 32 bit = 64 bit multiply.
  */
 
-#if (uECC_WORD_SIZE == 4) && defined(__mc68000__) && !defined(__mc68020__) && \
-    !defined(__mc68030__) && !defined(__mc68040__) && !defined(__mc68060__)
+#if (uECC_WORD_SIZE == 4) && \
+    ( defined(__mc68060__) || (!defined(__mc68020__) && \
+     !defined(__mc68030__) &&  !defined(__mc68040__)))
+/* when building for 68060 or not building for 68020-040 */
 static inline uECC_dword_t multWord2Dword(uECC_word_t a, uECC_word_t b)
 {
     uECC_dword_t result;
@@ -52,7 +54,7 @@ static inline uECC_dword_t multWord2Dword(uECC_word_t a, uECC_word_t b)
     return result;
 }
 #else
-/* On 68020+ there is a 32 bit x 32 bit multiply. Let the compiler use it. */
+/* On 68020-040 there is a 32 bit x 32 bit multiply. Let the compiler use it. */
 #define multWord2Dword(a,b) (uECC_dword_t)a * b;
 #endif
 
