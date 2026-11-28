@@ -6,7 +6,11 @@
 #include <stdint.h>
 #include "uECC.h"
 
-#ifdef __GNUC__
+#if defined(__rg_cc__)
+/* Reservoir Gods cc */
+#include <osbind.h>
+#define SuperToUser(x) Super((void*)x)
+#elif defined(__GNUC__)
 #include <osbind.h>
 #else
 /* VBCC etc. */
