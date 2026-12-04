@@ -29,7 +29,7 @@ uECC_INLINE uECC_MAYBE_UNUSED uint64_t x64_pt_is_zero_mask(uint64_t v) {
    fused double_jacobian & jacobian_madd
    ============================================================================ */
 
-#if uECC_USE_P256_MONT
+#if uECC_USE_P256_MONT && !uECC_USE_X64_P256_POINT_ASM
 
 /* p256 = {0xFFFFFFFFFFFFFFFF, 0x00000000FFFFFFFF, 0, 0xFFFFFFFF00000001}
    2^256 - p256 = {1, 0xFFFFFFFF00000000, 0xFFFFFFFFFFFFFFFF, 0x00000000FFFFFFFE} */

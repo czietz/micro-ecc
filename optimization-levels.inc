@@ -1280,12 +1280,22 @@
          uECC_HAVE_GNU_ASM && (uECC_OPTIMIZATION_LEVEL >= 1))
 #endif
 
+/* uECC_X64_P256_POINT_ASM - Enables all-ASM register-resident x86-64 secp256r1 point
+   operations and single-dispatch fused scalar-multiplication/verify loops (BMI2+ADX
+   and baseline x86-64). Default: 0 (opt-in until Pareto sweep). */
+#ifndef uECC_X64_P256_POINT_ASM
+    #define uECC_X64_P256_POINT_ASM 0
+#endif
+#define uECC_USE_X64_P256_POINT_ASM \
+    (uECC_X64_P256_POINT_ASM && uECC_USE_P256_MONT)
+
 /* uECC_X64_RUNTIME_DISPATCH - Enables one-time CPUID/XGETBV dispatch on x86-64 (GCC >= 6
    or Clang) so portable binaries automatically select BMI2+ADX, AVX2, AVX-512 IFMA, and
    SHA-NI kernels at runtime. Default: L2+ when x86-64 GNU assembly is enabled. */
 #ifndef uECC_X64_RUNTIME_DISPATCH
     #if (uECC_PLATFORM == uECC_x86_64) && (uECC_WORD_SIZE == 8) && uECC_HAVE_GNU_ASM && \
-        (uECC_OPTIMIZATION_LEVEL >= 2) && (uECC_X64_ASM || uECC_X25519_X64_ASM) && \
+        (uECC_OPTIMIZATION_LEVEL >= 2) && \
+        (uECC_X64_ASM || uECC_X25519_X64_ASM || uECC_USE_X64_P256_POINT_ASM) && \
         (defined(__clang__) || (defined(__GNUC__) && (__GNUC__ >= 6)))
         #define uECC_X64_RUNTIME_DISPATCH 1
     #else
@@ -1356,6 +1366,14 @@
     ((uECC_PLATFORM != uECC_x86_64) || (uECC_WORD_SIZE != 8) || \
      !uECC_HAVE_GNU_ASM || (uECC_OPTIMIZATION_LEVEL == 0))
     #error "uECC_X64_ASM=1 requires x86-64 with uECC_WORD_SIZE=8, GNU inline asm, and optimization level >= 1"
+#endif
+#if (uECC_X64_P256_POINT_ASM < 0) || (uECC_X64_P256_POINT_ASM > 1)
+    #error "uECC_X64_P256_POINT_ASM must be 0 or 1"
+#endif
+#if uECC_X64_P256_POINT_ASM && \
+    ((uECC_PLATFORM != uECC_x86_64) || (uECC_WORD_SIZE != 8) || \
+     !uECC_HAVE_GNU_ASM || (uECC_OPTIMIZATION_LEVEL == 0))
+    #error "uECC_X64_P256_POINT_ASM=1 requires x86-64 with uECC_WORD_SIZE=8, GNU inline asm, and optimization level >= 1"
 #endif
 #if uECC_X25519_X64_ASM && \
     ((uECC_PLATFORM != uECC_x86_64) || (uECC_WORD_SIZE != 8) || \
