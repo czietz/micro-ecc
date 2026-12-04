@@ -13,7 +13,8 @@ Math (w-tooth, T-table signed comb):
   where m_{r-1} = (m >> (r-1)) & 1.
   Table t (t = 1 .. T-1) stores 2^(t * d / T) * C[m].
   secp256r1 and Brainpool curves emit Montgomery-form tables when uECC_USE_P256_MONT /
-  uECC_USE_BRAINPOOL_MONT is active.
+  uECC_USE_BRAINPOOL_MONT is active (and RFC 5639 a=-3 twisted Montgomery form for
+  Brainpool when uECC_USE_BRAINPOOL_TWIST is active).
 """
 import random, sys
 
@@ -155,6 +156,12 @@ def simulate(k_orig, n, p, a, d, teeth, tbls):
             R = ec_add(R, Q, p, a)
     return ec_neg(R, p) if even else R
 
+# RFC 5639 §3.4 twisting factors Z (a * Z^4 == -3 mod p, matching brainpoolP256t1 / brainpoolP384t1).
+BRAINPOOL_TWIST_Z = {
+    "brainpoolP256r1": 0x3E2D4BD9597B58639AE7AA669CAB9837CF5CF20A2C852D10F655668DFC150EF0,
+    "brainpoolP384r1": 0x41DFE8DD399331F7166A66076734A89CD0D2BCDB7D068E44E1F378F41ECBAE97D2D63DBC87BCCDDCCC5DA39E8589291C,
+}
+
 CONFIGS = [(4, 1), (4, 2), (4, 4), (5, 1), (5, 2), (5, 4)]
 
 def main():
@@ -206,12 +213,24 @@ def main():
                 lines.append("#endif /* uECC_USE_P256_MONT */")
             elif name.startswith("brainpool"):
                 R = 1 << (nbytes * 8)
+                Z = BRAINPOOL_TWIST_Z[name]
+                z2 = (Z * Z) % p
+                z3 = (z2 * Z) % p
+                bt = (b * pow(Z, 6, p)) % p
+                assert (a * pow(Z, 4, p)) % p == p - 3
+                for tb in tbls:
+                    for (x, y) in tb:
+                        xt, yt = (x * z2) % p, (y * z3) % p
+                        assert (yt * yt - (xt * xt * xt - 3 * xt + bt)) % p == 0
+                mt_twist = [[((x * z2 * R) % p, (y * z3 * R) % p) for (x, y) in tb] for tb in tbls]
                 mt = [[((x * R) % p, (y * R) % p) for (x, y) in tb] for tb in tbls]
-                lines.append("#if uECC_USE_BRAINPOOL_MONT")
+                lines.append("#if uECC_USE_BRAINPOOL_TWIST")
+                emit(mt_twist)
+                lines.append("#elif uECC_USE_BRAINPOOL_MONT")
                 emit(mt)
                 lines.append("#else")
                 emit(tbls)
-                lines.append("#endif /* uECC_USE_BRAINPOOL_MONT */")
+                lines.append("#endif /* uECC_USE_BRAINPOOL_TWIST / uECC_USE_BRAINPOOL_MONT */")
             else:
                 emit(tbls)
             lines.append(f"#endif /* teeth {teeth}, tables {tables} */")

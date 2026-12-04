@@ -237,7 +237,7 @@ enum {
     #define uECC_IS_SECP384R1(curve) 0
 #endif
 
-#if uECC_SUPPORTS_BRAINPOOL && !uECC_SUPPORTS_A_MINUS_3 && !uECC_SUPPORTS_secp256k1
+#if uECC_SUPPORTS_BRAINPOOL && !uECC_SUPPORTS_NIST_A_MINUS_3 && !uECC_SUPPORTS_secp256k1
     #define uECC_IS_BRAINPOOL(curve) 1
 #elif uECC_SUPPORTS_BRAINPOOL
     #define uECC_IS_BRAINPOOL(curve) ((curve)->curve_id >= uECC_CURVE_ID_BRAINPOOL_P256R1)
@@ -272,13 +272,16 @@ struct uECC_Curve_t {
     const uECC_word_t *n_inv; /* 1 / n mod 2^(uECC_WORD_BITS * num_n_words) */
 #endif
 #if uECC_SUPPORTS_BRAINPOOL
-    const uECC_word_t *a_coeff; /* Curve parameter a (Montgomery form when uECC_USE_BRAINPOOL_MONT). */
+    const uECC_word_t *a_coeff; /* Curve parameter a (Montgomery when uECC_USE_BRAINPOOL_MONT && !uECC_USE_BRAINPOOL_TWIST). */
 #endif
 #if uECC_USE_BRAINPOOL_MONT
     const uECC_word_t *mont_one; /* R mod p */
     const uECC_word_t *mont_r2;  /* R^2 mod p */
-    const uECC_word_t *mont_G;   /* (G_x * R, G_y * R) mod p */
+    const uECC_word_t *mont_G;   /* (G_x * R, G_y * R) mod p (twisted when uECC_USE_BRAINPOOL_TWIST) */
     uECC_mont_inv_t mont_m0inv;  /* -p^-1 mod 2^W (0 if non-Montgomery or specialized p256) */
+#if uECC_USE_BRAINPOOL_TWIST
+    const uECC_word_t *mont_twist; /* [R^2*Z^2, R^2*Z^3, Z^-2, Z^-3] mod p (0 if untwisted) */
+#endif
 #endif
 };
 
@@ -2411,7 +2414,7 @@ static void hamburg_tangent_num(uECC_word_t *out,
     hamburg_sqr_cold(scratch, xP, curve);                 /* scratch = xP^2 */
     uECC_vli_modAdd(out, scratch, scratch, p, num_words); /* out = 2 * xP^2 */
     uECC_vli_modAdd(out, out, scratch, p, num_words);     /* out = 3 * xP^2 */
-#if uECC_SUPPORTS_BRAINPOOL
+#if uECC_SUPPORTS_GENERIC_A
     if (uECC_IS_BRAINPOOL(curve)) {
 #if (uECC_PLATFORM == uECC_avr) || (uECC_PLATFORM == uECC_pic18)
         mont_load_const(scratch, curve->a_coeff, num_words);
@@ -2542,11 +2545,11 @@ static void EccPoint_mult(uECC_word_t * result,
             hamburg_sqr_cold(t2, M, curve);               /* t2 = M^2 */
             uECC_vli_modSub(t2, t2, X[0], p, num_words);  /* t2 = M^2 - X0 */
             uECC_vli_modSub(X[1], t2, X[1], p, num_words); /* X[1] = C = M^2 - X0 - X1 */
-            vli_field_to_internal(t1, point, curve);      /* t1 = xP */
+            vli_field_x_to_internal(t1, point, curve);    /* t1 = xP */
             hamburg_mul_cold(YP, YP, t1, curve);          /* YP = xP * YP */
             hamburg_mod_mul3(YP, YP, t1, p, num_words);   /* YP = D_norm = 3 * xP * YP */
         }
-        vli_field_to_internal(t2, point + num_words, curve); /* t2 = yP */
+        vli_field_y_to_internal(t2, point + num_words, curve); /* t2 = yP */
         uECC_vli_modAdd(t2, t2, t2, p, num_words);        /* t2 = 2 * yP */
         hamburg_mul_cold(x_is_zero ? YP : X[1], x_is_zero ? t1 : X[1], t2, curve);
     }
@@ -2555,10 +2558,10 @@ static void EccPoint_mult(uECC_word_t * result,
     hamburg_sqr_cold(t2, M, curve);                       /* t2 = M^2 */
     uECC_vli_modSub(t2, t2, X[0], p, num_words);          /* t2 = M^2 - X0 */
     uECC_vli_modSub(X[1], t2, X[1], p, num_words);        /* X[1] = C = M^2 - X0 - X1 */
-    vli_field_to_internal(t1, point, curve);              /* t1 = xP */
+    vli_field_x_to_internal(t1, point, curve);            /* t1 = xP */
     hamburg_mul_cold(YP, YP, t1, curve);                  /* YP = xP * YP */
     hamburg_mod_mul3(YP, YP, t1, p, num_words);           /* YP = D_norm = 3 * xP * YP */
-    vli_field_to_internal(t2, point + num_words, curve);  /* t2 = yP */
+    vli_field_y_to_internal(t2, point + num_words, curve); /* t2 = yP */
     uECC_vli_modAdd(t2, t2, t2, p, num_words);            /* t2 = 2 * yP */
     hamburg_mul_cold(X[1], X[1], t2, curve);              /* X[1] = num_norm = 2 * yP * C */
 #endif
@@ -2583,7 +2586,7 @@ static void EccPoint_mult(uECC_word_t * result,
         vli_field_inv(YP, curve);                         /* YP = 1 / denom (never 0) */
         hamburg_mul_cold(YP, X[1], YP, curve);            /* YP = invZ (or 1 / (2*yP)) */
 
-        vli_field_to_internal(X[1], point, curve);        /* X[1] = xP */
+        vli_field_x_to_internal(X[1], point, curve);      /* X[1] = xP */
         hamburg_tangent_num(t1, X[1], t2, curve);         /* t1 = 3*xP^2 + a */
         hamburg_ct_cmov(M, t1, is_m2P, num_words);        /* M = is_m2P ? (3*xP^2 + a) : M */
         hamburg_mul_cold(M, M, YP, curve);                /* M = m = M/Z (or m0 for -2P) */
@@ -2597,7 +2600,7 @@ static void EccPoint_mult(uECC_word_t * result,
         hamburg_ct_and(t1, clear_dx_mask, num_words);     /* 0 for +P, -P, O */
 
         uECC_vli_modAdd(X[0], X[1], t1, p, num_words);    /* X[0] = xQ = xP + dx */
-        vli_field_to_internal(X[1], point + num_words, curve); /* X[1] = yP */
+        vli_field_y_to_internal(X[1], point + num_words, curve); /* X[1] = yP */
         hamburg_mul_cold(t2, M, t1, curve);               /* t2 = m * dx */
         uECC_vli_modAdd(t2, t2, X[1], p, num_words);      /* t2 = yQ = yP + m * dx */
         uECC_vli_clear(t1, num_words);
@@ -2783,11 +2786,23 @@ static void EccPoint_mult(uECC_word_t * result,
     XYcZ_add(x1, y1, x0, y0, sub, curve);
 #if uECC_PTR_SWAP
     apply_z(Rx[0], Ry[0], z, curve);
+#if uECC_USE_BRAINPOOL_TWIST
+    /* z = X_b*y_P / (x_P*Y_b*(X_1-X_0)) = 1/(Z_iso*Z_final), so apply_z() already
+       cancelled the RFC 5639 twist factor and produced untwisted Montgomery coordinates. */
+    vli_field_from_internal(result, Rx[0], curve);
+    vli_field_from_internal(result + num_words, Ry[0], curve);
+#else
     vli_field_point_from_internal(result, Rx[0], Ry[0], curve);
+#endif
 #else
     ct_cswap(R0, R1, b, point_words);
     apply_z(x0, y0, z, curve);
+#if uECC_USE_BRAINPOOL_TWIST
+    vli_field_from_internal(result, x0, curve);
+    vli_field_from_internal(result + num_words, y0, curve);
+#else
     vli_field_point_from_internal(result, x0, y0, curve);
+#endif
 #endif
 }
 #endif /* uECC_HAMBURG_COZ */
@@ -4596,19 +4611,19 @@ uECC_MAYBE_UNUSED static void curve_x_side_loaded(uECC_word_t *result,
     {
         vli_field_mult(result, x, x, curve);     /* result = x^2 */
 #endif
-#if uECC_SUPPORTS_BRAINPOOL || uECC_SUPPORTS_A_MINUS_3
+#if uECC_SUPPORTS_BRAINPOOL || uECC_SUPPORTS_NIST_A_MINUS_3
         {
             uECC_word_t a_val[uECC_MAX_WORDS];
 #if uECC_SUPPORTS_BRAINPOOL
             if (uECC_IS_BRAINPOOL(curve)) {
                 mont_load_const(a_val, curve->a_coeff, num_words);
-#if uECC_USE_BRAINPOOL_MONT
+#if uECC_USE_BRAINPOOL_MONT && !uECC_USE_BRAINPOOL_TWIST
                 vli_field_from_mont(a_val, curve);
 #endif
                 uECC_vli_modAdd(result, result, a_val, curve->p, num_words);
             } else
 #endif
-#if uECC_SUPPORTS_A_MINUS_3
+#if uECC_SUPPORTS_NIST_A_MINUS_3
             if (!uECC_IS_SECP256K1(curve)) {
                 uECC_vli_clear(a_val, num_words);
                 a_val[0] = 3;
@@ -7272,7 +7287,7 @@ static int verify_check_jacobian(uECC_word_t *X,
     }
     vli_field_square(z2, Z, curve);
     vli_field_mult(t, z2, r, curve); /* Montgomery curves: (Z^2 * R) * r / R = r * Z^2 */
-    vli_field_from_mont(X, curve);
+    vli_field_x_from_mont(X, curve); /* Twisted Brainpool: (x'*Z^2*R) * Z_iso^-2 / R = x*Z^2 */
     if (uECC_vli_equal(t, X, nw)) {
         return 1;
     }
@@ -7301,7 +7316,7 @@ uECC_INLINE int verify_finish(uECC_word_t *rx,
     }
     vli_field_inv_pub(z, curve); /* Z = 1/Z */
     apply_z(rx, scratch_y, z, curve);
-    vli_field_from_mont(rx, curve);
+    vli_field_x_from_mont(rx, curve);
 
     /* v = x1 (mod n) */
     if (uECC_vli_cmp_unsafe(curve->n, rx, num_n_words) != 1) {
@@ -7432,8 +7447,8 @@ int uECC_recover_public_key(const uint8_t *message_hash,
 
     vli_field_inv_pub(z, curve);
     apply_z(rx, ry, z, curve);
-    vli_field_from_mont(rx, curve);
-    vli_field_from_mont(ry, curve);
+    vli_field_x_from_mont(rx, curve);
+    vli_field_y_from_mont(ry, curve);
     uECC_vli_nativeToBytes(public_key, uECC_CURVE_NUM_BYTES(curve), rx);
     uECC_vli_nativeToBytes(public_key + uECC_CURVE_NUM_BYTES(curve), uECC_CURVE_NUM_BYTES(curve), ry);
     return 1;
@@ -7596,8 +7611,8 @@ void uECC_point_mult(uECC_word_t *result,
 #endif
 #if uECC_USE_MONT
     if (uECC_IS_MONT_CURVE(curve)) {
-        mont_to_domain(result, point, curve);
-        mont_to_domain(result + uECC_CURVE_NUM_WORDS(curve), point + uECC_CURVE_NUM_WORDS(curve), curve);
+        mont_x_to_domain(result, point, curve);
+        mont_y_to_domain(result + uECC_CURVE_NUM_WORDS(curve), point + uECC_CURVE_NUM_WORDS(curve), curve);
         EccPoint_mult_windowed(result, result, scalar, initial_Z, curve);
         return;
     }

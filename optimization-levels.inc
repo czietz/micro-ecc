@@ -14,12 +14,10 @@
 #define uECC_NUM_CURVES (uECC_NUM_WEIERSTRASS_CURVES + (uECC_SUPPORTS_x25519 != 0) + (uECC_SUPPORTS_ed25519 != 0))
 #define uECC_MULTI_CURVE (uECC_NUM_WEIERSTRASS_CURVES > 1)
 #define uECC_SINGLE_CURVE (uECC_HAS_WEIERSTRASS && !uECC_MULTI_CURVE)
-#define uECC_SUPPORTS_A_MINUS_3 \
+#define uECC_SUPPORTS_NIST_A_MINUS_3 \
     ((uECC_SUPPORTS_secp160r1 != 0) || (uECC_SUPPORTS_secp192r1 != 0) || \
      (uECC_SUPPORTS_secp224r1 != 0) || (uECC_SUPPORTS_secp256r1 != 0) || \
      (uECC_SUPPORTS_secp384r1 != 0))
-#define uECC_NUM_DBL_VARIANTS \
-    (uECC_SUPPORTS_A_MINUS_3 + (uECC_SUPPORTS_secp256k1 != 0) + uECC_SUPPORTS_BRAINPOOL)
 #define uECC_ONLY_CURVE25519 (uECC_SUPPORTS_CURVE25519 && !uECC_HAS_WEIERSTRASS)
 #define uECC_ONLY_X25519 ((uECC_SUPPORTS_x25519 != 0) && !uECC_HAS_WEIERSTRASS && !(uECC_SUPPORTS_ed25519 != 0))
 
@@ -41,6 +39,28 @@
 #if !uECC_SUPPORTS_ECDSA && uECC_SUPPORT_NORMALIZE_SIGNATURE
     #error "uECC_SUPPORT_NORMALIZE_SIGNATURE=1 requires uECC_SUPPORTS_ECDSA=1"
 #endif
+
+/* uECC_BRAINPOOL_TWIST - If nonzero (and Brainpool curves run in Montgomery domain at L >= 1),
+   maps Brainpool curves onto their isomorphic RFC 5639 a = -3 twisted curves (x' = x*Z^2,
+   y' = y*Z^3) fused directly into Montgomery domain entry/exit (0 extra multiplications).
+   Eliminates generic-a Jacobian doubling so Brainpool uses the faster, smaller a = -3 paths.
+   Default 0 until L1-L6 Pareto sweep. */
+#ifndef uECC_BRAINPOOL_TWIST
+    #define uECC_BRAINPOOL_TWIST 0
+#endif
+#if (uECC_BRAINPOOL_TWIST < 0) || (uECC_BRAINPOOL_TWIST > 1)
+    #error "uECC_BRAINPOOL_TWIST must be 0 or 1"
+#endif
+#define uECC_USE_BRAINPOOL_MONT \
+    (uECC_SUPPORTS_BRAINPOOL && (uECC_OPTIMIZATION_LEVEL > 0))
+#define uECC_USE_BRAINPOOL_TWIST \
+    (uECC_BRAINPOOL_TWIST && uECC_USE_BRAINPOOL_MONT)
+#define uECC_SUPPORTS_GENERIC_A \
+    (uECC_SUPPORTS_BRAINPOOL && !uECC_USE_BRAINPOOL_TWIST)
+#define uECC_SUPPORTS_A_MINUS_3 \
+    (uECC_SUPPORTS_NIST_A_MINUS_3 || uECC_USE_BRAINPOOL_TWIST)
+#define uECC_NUM_DBL_VARIANTS \
+    (uECC_SUPPORTS_A_MINUS_3 + (uECC_SUPPORTS_secp256k1 != 0) + uECC_SUPPORTS_GENERIC_A)
 
 #define uECC_ONLY_SECP160R1 (uECC_SUPPORTS_secp160r1 && \
     !uECC_SUPPORTS_secp192r1 && !uECC_SUPPORTS_secp224r1 && \
@@ -876,8 +896,6 @@
 
 #define uECC_USE_P256_MONT \
     (uECC_SUPPORTS_secp256r1 && (uECC_OPTIMIZATION_LEVEL > 0) && uECC_P256_MONTGOMERY)
-#define uECC_USE_BRAINPOOL_MONT \
-    (uECC_SUPPORTS_BRAINPOOL && (uECC_OPTIMIZATION_LEVEL > 0))
 #define uECC_USE_MONT (uECC_USE_P256_MONT || uECC_USE_BRAINPOOL_MONT)
 #define uECC_ALL_MONT_CURVES (uECC_USE_MONT && \
     !uECC_SUPPORTS_secp160r1 && !uECC_SUPPORTS_secp192r1 && !uECC_SUPPORTS_secp224r1 && \

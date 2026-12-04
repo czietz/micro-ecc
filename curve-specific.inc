@@ -202,6 +202,13 @@ static void p256_from_mont(uECC_word_t *dst, const uECC_word_t *src) {
     } \
 } while (0)
 
+#define vli_field_x_to_internal vli_field_to_internal
+#define vli_field_y_to_internal vli_field_to_internal
+#define vli_field_x_from_mont   vli_field_from_mont
+#define vli_field_y_from_mont   vli_field_from_mont
+#define mont_x_to_domain        mont_to_domain
+#define mont_y_to_domain        mont_to_domain
+
 #if (uECC_PLATFORM == uECC_avr) || (uECC_PLATFORM == uECC_pic18)
 uECC_MAYBE_UNUSED uECC_INLINE const uECC_word_t *vli_field_load_G(uECC_word_t *buf, uECC_Curve curve) {
     if (uECC_IS_MONT_CURVE(curve)) {
@@ -230,6 +237,185 @@ uECC_MAYBE_UNUSED uECC_INLINE const uECC_word_t *vli_field_load_G(uECC_word_t *b
     #define uECC_IS_MONT_CURVE(curve) ((curve)->mont_one != 0)
 #endif
 
+#if uECC_USE_BRAINPOOL_TWIST
+#if (uECC_PLATFORM == uECC_avr) || (uECC_PLATFORM == uECC_pic18)
+uECC_NOINLINE
+static void mont_mul_const(uECC_word_t *dst, const uECC_word_t *src,
+                           const uECC_word_t *rom_const, uECC_Curve curve) {
+    uECC_word_t c[uECC_MAX_WORDS];
+    mont_load_const(c, rom_const, uECC_CURVE_NUM_WORDS(curve));
+    vli_field_mult(dst, src, c, curve);
+}
+#else
+uECC_NOINLINE
+static void mont_mul_const(uECC_word_t *dst, const uECC_word_t *src,
+                           const uECC_word_t *rom_const, uECC_Curve curve) {
+    vli_field_mult(dst, src, rom_const, curve);
+}
+#endif
+
+uECC_MAYBE_UNUSED
+static void mont_to_domain(uECC_word_t *dst, const uECC_word_t *src, uECC_Curve curve) {
+    mont_mul_const(dst, src, curve->mont_r2, curve);
+}
+
+uECC_NOINLINE uECC_MAYBE_UNUSED
+static void mont_from_domain(uECC_word_t *dst, const uECC_word_t *src, uECC_Curve curve) {
+    uECC_word_t product[2 * uECC_MAX_WORDS];
+    wordcount_t nw = uECC_CURVE_NUM_WORDS(curve);
+    (void)curve;
+    uECC_vli_set(product, src, nw);
+    uECC_vli_clear(product + nw, nw);
+    vli_field_mmod(dst, product, curve);
+}
+
+/* Fused RFC 5639 twist/untwist Montgomery entry/exit for point coordinates (0 extra M).
+   Use unsigned offset arithmetic so 3u * 48u = 144u never overflows int8_t wordcount_t on 8-bit MCUs. */
+uECC_MAYBE_UNUSED
+static void mont_x_to_domain(uECC_word_t *dst, const uECC_word_t *src, uECC_Curve curve) {
+#if !uECC_USE_P256_MONT
+    mont_mul_const(dst, src, curve->mont_twist, curve);
+#else
+    mont_mul_const(dst, src,
+                   uECC_IS_BRAINPOOL(curve) ? curve->mont_twist : curve->mont_r2,
+                   curve);
+#endif
+}
+
+uECC_MAYBE_UNUSED
+static void mont_y_to_domain(uECC_word_t *dst, const uECC_word_t *src, uECC_Curve curve) {
+    unsigned nw = (unsigned)uECC_CURVE_NUM_WORDS(curve);
+#if !uECC_USE_P256_MONT
+    mont_mul_const(dst, src, curve->mont_twist + nw, curve);
+#else
+    mont_mul_const(dst, src,
+                   uECC_IS_BRAINPOOL(curve) ? (curve->mont_twist + nw) : curve->mont_r2,
+                   curve);
+#endif
+}
+
+uECC_MAYBE_UNUSED
+static void mont_x_from_domain(uECC_word_t *dst, const uECC_word_t *src, uECC_Curve curve) {
+    unsigned off = 2u * (unsigned)uECC_CURVE_NUM_WORDS(curve);
+#if !uECC_USE_P256_MONT
+    mont_mul_const(dst, src, curve->mont_twist + off, curve);
+#else
+    if (uECC_IS_BRAINPOOL(curve)) {
+        mont_mul_const(dst, src, curve->mont_twist + off, curve);
+    } else {
+        mont_from_domain(dst, src, curve);
+    }
+#endif
+}
+
+uECC_MAYBE_UNUSED
+static void mont_y_from_domain(uECC_word_t *dst, const uECC_word_t *src, uECC_Curve curve) {
+    unsigned off = 3u * (unsigned)uECC_CURVE_NUM_WORDS(curve);
+#if !uECC_USE_P256_MONT
+    mont_mul_const(dst, src, curve->mont_twist + off, curve);
+#else
+    if (uECC_IS_BRAINPOOL(curve)) {
+        mont_mul_const(dst, src, curve->mont_twist + off, curve);
+    } else {
+        mont_from_domain(dst, src, curve);
+    }
+#endif
+}
+
+#define vli_field_to_mont(vli, curve) do { \
+    if (uECC_IS_MONT_CURVE(curve)) { \
+        mont_to_domain((vli), (vli), (curve)); \
+    } \
+} while (0)
+
+#define vli_field_from_mont(vli, curve) do { \
+    if (uECC_IS_MONT_CURVE(curve)) { \
+        mont_from_domain((vli), (vli), (curve)); \
+    } \
+} while (0)
+
+#define vli_field_x_from_mont(vli, curve) do { \
+    if (uECC_IS_MONT_CURVE(curve)) { \
+        mont_x_from_domain((vli), (vli), (curve)); \
+    } \
+} while (0)
+
+#define vli_field_y_from_mont(vli, curve) do { \
+    if (uECC_IS_MONT_CURVE(curve)) { \
+        mont_y_from_domain((vli), (vli), (curve)); \
+    } \
+} while (0)
+
+#define vli_field_to_internal(dst, src, curve) do { \
+    if (uECC_IS_MONT_CURVE(curve)) { \
+        mont_to_domain((dst), (src), (curve)); \
+    } else { \
+        uECC_vli_set((dst), (src), uECC_CURVE_NUM_WORDS(curve)); \
+    } \
+} while (0)
+
+#define vli_field_from_internal(dst, src, curve) do { \
+    if (uECC_IS_MONT_CURVE(curve)) { \
+        mont_from_domain((dst), (src), (curve)); \
+    } else { \
+        uECC_vli_set((dst), (src), uECC_CURVE_NUM_WORDS(curve)); \
+    } \
+} while (0)
+
+#define vli_field_x_to_internal(dst, src, curve) do { \
+    if (uECC_IS_MONT_CURVE(curve)) { \
+        mont_x_to_domain((dst), (src), (curve)); \
+    } else { \
+        uECC_vli_set((dst), (src), uECC_CURVE_NUM_WORDS(curve)); \
+    } \
+} while (0)
+
+#define vli_field_y_to_internal(dst, src, curve) do { \
+    if (uECC_IS_MONT_CURVE(curve)) { \
+        mont_y_to_domain((dst), (src), (curve)); \
+    } else { \
+        uECC_vli_set((dst), (src), uECC_CURVE_NUM_WORDS(curve)); \
+    } \
+} while (0)
+
+#define vli_field_point_to_internal(dx, dy, src, curve) do { \
+    wordcount_t fm_nw_ = uECC_CURVE_NUM_WORDS(curve); \
+    if (uECC_IS_MONT_CURVE(curve)) { \
+        mont_x_to_domain((dx), (src), (curve)); \
+        mont_y_to_domain((dy), (src) + fm_nw_, (curve)); \
+    } else { \
+        uECC_vli_set((dx), (src), fm_nw_); \
+        uECC_vli_set((dy), (src) + fm_nw_, fm_nw_); \
+    } \
+} while (0)
+
+#define vli_field_point_from_internal(dst, sx, sy, curve) do { \
+    wordcount_t fm_nw_ = uECC_CURVE_NUM_WORDS(curve); \
+    if (uECC_IS_MONT_CURVE(curve)) { \
+        mont_x_from_domain((dst), (sx), (curve)); \
+        mont_y_from_domain((dst) + fm_nw_, (sy), (curve)); \
+    } else { \
+        uECC_vli_set((dst), (sx), fm_nw_); \
+        uECC_vli_set((dst) + fm_nw_, (sy), fm_nw_); \
+    } \
+} while (0)
+
+#define vli_field_point_to_mont(pt, curve) do { \
+    if (uECC_IS_MONT_CURVE(curve)) { \
+        wordcount_t fm_nw_ = uECC_CURVE_NUM_WORDS(curve); \
+        mont_x_to_domain((pt), (pt), (curve)); \
+        mont_y_to_domain((pt) + fm_nw_, (pt) + fm_nw_, (curve)); \
+    } \
+} while (0)
+
+#define vli_field_point_from_mont(pt, curve) do { \
+    if (uECC_IS_MONT_CURVE(curve)) { \
+        wordcount_t fm_nw_ = uECC_CURVE_NUM_WORDS(curve); \
+        mont_x_from_domain((pt), (pt), (curve)); \
+        mont_y_from_domain((pt) + fm_nw_, (pt) + fm_nw_, (curve)); \
+    } \
+} while (0)
+#else /* !uECC_USE_BRAINPOOL_TWIST */
 #if (uECC_PLATFORM == uECC_avr) || (uECC_PLATFORM == uECC_pic18)
 uECC_NOINLINE
 static void mont_to_domain(uECC_word_t *dst, const uECC_word_t *src, uECC_Curve curve) {
@@ -320,6 +506,14 @@ static void mont_from_domain(uECC_word_t *dst, const uECC_word_t *src, uECC_Curv
     } \
 } while (0)
 
+#define vli_field_x_to_internal vli_field_to_internal
+#define vli_field_y_to_internal vli_field_to_internal
+#define vli_field_x_from_mont   vli_field_from_mont
+#define vli_field_y_from_mont   vli_field_from_mont
+#define mont_x_to_domain        mont_to_domain
+#define mont_y_to_domain        mont_to_domain
+#endif /* uECC_USE_BRAINPOOL_TWIST */
+
 #if (uECC_PLATFORM == uECC_avr) || (uECC_PLATFORM == uECC_pic18)
 uECC_MAYBE_UNUSED uECC_INLINE const uECC_word_t *vli_field_load_G(uECC_word_t *buf, uECC_Curve curve) {
     if (uECC_IS_MONT_CURVE(curve)) {
@@ -354,6 +548,10 @@ uECC_MAYBE_UNUSED uECC_INLINE const uECC_word_t *vli_field_load_G(uECC_word_t *b
 } while (0)
 #define vli_field_point_to_mont(pt, curve) ((void)0)
 #define vli_field_point_from_mont(pt, curve) ((void)0)
+#define vli_field_x_to_internal vli_field_to_internal
+#define vli_field_y_to_internal vli_field_to_internal
+#define vli_field_x_from_mont   vli_field_from_mont
+#define vli_field_y_from_mont   vli_field_from_mont
 #define vli_field_load_G(buf, curve) ((curve)->G)
 #define uECC_DECL_FIELD_G(var, curve) const uECC_word_t *var = (curve)->G
 #endif /* uECC_USE_MONT */
@@ -454,8 +652,7 @@ uECC_MAYBE_UNUSED static void vli_field_inv_pub(uECC_word_t *z, uECC_Curve curve
     (!uECC_HAMBURG_COZ || uECC_MULT_WINDOW || uECC_FIXED_BASE_COMB || \
      uECC_HAS_ECDSA || uECC_ENABLE_VLI_API)
 
-#if uECC_NEED_JACOBIAN_DBL && (((!uECC_DBL_3M5S) && (uECC_SUPPORTS_secp160r1 || uECC_SUPPORTS_secp192r1 || \
-    uECC_SUPPORTS_secp224r1 || uECC_SUPPORTS_secp256r1 || uECC_SUPPORTS_secp384r1)) || \
+#if uECC_NEED_JACOBIAN_DBL && (((!uECC_DBL_3M5S) && uECC_SUPPORTS_A_MINUS_3) || \
     uECC_SUPPORTS_secp256k1)
 /* a = a / 2 mod p (a < p, p odd), constant time. */
 #if !asm_modHalf
@@ -505,8 +702,7 @@ static void vli_modHalf(uECC_word_t *a,
 #endif /* !asm_modHalf */
 #endif
 
-#if uECC_NEED_JACOBIAN_DBL && (uECC_SUPPORTS_secp160r1 || uECC_SUPPORTS_secp192r1 || \
-    uECC_SUPPORTS_secp224r1 || uECC_SUPPORTS_secp256r1 || uECC_SUPPORTS_secp384r1)
+#if uECC_NEED_JACOBIAN_DBL && uECC_SUPPORTS_A_MINUS_3
 #if uECC_DBL_3M5S
 /* dbl-2001-b (a = -3): 3M + 5S, 7 modAdd + 7 modSub, no halving, no copies.
    Z1 == 0 maps to Z3 == 0 (callers with uninitialized X1/Y1 skip when Z1 == 0). */
@@ -600,7 +796,7 @@ static void double_jacobian_default(uECC_word_t * X1,
 
 #endif /* uECC_SUPPORTS_secp... */
 
-#if uECC_NEED_JACOBIAN_DBL && uECC_SUPPORTS_BRAINPOOL
+#if uECC_NEED_JACOBIAN_DBL && uECC_SUPPORTS_GENERIC_A
 /* General-a Jacobian doubling (dbl-2007-bl: 2M + 8S, 3 temporaries, constant-time, no halvings).
    Works identically in standard form (L0) and Montgomery domain (L1+, with a_coeff = a * R mod p).
    Z1 == 0 maps to Z3 == 0. */
@@ -656,7 +852,7 @@ static void double_jacobian_generic_a(uECC_word_t * X1,
 #endif
 }
 
-#endif /* uECC_SUPPORTS_BRAINPOOL */
+#endif /* uECC_SUPPORTS_GENERIC_A */
 
 #if uECC_NEED_MOD_SQRT
 #if uECC_SUPPORTS_secp160r1 || uECC_SUPPORTS_secp192r1 || \
@@ -1002,6 +1198,9 @@ static const struct uECC_Curve_t curve_secp160r1 = {
 #endif
 #if uECC_USE_BRAINPOOL_MONT
     , 0, 0, 0, 0
+#if uECC_USE_BRAINPOOL_TWIST
+    , 0
+#endif
 #endif
 };
 
@@ -1285,6 +1484,9 @@ static const struct uECC_Curve_t curve_secp192r1 = {
 #endif
 #if uECC_USE_BRAINPOOL_MONT
     , 0, 0, 0, 0
+#if uECC_USE_BRAINPOOL_TWIST
+    , 0
+#endif
 #endif
 };
 
@@ -1468,6 +1670,9 @@ static const struct uECC_Curve_t curve_secp224r1 = {
 #endif
 #if uECC_USE_BRAINPOOL_MONT
     , 0, 0, 0, 0
+#if uECC_USE_BRAINPOOL_TWIST
+    , 0
+#endif
 #endif
 };
 
@@ -1789,6 +1994,9 @@ static const struct uECC_Curve_t curve_secp256r1 = {
     , p256_mont_one, p256_mont_r2, p256_mont_G, 0
 #else
     , 0, 0, 0, 0
+#endif
+#if uECC_USE_BRAINPOOL_TWIST
+    , 0
 #endif
 #endif
 };
@@ -2223,6 +2431,9 @@ static const struct uECC_Curve_t curve_secp256k1 = {
 #endif
 #if uECC_USE_BRAINPOOL_MONT
     , 0, 0, 0, 0
+#if uECC_USE_BRAINPOOL_TWIST
+    , 0
+#endif
 #endif
 };
 
@@ -2558,6 +2769,9 @@ static const struct uECC_Curve_t curve_secp384r1 = {
 #endif
 #if uECC_USE_BRAINPOOL_MONT
     , 0, 0, 0, 0
+#if uECC_USE_BRAINPOOL_TWIST
+    , 0
+#endif
 #endif
 };
 
@@ -2691,6 +2905,42 @@ static const uECC_word_t brainpool_p256_mont_r2[num_words_brainpoolP256r1] uECC_
     BYTES_TO_WORDS_8(07, C8, 1A, 6B, CD, DA, EC, A1),
     BYTES_TO_WORDS_8(A8, 7F, 95, E5, 21, AA, 17, 47)
 };
+#if uECC_USE_BRAINPOOL_TWIST
+/* RFC 5639 brainpoolP256t1 (a' = -3) twisted Montgomery G' = (Gx*Z^2*R, Gy*Z^3*R) mod p. */
+static const uECC_word_t brainpool_p256_mont_G[num_words_brainpoolP256r1 * 2] uECC_COMB_PROGMEM = {
+    BYTES_TO_WORDS_8(2C, B1, 18, D9, 90, 98, 76, 39),
+    BYTES_TO_WORDS_8(6D, 66, D7, B0, C5, BD, 24, 5E),
+    BYTES_TO_WORDS_8(A0, 1D, EE, 1B, 44, 5B, 29, D5),
+    BYTES_TO_WORDS_8(AE, 3F, 63, 68, 40, DC, 71, 29),
+
+    BYTES_TO_WORDS_8(CA, 41, 6C, B9, BB, 1E, 9D, 18),
+    BYTES_TO_WORDS_8(EC, AB, 35, 7B, DD, 4B, EE, 0F),
+    BYTES_TO_WORDS_8(C0, 0B, 7E, 6A, 67, 48, E4, 37),
+    BYTES_TO_WORDS_8(30, 7E, F1, 79, 12, E3, B1, 8B)
+};
+/* Fused Montgomery twist/untwist constants: [R^2*Z^2, R^2*Z^3, Z^-2, Z^-3] mod p. */
+static const uECC_word_t brainpool_p256_mont_twist[num_words_brainpoolP256r1 * 4] uECC_COMB_PROGMEM = {
+    BYTES_TO_WORDS_8(5A, 8F, 5B, 5C, 96, 0F, D9, F4),
+    BYTES_TO_WORDS_8(FC, D5, 81, 33, 61, 0A, 01, 68),
+    BYTES_TO_WORDS_8(38, A3, FC, 41, 52, A3, 10, AA),
+    BYTES_TO_WORDS_8(58, EC, 69, 7A, 32, D6, DE, 80),
+
+    BYTES_TO_WORDS_8(26, CF, 87, C0, 60, D1, 6F, 32),
+    BYTES_TO_WORDS_8(A5, 50, 84, 31, 77, C8, 09, 7B),
+    BYTES_TO_WORDS_8(E2, B3, 6E, 58, 96, 0E, 15, FA),
+    BYTES_TO_WORDS_8(CB, DC, 60, B0, BF, C3, F2, 9F),
+
+    BYTES_TO_WORDS_8(26, F8, 12, EF, 2B, E5, 1E, 55),
+    BYTES_TO_WORDS_8(AF, AA, B6, 17, CB, 0F, E1, DF),
+    BYTES_TO_WORDS_8(C3, 6D, 82, F8, 56, CF, E6, F2),
+    BYTES_TO_WORDS_8(9A, DC, B8, D2, 22, 8C, 83, 79),
+
+    BYTES_TO_WORDS_8(A2, 06, 20, 49, 79, 18, A4, 32),
+    BYTES_TO_WORDS_8(74, 22, EC, DC, BF, C0, 8B, 83),
+    BYTES_TO_WORDS_8(5A, 95, 40, 57, B6, EB, 59, 62),
+    BYTES_TO_WORDS_8(1D, E5, 15, EB, 78, C3, 2C, 04)
+};
+#else /* !uECC_USE_BRAINPOOL_TWIST */
 static const uECC_word_t brainpool_p256_mont_G[num_words_brainpoolP256r1 * 2] uECC_COMB_PROGMEM = {
     BYTES_TO_WORDS_8(0C, D1, 1F, 35, 2D, D9, C0, 27),
     BYTES_TO_WORDS_8(0A, F3, 7C, B9, 9A, 4D, DE, 80),
@@ -2702,20 +2952,24 @@ static const uECC_word_t brainpool_p256_mont_G[num_words_brainpoolP256r1 * 2] uE
     BYTES_TO_WORDS_8(03, 8B, BD, DF, E8, F6, FD, 16),
     BYTES_TO_WORDS_8(A2, B0, 6E, 02, C6, 78, EB, 14)
 };
+#endif /* uECC_USE_BRAINPOOL_TWIST */
+#endif /* uECC_USE_BRAINPOOL_MONT */
+
+#if uECC_USE_BRAINPOOL_MONT && !uECC_USE_BRAINPOOL_TWIST
 static const uECC_word_t a_brainpoolP256r1[num_words_brainpoolP256r1] uECC_COMB_PROGMEM = {
     BYTES_TO_WORDS_8(61, 62, 69, 69, DF, 8E, D1, D5),
     BYTES_TO_WORDS_8(64, 0C, D2, C1, F1, 23, 81, A6),
     BYTES_TO_WORDS_8(6E, 55, 98, 63, 5E, 1E, EC, 95),
     BYTES_TO_WORDS_8(17, BC, 66, D6, AB, 76, 46, 1E)
 };
-#else /* !uECC_USE_BRAINPOOL_MONT (standard domain at L0) */
+#else /* standard untwisted domain (L0, or L1+ with uECC_USE_BRAINPOOL_TWIST for curve_x_side) */
 static const uECC_word_t a_brainpoolP256r1[num_words_brainpoolP256r1] uECC_COMB_PROGMEM = {
     BYTES_TO_WORDS_8(D9, B5, 30, F3, 44, 4B, 4A, E9),
     BYTES_TO_WORDS_8(6C, 5C, DC, 26, C1, 55, 80, FB),
     BYTES_TO_WORDS_8(E7, FF, 7A, 41, 30, 75, F6, EE),
     BYTES_TO_WORDS_8(57, 30, 2C, FC, 75, 09, 5A, 7D)
 };
-#endif /* uECC_USE_BRAINPOOL_MONT */
+#endif /* uECC_USE_BRAINPOOL_MONT && !uECC_USE_BRAINPOOL_TWIST */
 
 #if uECC_MODN_MULT_TABLE
 static const uECC_word_t modn_inv_brainpoolP256r1[] uECC_COMB_PROGMEM = {
@@ -2782,6 +3036,9 @@ static const struct uECC_Curve_t curve_brainpoolP256r1 = {
 #endif
 #if uECC_USE_BRAINPOOL_MONT
     , brainpool_p256_mont_one, brainpool_p256_mont_r2, brainpool_p256_mont_G, BRAINPOOL_P256_M0INV
+#if uECC_USE_BRAINPOOL_TWIST
+    , brainpool_p256_mont_twist
+#endif
 #endif
 };
 
@@ -2823,6 +3080,54 @@ static const uECC_word_t brainpool_p384_mont_r2[num_words_brainpoolP384r1] uECC_
     BYTES_TO_WORDS_8(2C, 05, 7E, A5, 3B, EF, C6, D5),
     BYTES_TO_WORDS_8(42, F8, 8D, 17, 83, 68, BF, 36)
 };
+#if uECC_USE_BRAINPOOL_TWIST
+/* RFC 5639 brainpoolP384t1 (a' = -3) twisted Montgomery G' = (Gx*Z^2*R, Gy*Z^3*R) mod p. */
+static const uECC_word_t brainpool_p384_mont_G[num_words_brainpoolP384r1 * 2] uECC_COMB_PROGMEM = {
+    BYTES_TO_WORDS_8(8B, B0, E0, 3D, BC, DF, 88, CE),
+    BYTES_TO_WORDS_8(29, 6E, CE, 64, 28, 3B, C0, 2B),
+    BYTES_TO_WORDS_8(B9, B1, 8D, 99, 93, 55, EF, 69),
+    BYTES_TO_WORDS_8(C1, 31, CA, D6, 46, 0E, 4C, 8D),
+    BYTES_TO_WORDS_8(7D, A9, 7A, D9, C5, C5, 68, 94),
+    BYTES_TO_WORDS_8(17, 2A, 86, 93, D7, 06, 19, 26),
+
+    BYTES_TO_WORDS_8(EE, 60, 02, 57, 20, 53, F6, C0),
+    BYTES_TO_WORDS_8(1A, 22, FB, 6A, B7, 96, 2A, 39),
+    BYTES_TO_WORDS_8(A9, B0, 71, 9C, 46, C7, DD, E7),
+    BYTES_TO_WORDS_8(AD, 15, B7, 79, DA, 14, D6, C9),
+    BYTES_TO_WORDS_8(13, EF, 0D, 15, 91, E2, D2, F1),
+    BYTES_TO_WORDS_8(19, 42, 01, DB, 01, 20, CD, 10)
+};
+/* Fused Montgomery twist/untwist constants: [R^2*Z^2, R^2*Z^3, Z^-2, Z^-3] mod p. */
+static const uECC_word_t brainpool_p384_mont_twist[num_words_brainpoolP384r1 * 4] uECC_COMB_PROGMEM = {
+    BYTES_TO_WORDS_8(01, 49, FB, E3, DA, 6F, 0D, 72),
+    BYTES_TO_WORDS_8(91, 36, EE, 2A, 24, 4C, 6F, BA),
+    BYTES_TO_WORDS_8(F3, 07, 2A, 87, D0, 13, 63, 9E),
+    BYTES_TO_WORDS_8(FE, 34, 41, 21, 95, 56, 3C, 8D),
+    BYTES_TO_WORDS_8(14, 92, 8E, 06, 8B, 11, 05, E8),
+    BYTES_TO_WORDS_8(44, BD, AE, B1, BE, F9, 37, 8A),
+
+    BYTES_TO_WORDS_8(2E, CC, 63, CF, 95, C1, 64, 1B),
+    BYTES_TO_WORDS_8(18, 5B, 6D, AE, 05, A2, D6, 26),
+    BYTES_TO_WORDS_8(A5, DC, F3, 6D, C9, 62, 98, 9E),
+    BYTES_TO_WORDS_8(24, 34, 37, F4, B1, BC, A6, 28),
+    BYTES_TO_WORDS_8(29, B3, 4B, E9, 74, 2E, 75, 0E),
+    BYTES_TO_WORDS_8(79, 0E, 87, 0D, 0B, B9, 38, 25),
+
+    BYTES_TO_WORDS_8(A8, 40, 3B, F9, C5, 89, B6, 3A),
+    BYTES_TO_WORDS_8(E9, 6A, 35, 67, 6A, AB, 3C, 5E),
+    BYTES_TO_WORDS_8(91, C0, 73, F6, AB, AD, DF, F3),
+    BYTES_TO_WORDS_8(F7, 2C, 03, 42, 60, A6, 37, EA),
+    BYTES_TO_WORDS_8(2C, BA, F3, CE, 1C, C5, 3C, 15),
+    BYTES_TO_WORDS_8(3C, 08, FF, C8, FE, D9, 60, 1B),
+
+    BYTES_TO_WORDS_8(26, 0D, D0, DF, 7C, 92, DC, 58),
+    BYTES_TO_WORDS_8(47, 0E, F2, 6F, 2B, 53, 2F, 78),
+    BYTES_TO_WORDS_8(BB, DF, 25, D2, 50, 27, 7B, 87),
+    BYTES_TO_WORDS_8(2F, 8C, 43, CF, FA, 89, 98, 45),
+    BYTES_TO_WORDS_8(DE, 99, C6, BA, 6E, 9D, 79, 8F),
+    BYTES_TO_WORDS_8(A6, C4, 17, D9, 40, CF, 38, 7E)
+};
+#else /* !uECC_USE_BRAINPOOL_TWIST */
 static const uECC_word_t brainpool_p384_mont_G[num_words_brainpoolP384r1 * 2] uECC_COMB_PROGMEM = {
     BYTES_TO_WORDS_8(C1, FB, 38, D4, EB, DE, 89, A1),
     BYTES_TO_WORDS_8(BF, 86, A8, D5, E8, 80, FC, 66),
@@ -2838,6 +3143,10 @@ static const uECC_word_t brainpool_p384_mont_G[num_words_brainpoolP384r1 * 2] uE
     BYTES_TO_WORDS_8(B6, DD, 21, 4F, 66, 25, 16, C6),
     BYTES_TO_WORDS_8(B5, 68, 89, 45, 62, A0, F4, 2C)
 };
+#endif /* uECC_USE_BRAINPOOL_TWIST */
+#endif /* uECC_USE_BRAINPOOL_MONT */
+
+#if uECC_USE_BRAINPOOL_MONT && !uECC_USE_BRAINPOOL_TWIST
 static const uECC_word_t a_brainpoolP384r1[num_words_brainpoolP384r1] uECC_COMB_PROGMEM = {
     BYTES_TO_WORDS_8(99, 3C, 6C, 46, 95, B8, 26, DB),
     BYTES_TO_WORDS_8(7B, B0, 57, F1, FE, F3, D7, 75),
@@ -2846,7 +3155,7 @@ static const uECC_word_t a_brainpoolP384r1[num_words_brainpoolP384r1] uECC_COMB_
     BYTES_TO_WORDS_8(60, 0C, B0, 42, DF, 8F, 0A, 40),
     BYTES_TO_WORDS_8(D1, C0, E8, A2, 21, 80, 33, 7C)
 };
-#else /* !uECC_USE_BRAINPOOL_MONT (standard domain at L0) */
+#else /* standard untwisted domain (L0, or L1+ with uECC_USE_BRAINPOOL_TWIST for curve_x_side) */
 static const uECC_word_t a_brainpoolP384r1[num_words_brainpoolP384r1] uECC_COMB_PROGMEM = {
     BYTES_TO_WORDS_8(26, 28, CE, 22, DD, C7, A8, 04),
     BYTES_TO_WORDS_8(EB, D4, 3A, 50, 4A, 81, A5, 8A),
@@ -2855,7 +3164,7 @@ static const uECC_word_t a_brainpoolP384r1[num_words_brainpoolP384r1] uECC_COMB_
     BYTES_TO_WORDS_8(A0, AF, 05, CE, 0A, 08, 72, 3C),
     BYTES_TO_WORDS_8(0C, 15, 8C, 3D, C6, 82, C3, 7B)
 };
-#endif /* uECC_USE_BRAINPOOL_MONT */
+#endif /* uECC_USE_BRAINPOOL_MONT && !uECC_USE_BRAINPOOL_TWIST */
 
 #if uECC_MODN_MULT_TABLE
 static const uECC_word_t modn_inv_brainpoolP384r1[] uECC_COMB_PROGMEM = {
@@ -2934,6 +3243,9 @@ static const struct uECC_Curve_t curve_brainpoolP384r1 = {
 #endif
 #if uECC_USE_BRAINPOOL_MONT
     , brainpool_p384_mont_one, brainpool_p384_mont_r2, brainpool_p384_mont_G, BRAINPOOL_P384_M0INV
+#if uECC_USE_BRAINPOOL_TWIST
+    , brainpool_p384_mont_twist
+#endif
 #endif
 };
 
@@ -2970,13 +3282,13 @@ uECC_NOINLINE static void curve_double_jacobian(uECC_word_t *X1,
         return;
     }
 #endif
-#if uECC_SUPPORTS_BRAINPOOL && uECC_SUPPORTS_A_MINUS_3
+#if uECC_SUPPORTS_GENERIC_A && uECC_SUPPORTS_A_MINUS_3
     if (uECC_IS_BRAINPOOL(curve)) {
         double_jacobian_generic_a(X1, Y1, Z1, curve);
         return;
     }
     double_jacobian_default(X1, Y1, Z1, curve);
-#elif uECC_SUPPORTS_BRAINPOOL
+#elif uECC_SUPPORTS_GENERIC_A
     double_jacobian_generic_a(X1, Y1, Z1, curve);
 #else
     double_jacobian_default(X1, Y1, Z1, curve);

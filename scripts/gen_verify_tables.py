@@ -10,7 +10,8 @@ for W = uECC_VERIFY_G_WINDOW in {4, 5, 6, 7, 8} (4, 8, 16, 32 or 64 points). The
 smaller W is a prefix of the table for a larger W, so a single array is emitted with
 #if guards around the upper parts. secp256r1 is stored in Montgomery form (x*R, y*R mod p,
 R = 2^256) when uECC_USE_P256_MONT is enabled, and brainpoolP256r1/brainpoolP384r1 in
-Montgomery form when uECC_USE_BRAINPOOL_MONT is enabled.
+Montgomery form when uECC_USE_BRAINPOOL_MONT is enabled (and RFC 5639 a=-3 twisted
+Montgomery form when uECC_USE_BRAINPOOL_TWIST is enabled).
 """
 import sys
 
@@ -72,6 +73,12 @@ CURVES = [
      0x1D1C64F068CF45FFA2A63A81B7C13F6B8847A3E77EF14FE3DB7FCAFE0CBD10E8E826E03436D646AAEF87B2E247D4AF1E,
      0x8ABE1D7520F9C2A45CB1EB8E95CFD55262B70B29FEEC5864E19C054FF99129280E4646217791811142820341263C5315),
 ]
+
+# RFC 5639 §3.4 twisting factors Z (a * Z^4 == -3 mod p, matching brainpoolP256t1 / brainpoolP384t1).
+BRAINPOOL_TWIST_Z = {
+    "brainpoolP256r1": 0x3E2D4BD9597B58639AE7AA669CAB9837CF5CF20A2C852D10F655668DFC150EF0,
+    "brainpoolP384r1": 0x41DFE8DD399331F7166A66076734A89CD0D2BCDB7D068E44E1F378F41ECBAE97D2D63DBC87BCCDDCCC5DA39E8589291C,
+}
 
 MAX_W = 8
 # (first entry index, last entry index + 1, guard) for each section of the table.
@@ -165,12 +172,23 @@ def main():
             lines.append("#endif /* uECC_USE_P256_MONT */")
         elif name.startswith("brainpool"):
             R = 1 << (nbytes * 8)
+            Z = BRAINPOOL_TWIST_Z[name]
+            z2 = (Z * Z) % p
+            z3 = (z2 * Z) % p
+            bt = (b * pow(Z, 6, p)) % p
+            assert (a * pow(Z, 4, p)) % p == p - 3
+            for (x, y) in tbl:
+                xt, yt = (x * z2) % p, (y * z3) % p
+                assert (yt * yt - (xt * xt * xt - 3 * xt + bt)) % p == 0
+            mt_twist = [((x * z2 * R) % p, (y * z3 * R) % p) for (x, y) in tbl]
             mt = [((x * R) % p, (y * R) % p) for (x, y) in tbl]
-            lines.append("#if uECC_USE_BRAINPOOL_MONT")
+            lines.append("#if uECC_USE_BRAINPOOL_TWIST")
+            emit_tbl(mt_twist)
+            lines.append("#elif uECC_USE_BRAINPOOL_MONT")
             emit_tbl(mt)
             lines.append("#else")
             emit_tbl(tbl)
-            lines.append("#endif /* uECC_USE_BRAINPOOL_MONT */")
+            lines.append("#endif /* uECC_USE_BRAINPOOL_TWIST / uECC_USE_BRAINPOOL_MONT */")
         else:
             emit_tbl(tbl)
         lines.append(f"#endif /* uECC_SUPPORTS_{name} */")

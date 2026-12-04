@@ -82,6 +82,13 @@ WEIERSTRASS_CURVES = [
 ]
 
 
+# RFC 5639 §3.4 twisting factors Z (a * Z^4 == -3 mod p, matching brainpoolP256t1 / brainpoolP384t1).
+BRAINPOOL_TWIST_Z = {
+    "brainpoolP256r1": 0x3E2D4BD9597B58639AE7AA669CAB9837CF5CF20A2C852D10F655668DFC150EF0,
+    "brainpoolP384r1": 0x41DFE8DD399331F7166A66076734A89CD0D2BCDB7D068E44E1F378F41ECBAE97D2D63DBC87BCCDDCCC5DA39E8589291C,
+}
+
+
 def ec_add(P, Q, p, a):
     if P is None:
         return Q
@@ -309,15 +316,33 @@ def main():
         lines.append(f"#if {guard}")
         lines.append(f"#define uECC_X64_DTBL_W_{name} {num_windows}")
         lines.append(f"#define uECC_X64_DTBL_TOP_{name} {top_entries}")
-        lines.append(f"uECC_ALIGN_PREFIX(64) static const uint64_t x64_dtbl_{name}[{tot_pts} * {2 * nw}] uECC_ALIGN_SUFFIX(64) = {{")
         R_mont = (1 << (64 * nw)) if mont_guard else 1
-        for j, win in enumerate(windows):
-            for idx, (x, y) in enumerate(win):
-                xm = (x * R_mont) % p if mont_guard else x
-                ym = (y * R_mont) % p if mont_guard else y
-                comma = "," if not (j == num_windows - 1 and idx == len(win) - 1) else ""
-                lines.append(f"    {fmt_u64_words(xm, nw)}, {fmt_u64_words(ym, nw)}{comma}")
-        lines.append("};")
+        def emit_dtbl(sx=1, sy=1):
+            lines.append(f"uECC_ALIGN_PREFIX(64) static const uint64_t x64_dtbl_{name}[{tot_pts} * {2 * nw}] uECC_ALIGN_SUFFIX(64) = {{")
+            for j, win in enumerate(windows):
+                for idx, (x, y) in enumerate(win):
+                    xm = (x * sx * R_mont) % p if mont_guard else x
+                    ym = (y * sy * R_mont) % p if mont_guard else y
+                    comma = "," if not (j == num_windows - 1 and idx == len(win) - 1) else ""
+                    lines.append(f"    {fmt_u64_words(xm, nw)}, {fmt_u64_words(ym, nw)}{comma}")
+            lines.append("};")
+        if name.startswith("brainpool"):
+            Z = BRAINPOOL_TWIST_Z[name]
+            z2 = (Z * Z) % p
+            z3 = (z2 * Z) % p
+            bt = (b * pow(Z, 6, p)) % p
+            assert (a * pow(Z, 4, p)) % p == p - 3
+            for win in windows:
+                for (x, y) in win:
+                    xt, yt = (x * z2) % p, (y * z3) % p
+                    assert (yt * yt - (xt * xt * xt - 3 * xt + bt)) % p == 0
+            lines.append("#if uECC_USE_BRAINPOOL_TWIST")
+            emit_dtbl(z2, z3)
+            lines.append("#else")
+            emit_dtbl(1, 1)
+            lines.append("#endif /* uECC_USE_BRAINPOOL_TWIST */")
+        else:
+            emit_dtbl(1, 1)
         lines.append(f"#endif /* {guard} */")
         lines.append("")
 
