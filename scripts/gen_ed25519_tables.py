@@ -66,6 +66,8 @@ assert ed_mul(L, B) == (0, 1)
 
 # Precompute odd multiples {1, 3, ..., 31}*B (16 points covers wB = 2, 4, 5, 6)
 odd_pts = [ed_mul(2 * i + 1, B) for i in range(16)]
+# Precompute [2^128]*B for half-size Ed25519 verification when !uECC_X25519_COMB
+B128 = ed_mul(1 << 128, B)
 MU = (1 << 508) // L
 R1 = (1 << 256) % L
 C_LO = L - (1 << 252)
@@ -109,9 +111,14 @@ for idx, wb in enumerate((1, 2, 4, 8)):
     out.append("};")
     out.append("")
     # Odd multiples of B in affine Niels form: 1, 4, 8, or 16 points depending on uECC_ED25519_VERIFY_WB
-    out.append("#if !uECC_ED25519_VERIFY_COMB_REUSE")
+    out.append("#if uECC_ED25519_NEED_B_ODD")
     out.append("/* Odd multiples {1, 3, ..., 2^(wB-1)-1} * B in affine Niels form (y+x, y-x, 2*d*x*y). */")
-    out.append("#if (uECC_ED25519_VERIFY_WB == 6)")
+    if wb == 8:
+        out.append("#if (uECC_ED25519_VERIFY_WB >= 7)")
+        out.append("/* Provided by x64_desktop_tables.inc */")
+        out.append("#elif (uECC_ED25519_VERIFY_WB == 6)")
+    else:
+        out.append("#if (uECC_ED25519_VERIFY_WB == 6)")
     out.append("static const uECC_word_t ed25519_B_odd[16 * 3 * uECC_X25519_WORDS] uECC_COMB_PROGMEM = {")
     out.append(fmt_niels_list(odd_pts[:16], wb))
     out.append("};")
@@ -128,7 +135,16 @@ for idx, wb in enumerate((1, 2, 4, 8)):
     out.append(fmt_niels_list(odd_pts[:1], wb))
     out.append("};")
     out.append("#endif")
-    out.append("#endif /* !uECC_ED25519_VERIFY_COMB_REUSE */")
+    out.append("#endif /* uECC_ED25519_NEED_B_ODD */")
+    out.append("#if uECC_ED25519_HALFSIZE_VERIFY && !uECC_X25519_COMB")
+    out.append("/* [2^128] * B in affine Niels form (y+x, y-x, 2*d*x*y) for half-size verify. */")
+    yp128, ym128, d2xy128 = to_niels(B128)
+    out.append("static const uECC_word_t ed25519_B128[3 * uECC_X25519_WORDS] uECC_COMB_PROGMEM = {")
+    out.append(f"    {fmt_val(yp128, wb)},")
+    out.append(f"    {fmt_val(ym128, wb)},")
+    out.append(f"    {fmt_val(d2xy128, wb)}")
+    out.append("};")
+    out.append("#endif /* uECC_ED25519_HALFSIZE_VERIFY && !uECC_X25519_COMB */")
     out.append("")
 
 out.append("#endif /* uECC_WORD_SIZE */")

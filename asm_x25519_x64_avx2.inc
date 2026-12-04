@@ -1007,7 +1007,7 @@ static void x64_ed25519_scalarmult_base_comb_avx2(uint64_t X_out[4],
 /* ---- Ed25519 Double Scalar Multiplication [s]B - [k]A (vartime verify) in 4-way AVX2 ---- */
 
 #if uECC_SUPPORTS_ed25519
-#if uECC_ED25519_VERIFY_COMB_REUSE && !uECC_X64_DESKTOP_TABLES
+#if (uECC_ED25519_VERIFY_COMB_REUSE || (uECC_ED25519_HALFSIZE_VERIFY && uECC_X25519_COMB)) && !uECC_X64_DESKTOP_TABLES
 uECC_X64_TARGET_AVX2
 uECC_INLINE uint8_t x64_avx2_comb_mbit(const uint8_t s[32], int pos) {
     if (pos == uECC_X25519_COMB_TEETH * uECC_X25519_COMB_D - 1) {
@@ -1021,6 +1021,7 @@ uECC_INLINE uint8_t x64_avx2_comb_mbit(const uint8_t s[32], int pos) {
 }
 #endif
 
+#if !uECC_ED25519_HALFSIZE_VERIFY
 uECC_MAYBE_UNUSED uECC_NOINLINE uECC_X64_TARGET_AVX2
 static void x64_ed25519_double_scalarmult_avx2(uint64_t Rx_out[4],
                                                uint64_t Ry_out[4],
@@ -1218,6 +1219,388 @@ static void x64_ed25519_double_scalarmult_avx2(uint64_t Rx_out[4],
     x64_avx2_extract_xyz(Rx_out, Ry_out, Rz_out, P);
     x64_avx2_vzeroupper();
 }
+
+#else /* uECC_ED25519_HALFSIZE_VERIFY */
+/* Outlined 4-way AVX2 helpers (uECC_CT_NOINLINE prevents -O2 duplication bloat). */
+uECC_MAYBE_UNUSED uECC_CT_NOINLINE uECC_X64_TARGET_AVX2
+static void x64_avx2_sq4_n(x64_avx2_u64x4 a[10], unsigned count) {
+    while (count--) {
+        x64_avx2_sq4(a, a);
+    }
+}
+
+uECC_MAYBE_UNUSED uECC_CT_NOINLINE uECC_X64_TARGET_AVX2
+static void x64_avx2_mul4_out(x64_avx2_u64x4 out[10],
+                              const x64_avx2_u64x4 a[10],
+                              const x64_avx2_u64x4 b[10]) {
+    x64_avx2_mul4(out, a, b);
+}
+
+/* Parallel 2-lane z^(2^252 - 3) mod (2^255 - 19) in 4-way AVX2 (lanes 0 & 1). */
+uECC_MAYBE_UNUSED uECC_CT_NOINLINE uECC_X64_TARGET_AVX2
+static void x64_ed25519_pow22523_pair_avx2(uint64_t outA[4],
+                                           uint64_t outR[4],
+                                           const uint64_t zA[4],
+                                           const uint64_t zR[4]) {
+    uint64_t a10[10], r10[10];
+    x64_avx2_u64x4 z[10], t0[10], t1[10], t2[10], t3[10];
+    int j;
+
+    x64_avx2_fe_to_10(a10, zA);
+    x64_avx2_fe_to_10(r10, zR);
+    for (j = 0; j < 10; ++j) {
+        x64_avx2_u64x4 zv = { a10[j], r10[j], 0ull, 0ull };
+        z[j] = zv;
+    }
+
+    for (j = 0; j < 10; ++j) { t0[j] = z[j]; }
+    x64_avx2_sq4_n(t0, 1u);                     /* z^2 */
+    for (j = 0; j < 10; ++j) { t1[j] = t0[j]; }
+    x64_avx2_sq4_n(t1, 2u);                     /* z^8 */
+    x64_avx2_mul4_out(t2, t1, z);               /* z^9 */
+    x64_avx2_mul4_out(t3, t0, t2);              /* z^11 */
+    for (j = 0; j < 10; ++j) { t1[j] = t3[j]; }
+    x64_avx2_sq4_n(t1, 1u);                     /* z^22 */
+    x64_avx2_mul4_out(t0, t2, t1);              /* z^(2^5 - 1) */
+
+    for (j = 0; j < 10; ++j) { t1[j] = t0[j]; }
+    x64_avx2_sq4_n(t1, 5u);
+    x64_avx2_mul4_out(t2, t1, t0);              /* z^(2^10 - 1) */
+
+    for (j = 0; j < 10; ++j) { t0[j] = t2[j]; }
+    x64_avx2_sq4_n(t0, 10u);
+    x64_avx2_mul4_out(t1, t0, t2);              /* z^(2^20 - 1) */
+
+    for (j = 0; j < 10; ++j) { t0[j] = t1[j]; }
+    x64_avx2_sq4_n(t0, 20u);
+    x64_avx2_mul4_out(t3, t0, t1);              /* z^(2^40 - 1) */
+
+    for (j = 0; j < 10; ++j) { t0[j] = t3[j]; }
+    x64_avx2_sq4_n(t0, 10u);
+    x64_avx2_mul4_out(t2, t0, t2);              /* z^(2^50 - 1) */
+
+    for (j = 0; j < 10; ++j) { t0[j] = t2[j]; }
+    x64_avx2_sq4_n(t0, 50u);
+    x64_avx2_mul4_out(t1, t0, t2);              /* z^(2^100 - 1) */
+
+    for (j = 0; j < 10; ++j) { t0[j] = t1[j]; }
+    x64_avx2_sq4_n(t0, 100u);
+    x64_avx2_mul4_out(t3, t0, t1);              /* z^(2^200 - 1) */
+
+    for (j = 0; j < 10; ++j) { t0[j] = t3[j]; }
+    x64_avx2_sq4_n(t0, 50u);
+    x64_avx2_mul4_out(t1, t0, t2);              /* z^(2^250 - 1) */
+
+    x64_avx2_sq4_n(t1, 2u);                     /* z^(2^252 - 4) */
+    x64_avx2_mul4_out(t0, t1, z);               /* z^(2^252 - 3) */
+
+    for (j = 0; j < 10; ++j) {
+        a10[j] = t0[j][0];
+        r10[j] = t0[j][1];
+    }
+    x64_avx2_10_to_fe(outA, a10);
+    x64_avx2_10_to_fe(outR, r10);
+    x64_avx2_vzeroupper();
+}
+
+/* Unified Ed25519 multi-scalar multiplication [w]B + [v0](-R) + [v1](v1_neg ? +A : -A)
+   in 4-way AVX2. Supports optional w==NULL and v0==NULL (replaces double_scalarmult_avx2). */
+uECC_MAYBE_UNUSED uECC_CT_NOINLINE uECC_X64_TARGET_AVX2
+static void x64_ed25519_halfsize_scalarmult_avx2(
+    uint64_t Qx_out[4],
+    uint64_t Qy_out[4],
+    uint64_t Qz_out[4],
+    const uint8_t *w,
+    const uint8_t *v0,
+    const uint8_t v1[32],
+    int v1_neg,
+    int max_pos,
+    const uint64_t Ax_in[4],
+    const uint64_t Ay_in[4],
+    const uint64_t At_in[4],
+    const uint64_t *Rx_in,
+    const uint64_t *Ry_in,
+    const uint64_t *Rt_in,
+    const uint64_t *B_odd,
+    const uint64_t *B128,
+    uint8_t wB,
+    uint8_t wH,
+    int8_t (*wmof_fn)(const uint8_t *, int *, uint8_t)) {
+    static const uint64_t d2_10[10] = {
+        0x2B2F159ull, 0x1A6E509ull, 0x22ADD7Aull, 0x0D4141Dull, 0x0038052ull,
+        0x0F3D130ull, 0x3407977ull, 0x19CE331ull, 0x1C56DFFull, 0x0901B67ull
+    };
+    static const uint64_t p2_s[10] = {
+        X64_AVX2_2P0, X64_AVX2_2PO, X64_AVX2_2PE, X64_AVX2_2PO, X64_AVX2_2PE,
+        X64_AVX2_2PO, X64_AVX2_2PE, X64_AVX2_2PO, X64_AVX2_2PE, X64_AVX2_2PO
+    };
+    x64_avx2_u64x4 d2_v[10];
+    x64_avx2_u64x4 tabR[4][10];
+    x64_avx2_u64x4 tabA[4][10];
+    x64_avx2_u64x4 P[10], P2[10], P2c[10], cur[10], C[10];
+    uint64_t px10[10], py10[10], pt10[10];
+    int rpos = v0 ? max_pos : -1;
+    int apos = max_pos;
+    int i, j;
+    int8_t rd = 0, ad;
+    unsigned n_h = 1u << (wH - 2u);
+
+    for (j = 0; j < 10; ++j) {
+        x64_avx2_u64x4 dv = { d2_10[j], d2_10[j], d2_10[j], d2_10[j] };
+        d2_v[j] = dv;
+    }
+
+    /* Build cached odd multiples of -R when v0 != NULL. */
+    if (v0) {
+        x64_avx2_fe_to_10(px10, Rx_in);
+        x64_avx2_fe_to_10(py10, Ry_in);
+        x64_avx2_fe_to_10(pt10, Rt_in);
+        for (j = 0; j < 10; ++j) {
+            x64_avx2_u64x4 vc = { p2_s[j] - px10[j], py10[j], (j == 0) ? 1ull : 0ull, p2_s[j] - pt10[j] };
+            cur[j] = vc;
+        }
+        x64_avx2_carry_weak(cur);
+        x64_avx2_to_cached(tabR[0], cur, d2_v);
+        if (n_h > 1u) {
+            unsigned idx;
+            for (j = 0; j < 10; ++j) { P2[j] = cur[j]; }
+            x64_avx2_ed_dbl(P2);
+            x64_avx2_to_cached(P2c, P2, d2_v);
+            for (idx = 1u; idx < n_h; ++idx) {
+                x64_avx2_ed_add(cur, P2c);
+                x64_avx2_to_cached(tabR[idx], cur, d2_v);
+            }
+        }
+        rd = wmof_fn(v0, &rpos, wH);
+    }
+
+    /* Build cached odd multiples of A_eff = (v1_neg ? +A : -A). */
+    x64_avx2_fe_to_10(px10, Ax_in);
+    x64_avx2_fe_to_10(py10, Ay_in);
+    x64_avx2_fe_to_10(pt10, At_in);
+    for (j = 0; j < 10; ++j) {
+        uint64_t axv = v1_neg ? px10[j] : (p2_s[j] - px10[j]);
+        uint64_t atv = v1_neg ? pt10[j] : (p2_s[j] - pt10[j]);
+        x64_avx2_u64x4 vc = { axv, py10[j], (j == 0) ? 1ull : 0ull, atv };
+        cur[j] = vc;
+    }
+    x64_avx2_carry_weak(cur);
+    x64_avx2_to_cached(tabA[0], cur, d2_v);
+    if (n_h > 1u) {
+        unsigned idx;
+        for (j = 0; j < 10; ++j) { P2[j] = cur[j]; }
+        x64_avx2_ed_dbl(P2);
+        x64_avx2_to_cached(P2c, P2, d2_v);
+        for (idx = 1u; idx < n_h; ++idx) {
+            x64_avx2_ed_add(cur, P2c);
+            x64_avx2_to_cached(tabA[idx], cur, d2_v);
+        }
+    }
+
+    /* Identity (0 : 1 : 1 : 0). */
+    {
+        x64_avx2_u64x4 p0 = { 0ull, 1ull, 1ull, 0ull };
+        x64_avx2_u64x4 pz = { 0ull, 0ull, 0ull, 0ull };
+        P[0] = p0;
+        for (j = 1; j < 10; ++j) { P[j] = pz; }
+    }
+
+    ad = wmof_fn(v1, &apos, wH);
+
+#if uECC_X64_DESKTOP_TABLES && uECC_X25519_COMB
+    (void)B_odd;
+    (void)B128;
+    (void)wB;
+    i = (rpos > apos) ? rpos : apos;
+    while (i >= 0) {
+        if (i == rpos) {
+            int mag = (rd < 0) ? -rd : rd;
+            const x64_avx2_u64x4 *src = tabR[(unsigned)(mag >> 1)];
+            if (rd < 0) { x64_avx2_neg_cached(C, src); src = C; }
+            x64_avx2_ed_add(P, src);
+            --rpos;
+            rd = wmof_fn(v0, &rpos, wH);
+        }
+        if (i == apos) {
+            int mag = (ad < 0) ? -ad : ad;
+            const x64_avx2_u64x4 *src = tabA[(unsigned)(mag >> 1)];
+            if (ad < 0) { x64_avx2_neg_cached(C, src); src = C; }
+            x64_avx2_ed_add(P, src);
+            --apos;
+            ad = wmof_fn(v1, &apos, wH);
+        }
+        --i;
+        if (i >= 0) {
+            x64_avx2_ed_dbl(P);
+        }
+    }
+    if (w) {
+        int8_t d[43];
+        unsigned u;
+        int carry = 0;
+        for (u = 0u; u < 42u; ++u) {
+            unsigned bit = u * 6u;
+            unsigned byte = bit >> 3;
+            unsigned sh = bit & 7u;
+            unsigned v = (unsigned)w[byte] >> sh;
+            int val;
+            if (sh > 2u && (byte + 1u) < 32u) {
+                v |= (unsigned)w[byte + 1u] << (8u - sh);
+            }
+            val = (int)(v & 63u) + carry;
+            carry = (val + 32) >> 6;
+            d[u] = (int8_t)(val - (carry << 6));
+        }
+        d[42] = (int8_t)((int)(w[31] >> 4) + carry);
+        for (u = 0u; u < 43u; ++u) {
+            int dv = (int)d[u];
+            if (dv != 0) {
+                int neg = (dv < 0);
+                unsigned mag = (unsigned)(neg ? -dv : dv);
+                const uint64_t *pt = x64_ed25519_dtbl +
+                    ((size_t)u * 32u + (size_t)(mag - 1u)) * 12u;
+                x64_avx2_load_niels(C, pt);
+                if (neg) { x64_avx2_neg_cached(C, C); }
+                x64_avx2_ed_add(P, C);
+            }
+        }
+    }
+#elif uECC_X25519_COMB
+    (void)B_odd;
+    (void)B128;
+    (void)wB;
+    {
+        const int b = uECC_X25519_COMB_D / uECC_X25519_COMB_TABLES;
+        int w_nz = 0;
+        if (w) {
+            unsigned u;
+            uint8_t acc = 0;
+            for (u = 0; u < 32u; ++u) { acc |= w[u]; }
+            w_nz = (acc != 0);
+        }
+        i = (rpos > apos) ? rpos : apos;
+        if (w_nz && (b - 1 > i)) {
+            i = b - 1;
+        }
+        while (i >= 0) {
+            if (w_nz && (i < b)) {
+                int lim = uECC_X25519_COMB_TABLES + ((i == 0) && !(w[0] & 1u));
+                int t;
+                for (t = 0; t < lim; ++t) {
+                    uint8_t neg = 0;
+                    const uint64_t *pt;
+                    if (t < uECC_X25519_COMB_TABLES) {
+                        int col = i + t * b;
+                        int top_pos = col + (uECC_X25519_COMB_TEETH - 1) * uECC_X25519_COMB_D;
+                        uint8_t idx = 0;
+                        int r;
+                        neg = (uint8_t)(x64_avx2_comb_mbit(w, top_pos) ^ 1u);
+                        for (r = 0; r < uECC_X25519_COMB_TEETH - 1; ++r) {
+                            int p = col + r * uECC_X25519_COMB_D + 1;
+                            uint8_t bit = (uint8_t)((w[p >> 3] >> (p & 7)) & 1u);
+                            idx |= (uint8_t)((bit ^ neg) << r);
+                            uECC_LOOP_BARRIER(r);
+                        }
+                        pt = x25519_comb_table +
+                            ((size_t)t * (size_t)uECC_X25519_COMB_PTS + (size_t)idx) * 12u;
+                    } else {
+                        pt = x25519_comb_neg_B;
+                    }
+                    uECC_LOOP_BARRIER(neg);
+                    x64_avx2_load_niels(C, pt);
+                    if (neg) { x64_avx2_neg_cached(C, C); }
+                    x64_avx2_ed_add(P, C);
+                    uECC_LOOP_BARRIER(t);
+                }
+            }
+            if (i == rpos) {
+                int mag = (rd < 0) ? -rd : rd;
+                const x64_avx2_u64x4 *src = tabR[(unsigned)(mag >> 1)];
+                if (rd < 0) { x64_avx2_neg_cached(C, src); src = C; }
+                x64_avx2_ed_add(P, src);
+                --rpos;
+                rd = wmof_fn(v0, &rpos, wH);
+            }
+            if (i == apos) {
+                int mag = (ad < 0) ? -ad : ad;
+                const x64_avx2_u64x4 *src = tabA[(unsigned)(mag >> 1)];
+                if (ad < 0) { x64_avx2_neg_cached(C, src); src = C; }
+                x64_avx2_ed_add(P, src);
+                --apos;
+                ad = wmof_fn(v1, &apos, wH);
+            }
+            --i;
+            if (i >= 0) {
+                x64_avx2_ed_dbl(P);
+            }
+        }
+    }
+#else /* !uECC_X25519_COMB */
+    {
+        uint8_t w0_buf[32], w1_buf[32];
+        int w0pos = -1, w1pos = -1;
+        int8_t w0d = 0, w1d = 0;
+        if (w) {
+            unsigned u;
+            for (u = 0; u < 16u; ++u) {
+                w0_buf[u] = w[u];
+                w1_buf[u] = w[16u + u];
+                w0_buf[16u + u] = 0u;
+                w1_buf[16u + u] = 0u;
+            }
+            w0pos = 128;
+            w1pos = 128;
+            w0d = wmof_fn(w0_buf, &w0pos, wB);
+            w1d = wmof_fn(w1_buf, &w1pos, (uint8_t)2u);
+        }
+        i = (rpos > apos) ? rpos : apos;
+        if (w0pos > i) { i = w0pos; }
+        if (w1pos > i) { i = w1pos; }
+        while (i >= 0) {
+            if (i == w0pos) {
+                int mag = (w0d < 0) ? -w0d : w0d;
+                unsigned idx = (unsigned)(mag >> 1);
+                x64_avx2_load_niels(C, B_odd + (size_t)idx * 12u);
+                if (w0d < 0) { x64_avx2_neg_cached(C, C); }
+                x64_avx2_ed_add(P, C);
+                --w0pos;
+                w0d = wmof_fn(w0_buf, &w0pos, wB);
+            }
+            if (i == w1pos) {
+                x64_avx2_load_niels(C, B128);
+                if (w1d < 0) { x64_avx2_neg_cached(C, C); }
+                x64_avx2_ed_add(P, C);
+                --w1pos;
+                w1d = wmof_fn(w1_buf, &w1pos, (uint8_t)2u);
+            }
+            if (i == rpos) {
+                int mag = (rd < 0) ? -rd : rd;
+                const x64_avx2_u64x4 *src = tabR[(unsigned)(mag >> 1)];
+                if (rd < 0) { x64_avx2_neg_cached(C, src); src = C; }
+                x64_avx2_ed_add(P, src);
+                --rpos;
+                rd = wmof_fn(v0, &rpos, wH);
+            }
+            if (i == apos) {
+                int mag = (ad < 0) ? -ad : ad;
+                const x64_avx2_u64x4 *src = tabA[(unsigned)(mag >> 1)];
+                if (ad < 0) { x64_avx2_neg_cached(C, src); src = C; }
+                x64_avx2_ed_add(P, src);
+                --apos;
+                ad = wmof_fn(v1, &apos, wH);
+            }
+            --i;
+            if (i >= 0) {
+                x64_avx2_ed_dbl(P);
+            }
+        }
+    }
+#endif
+
+    x64_avx2_extract_xyz(Qx_out, Qy_out, Qz_out, P);
+    x64_avx2_vzeroupper();
+}
+#endif /* uECC_ED25519_HALFSIZE_VERIFY */
 #endif /* uECC_SUPPORTS_ed25519 */
 
 #define asm_x25519_x64_avx2 1

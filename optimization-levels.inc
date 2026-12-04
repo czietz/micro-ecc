@@ -909,6 +909,19 @@
     #error "uECC_VERIFY_COMB_REUSE must be 0 or 1"
 #endif
 
+/* uECC_ED25519_HALFSIZE_VERIFY - Enables Pornin 2020/454 half-size scalar Ed25519
+   signature verification via 2D Lagrange lattice reduction mod 8*L. Cuts the
+   variable-time multi-scalar multiplication from ~252 doublings + 1 field inversion
+   to ~128 doublings + 0 inversions while preserving 100% cofactorless equivalence
+   (odd v0 with gcd(v0, 8*L) == 1). Clean no-op when !uECC_SUPPORTS_ed25519.
+   Default: 0 (opt-in until Pareto sweep). */
+#ifndef uECC_ED25519_HALFSIZE_VERIFY
+    #define uECC_ED25519_HALFSIZE_VERIFY 0
+#endif
+#if (uECC_ED25519_HALFSIZE_VERIFY < 0) || (uECC_ED25519_HALFSIZE_VERIFY > 1)
+    #error "uECC_ED25519_HALFSIZE_VERIFY must be 0 or 1"
+#endif
+
 /* uECC_VERIFY_NO_FINAL_INV - If nonzero, uECC_verify() checks the Jacobian result directly
    (X == r * Z^2 or X == (r + n) * Z^2 mod p) instead of computing a final field inversion 1/Z. */
 #ifndef uECC_VERIFY_NO_FINAL_INV
@@ -1400,6 +1413,9 @@
      ((uECC_VERIFY_METHOD == 2) || (uECC_VERIFY_METHOD == 3)))
 #define uECC_ED25519_VERIFY_COMB_REUSE \
     (uECC_VERIFY_COMB_REUSE && uECC_SUPPORTS_ed25519 && uECC_X25519_COMB)
+#define uECC_ED25519_NEED_B_ODD \
+    (uECC_SUPPORTS_ed25519 && !uECC_ED25519_VERIFY_COMB_REUSE && \
+     !(uECC_ED25519_HALFSIZE_VERIFY && uECC_X25519_COMB))
 
 /* ---- Compile-time diagnostics for broken or strictly-lossy option combinations ---- */
 

@@ -394,6 +394,112 @@ static void x64_ed25519_scalarmult_base_desktop_ifma(uint64_t X_out[4],
     X64_WIPE(d);
 }
 
+#if uECC_SUPPORTS_ed25519 && uECC_ED25519_HALFSIZE_VERIFY
+/* Variable-time 0-doubling 8-way ZMM [w]B addition into extended point (X, Y, Z, T):
+   direct-indexed reads into x64_ed25519_dtbl (zero CT scans, 21 dual-acc ZMM steps). */
+uECC_MAYBE_UNUSED uECC_NOINLINE uECC_X64_TARGET_IFMA
+static void x64_ed25519_add_base_desktop_ifma_vt(uint64_t X[4],
+                                                 uint64_t Y[4],
+                                                 uint64_t Z[4],
+                                                 const uint64_t T[4],
+                                                 const uint8_t w[32]) {
+    static const uint64_t d2_51[5] = {
+        0x00069B9426B2F159ull, 0x00035050762ADD7Aull, 0x0003CF44C0038052ull,
+        0x0006738CC7407977ull, 0x0002406D9DC56DFFull
+    };
+    static const uint64_t id_niels[12] = {
+        1ull, 0ull, 0ull, 0ull,
+        1ull, 0ull, 0ull, 0ull,
+        0ull, 0ull, 0ull, 0ull
+    };
+    int8_t d[43];
+    x64_u64x8 P8[5], C8[5];
+    x64_u64x4 PA[5], PB[5], Pin[5], C4[5], d2_v[5];
+    uint64_t lx[5], ly[5], lz[5], lt[5];
+    unsigned k;
+    int i;
+
+    x64_ed25519_recode_w6(d, w);
+
+    {
+        x64_u64x8 p0 = { 0ull, 1ull, 1ull, 0ull, 0ull, 1ull, 1ull, 0ull };
+        x64_u64x8 pz = { 0ull, 0ull, 0ull, 0ull, 0ull, 0ull, 0ull, 0ull };
+        P8[0] = p0;
+        for (i = 1; i < 5; ++i) { P8[i] = pz; }
+    }
+
+    for (k = 0u; k < 21u; ++k) {
+        int da = (int)d[k];
+        int db = (int)d[k + 21u];
+        const uint64_t *pa;
+        const uint64_t *pb;
+        uint32_t neg_a = 0u, neg_b = 0u;
+        if (da == 0 && db == 0) {
+            continue;
+        }
+        if (da == 0) {
+            pa = id_niels;
+        } else {
+            if (da < 0) { neg_a = 1u; da = -da; }
+            pa = x64_ed25519_dtbl + ((size_t)k * 32u + (size_t)(da - 1)) * 12u;
+        }
+        if (db == 0) {
+            pb = id_niels;
+        } else {
+            if (db < 0) { neg_b = 1u; db = -db; }
+            pb = x64_ed25519_dtbl + ((size_t)(k + 21u) * 32u + (size_t)(db - 1)) * 12u;
+        }
+        x64_ifma_load_niels8_cneg(C8, pa, neg_a, pb, neg_b);
+        x64_ifma_ed_add8(P8, C8);
+    }
+
+    for (i = 0; i < 5; ++i) {
+        x64_u64x4 lo, hi;
+        __asm__ ("vextracti64x4 $0, %[s], %[d]" : [d] "=v"(lo) : [s] "v"(P8[i]));
+        __asm__ ("vextracti64x4 $1, %[s], %[d]" : [d] "=v"(hi) : [s] "v"(P8[i]));
+        PA[i] = lo;
+        PB[i] = hi;
+    }
+
+    if (d[42] != 0) {
+        const uint64_t *p42 = x64_ed25519_dtbl +
+            ((size_t)42u * 32u + (size_t)((int)d[42] - 1)) * 12u;
+        x64_ifma_load_niels(C4, p42);
+        x64_ifma_ed_add(PA, C4);
+    }
+
+    for (i = 0; i < 5; ++i) {
+        x64_u64x4 dv = { 0ull, 0ull, 0ull, d2_51[i] };
+        d2_v[i] = dv;
+    }
+    x64_ifma_to_cached(C4, PB, d2_v);
+    x64_ifma_ed_add(PA, C4);
+
+    /* Merge Pin += PA where Pin is the input extended point (X, Y, Z, T). */
+    x64_ifma_fe_to_51(lx, X);
+    x64_ifma_fe_to_51(ly, Y);
+    x64_ifma_fe_to_51(lz, Z);
+    x64_ifma_fe_to_51(lt, T);
+    for (i = 0; i < 5; ++i) {
+        x64_u64x4 pv = { lx[i], ly[i], lz[i], lt[i] };
+        Pin[i] = pv;
+    }
+    x64_ifma_to_cached(C4, PA, d2_v);
+    x64_ifma_ed_add(Pin, C4);
+
+    for (i = 0; i < 5; ++i) {
+        uint64_t lanes[4] __attribute__((aligned(32)));
+        __asm__ ("vmovdqa %[s], 0(%[p])" : : [s] "v"(Pin[i]), [p] "r"(lanes) : "memory");
+        lx[i] = lanes[0];
+        ly[i] = lanes[1];
+        lz[i] = lanes[2];
+    }
+    x64_ifma_51_to_fe(X, lx);
+    x64_ifma_51_to_fe(Y, ly);
+    x64_ifma_51_to_fe(Z, lz);
+}
+#endif /* uECC_SUPPORTS_ed25519 && uECC_ED25519_HALFSIZE_VERIFY */
+
 #undef X64_IFMA8_PERM
 #undef X64_IFMA8_STEP5
 #undef X64_IFMA8_M51

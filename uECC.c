@@ -76,7 +76,7 @@
     #undef uECC_VLI_API
     #define uECC_VLI_API uECC_VLI_MAYBE_UNUSED static
 #endif
-#if (uECC_WORD_SIZE == 8) && (uECC_DESKTOP_TABLES || (uECC_SUPPORTS_ed25519 && (uECC_ED25519_VERIFY_WB >= 7) && !uECC_ED25519_VERIFY_COMB_REUSE))
+#if (uECC_WORD_SIZE == 8) && (uECC_DESKTOP_TABLES || (uECC_ED25519_NEED_B_ODD && (uECC_ED25519_VERIFY_WB >= 7)))
 #include "x64_desktop_tables.inc"
 #endif
 

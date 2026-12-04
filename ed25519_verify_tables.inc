@@ -28,7 +28,7 @@ static const uECC_word_t ed25519_L_c[uECC_X25519_WORDS / 2] uECC_COMB_PROGMEM = 
     0xEDu, 0xD3u, 0xF5u, 0x5Cu, 0x1Au, 0x63u, 0x12u, 0x58u, 0xD6u, 0x9Cu, 0xF7u, 0xA2u, 0xDEu, 0xF9u, 0xDEu, 0x14u
 };
 
-#if !uECC_ED25519_VERIFY_COMB_REUSE
+#if uECC_ED25519_NEED_B_ODD
 /* Odd multiples {1, 3, ..., 2^(wB-1)-1} * B in affine Niels form (y+x, y-x, 2*d*x*y). */
 #if (uECC_ED25519_VERIFY_WB == 6)
 static const uECC_word_t ed25519_B_odd[16 * 3 * uECC_X25519_WORDS] uECC_COMB_PROGMEM = {
@@ -159,7 +159,15 @@ static const uECC_word_t ed25519_B_odd[1 * 3 * uECC_X25519_WORDS] uECC_COMB_PROG
     0x68u, 0xAAu, 0x7Au, 0x87u, 0x05u, 0x12u, 0xC9u, 0xABu, 0x9Eu, 0xC4u, 0xAAu, 0xCCu, 0x23u, 0xE8u, 0xD9u, 0x26u, 0x8Cu, 0x59u, 0x43u, 0xDDu, 0xCBu, 0x7Du, 0x1Bu, 0x5Au, 0xA8u, 0x65u, 0x0Cu, 0x9Fu, 0x68u, 0x7Bu, 0x11u, 0x6Fu,
 };
 #endif
-#endif /* !uECC_ED25519_VERIFY_COMB_REUSE */
+#endif /* uECC_ED25519_NEED_B_ODD */
+#if uECC_ED25519_HALFSIZE_VERIFY && !uECC_X25519_COMB
+/* [2^128] * B in affine Niels form (y+x, y-x, 2*d*x*y) for half-size verify. */
+static const uECC_word_t ed25519_B128[3 * uECC_X25519_WORDS] uECC_COMB_PROGMEM = {
+    0xA2u, 0x8Eu, 0xADu, 0xACu, 0xBFu, 0x04u, 0x3Bu, 0x58u, 0x84u, 0xE8u, 0x8Bu, 0x14u, 0xE8u, 0x43u, 0xB7u, 0x29u, 0xDBu, 0xC5u, 0x10u, 0x08u, 0x3Bu, 0x58u, 0x1Eu, 0x2Bu, 0xAAu, 0xBBu, 0xB3u, 0x8Eu, 0xE5u, 0x49u, 0x54u, 0x2Bu,
+    0x47u, 0xBEu, 0x3Du, 0xEBu, 0x62u, 0x75u, 0x3Au, 0x5Fu, 0xB8u, 0xA0u, 0xBDu, 0x8Eu, 0x54u, 0x38u, 0xEAu, 0xF7u, 0x99u, 0x72u, 0x74u, 0x45u, 0x31u, 0xE5u, 0xC3u, 0x00u, 0x51u, 0xD5u, 0x27u, 0x16u, 0xE7u, 0xE9u, 0x04u, 0x13u,
+    0xFEu, 0x9Cu, 0xDCu, 0x6Au, 0xD2u, 0x14u, 0x98u, 0x78u, 0x0Bu, 0xDDu, 0x48u, 0x8Bu, 0x3Fu, 0xABu, 0x1Bu, 0x3Cu, 0x0Au, 0xC6u, 0x79u, 0xF9u, 0xFFu, 0xE1u, 0x0Fu, 0xDAu, 0x93u, 0xD6u, 0x2Du, 0x7Cu, 0x2Du, 0xDEu, 0x68u, 0x44u
+};
+#endif /* uECC_ED25519_HALFSIZE_VERIFY && !uECC_X25519_COMB */
 
 #elif (uECC_WORD_SIZE == 2)
 
@@ -185,7 +193,7 @@ static const uECC_word_t ed25519_L_c[uECC_X25519_WORDS / 2] uECC_COMB_PROGMEM = 
     0xD3EDu, 0x5CF5u, 0x631Au, 0x5812u, 0x9CD6u, 0xA2F7u, 0xF9DEu, 0x14DEu
 };
 
-#if !uECC_ED25519_VERIFY_COMB_REUSE
+#if uECC_ED25519_NEED_B_ODD
 /* Odd multiples {1, 3, ..., 2^(wB-1)-1} * B in affine Niels form (y+x, y-x, 2*d*x*y). */
 #if (uECC_ED25519_VERIFY_WB == 6)
 static const uECC_word_t ed25519_B_odd[16 * 3 * uECC_X25519_WORDS] uECC_COMB_PROGMEM = {
@@ -316,7 +324,15 @@ static const uECC_word_t ed25519_B_odd[1 * 3 * uECC_X25519_WORDS] uECC_COMB_PROG
     0xAA68u, 0x877Au, 0x1205u, 0xABC9u, 0xC49Eu, 0xCCAAu, 0xE823u, 0x26D9u, 0x598Cu, 0xDD43u, 0x7DCBu, 0x5A1Bu, 0x65A8u, 0x9F0Cu, 0x7B68u, 0x6F11u,
 };
 #endif
-#endif /* !uECC_ED25519_VERIFY_COMB_REUSE */
+#endif /* uECC_ED25519_NEED_B_ODD */
+#if uECC_ED25519_HALFSIZE_VERIFY && !uECC_X25519_COMB
+/* [2^128] * B in affine Niels form (y+x, y-x, 2*d*x*y) for half-size verify. */
+static const uECC_word_t ed25519_B128[3 * uECC_X25519_WORDS] uECC_COMB_PROGMEM = {
+    0x8EA2u, 0xACADu, 0x04BFu, 0x583Bu, 0xE884u, 0x148Bu, 0x43E8u, 0x29B7u, 0xC5DBu, 0x0810u, 0x583Bu, 0x2B1Eu, 0xBBAAu, 0x8EB3u, 0x49E5u, 0x2B54u,
+    0xBE47u, 0xEB3Du, 0x7562u, 0x5F3Au, 0xA0B8u, 0x8EBDu, 0x3854u, 0xF7EAu, 0x7299u, 0x4574u, 0xE531u, 0x00C3u, 0xD551u, 0x1627u, 0xE9E7u, 0x1304u,
+    0x9CFEu, 0x6ADCu, 0x14D2u, 0x7898u, 0xDD0Bu, 0x8B48u, 0xAB3Fu, 0x3C1Bu, 0xC60Au, 0xF979u, 0xE1FFu, 0xDA0Fu, 0xD693u, 0x7C2Du, 0xDE2Du, 0x4468u
+};
+#endif /* uECC_ED25519_HALFSIZE_VERIFY && !uECC_X25519_COMB */
 
 #elif (uECC_WORD_SIZE == 4)
 
@@ -342,7 +358,7 @@ static const uECC_word_t ed25519_L_c[uECC_X25519_WORDS / 2] uECC_COMB_PROGMEM = 
     0x5CF5D3EDul, 0x5812631Aul, 0xA2F79CD6ul, 0x14DEF9DEul
 };
 
-#if !uECC_ED25519_VERIFY_COMB_REUSE
+#if uECC_ED25519_NEED_B_ODD
 /* Odd multiples {1, 3, ..., 2^(wB-1)-1} * B in affine Niels form (y+x, y-x, 2*d*x*y). */
 #if (uECC_ED25519_VERIFY_WB == 6)
 static const uECC_word_t ed25519_B_odd[16 * 3 * uECC_X25519_WORDS] uECC_COMB_PROGMEM = {
@@ -473,7 +489,15 @@ static const uECC_word_t ed25519_B_odd[1 * 3 * uECC_X25519_WORDS] uECC_COMB_PROG
     0x877AAA68ul, 0xABC91205ul, 0xCCAAC49Eul, 0x26D9E823ul, 0xDD43598Cul, 0x5A1B7DCBul, 0x9F0C65A8ul, 0x6F117B68ul,
 };
 #endif
-#endif /* !uECC_ED25519_VERIFY_COMB_REUSE */
+#endif /* uECC_ED25519_NEED_B_ODD */
+#if uECC_ED25519_HALFSIZE_VERIFY && !uECC_X25519_COMB
+/* [2^128] * B in affine Niels form (y+x, y-x, 2*d*x*y) for half-size verify. */
+static const uECC_word_t ed25519_B128[3 * uECC_X25519_WORDS] uECC_COMB_PROGMEM = {
+    0xACAD8EA2ul, 0x583B04BFul, 0x148BE884ul, 0x29B743E8ul, 0x0810C5DBul, 0x2B1E583Bul, 0x8EB3BBAAul, 0x2B5449E5ul,
+    0xEB3DBE47ul, 0x5F3A7562ul, 0x8EBDA0B8ul, 0xF7EA3854ul, 0x45747299ul, 0x00C3E531ul, 0x1627D551ul, 0x1304E9E7ul,
+    0x6ADC9CFEul, 0x789814D2ul, 0x8B48DD0Bul, 0x3C1BAB3Ful, 0xF979C60Aul, 0xDA0FE1FFul, 0x7C2DD693ul, 0x4468DE2Dul
+};
+#endif /* uECC_ED25519_HALFSIZE_VERIFY && !uECC_X25519_COMB */
 
 #elif (uECC_WORD_SIZE == 8)
 
@@ -499,7 +523,7 @@ static const uECC_word_t ed25519_L_c[uECC_X25519_WORDS / 2] uECC_COMB_PROGMEM = 
     0x5812631A5CF5D3EDull, 0x14DEF9DEA2F79CD6ull
 };
 
-#if !uECC_ED25519_VERIFY_COMB_REUSE
+#if uECC_ED25519_NEED_B_ODD
 /* Odd multiples {1, 3, ..., 2^(wB-1)-1} * B in affine Niels form (y+x, y-x, 2*d*x*y). */
 #if (uECC_ED25519_VERIFY_WB >= 7)
 /* Provided by x64_desktop_tables.inc */
@@ -632,7 +656,15 @@ static const uECC_word_t ed25519_B_odd[1 * 3 * uECC_X25519_WORDS] uECC_COMB_PROG
     0xABC91205877AAA68ull, 0x26D9E823CCAAC49Eull, 0x5A1B7DCBDD43598Cull, 0x6F117B689F0C65A8ull,
 };
 #endif
-#endif /* !uECC_ED25519_VERIFY_COMB_REUSE */
+#endif /* uECC_ED25519_NEED_B_ODD */
+#if uECC_ED25519_HALFSIZE_VERIFY && !uECC_X25519_COMB
+/* [2^128] * B in affine Niels form (y+x, y-x, 2*d*x*y) for half-size verify. */
+static const uECC_word_t ed25519_B128[3 * uECC_X25519_WORDS] uECC_COMB_PROGMEM = {
+    0x583B04BFACAD8EA2ull, 0x29B743E8148BE884ull, 0x2B1E583B0810C5DBull, 0x2B5449E58EB3BBAAull,
+    0x5F3A7562EB3DBE47ull, 0xF7EA38548EBDA0B8ull, 0x00C3E53145747299ull, 0x1304E9E71627D551ull,
+    0x789814D26ADC9CFEull, 0x3C1BAB3F8B48DD0Bull, 0xDA0FE1FFF979C60Aull, 0x4468DE2D7C2DD693ull
+};
+#endif /* uECC_ED25519_HALFSIZE_VERIFY && !uECC_X25519_COMB */
 
 #endif /* uECC_WORD_SIZE */
 #endif /* _UECC_ED25519_VERIFY_TABLES_H_ */
