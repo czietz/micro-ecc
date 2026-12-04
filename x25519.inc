@@ -139,7 +139,7 @@ uECC_NOINLINE static void fe25519_canonical(uECC_word_t *a) {
     }
 }
 
-#if uECC_X25519_COMB && !uECC_X64_DESKTOP_TABLES
+#if uECC_X25519_COMB && !uECC_DESKTOP_TABLES
 #include "x25519_comb_tables.inc"
 #endif
 
@@ -207,7 +207,7 @@ uECC_NOINLINE static void fe25519_canonical(uECC_word_t *a) {
 
 /* ---- Constant-time conditional swap ---- */
 
-#if (uECC_SUPPORTS_x25519 && !uECC_X25519_PTR_SWAP) || (uECC_X25519_COMB && !asm_fe25519_comb_select) || (uECC_SUPPORTS_ed25519 && !uECC_X25519_COMB)
+#if (uECC_SUPPORTS_x25519 && !uECC_X25519_PTR_SWAP) || (uECC_X25519_COMB && !asm_fe25519_comb_select && !uECC_ARM64_DESKTOP_TABLES) || (uECC_SUPPORTS_ed25519 && !uECC_X25519_COMB)
 #if !asm_fe25519_cswap
 #if uECC_X25519_ASM_FE && uECC_IS_ARM32_OR_THUMB2
 uECC_NOINLINE static void fe25519_cswap(uint32_t *a, uint32_t *b, uint32_t swap) {
@@ -1996,7 +1996,7 @@ uECC_NOINLINE static void x25519_scalarmult(uint8_t out[32],
 
 #if uECC_X25519_COMB
 
-#if !asm_fe25519_comb_select && !uECC_X64_DESKTOP_TABLES
+#if !asm_fe25519_comb_select && !uECC_DESKTOP_TABLES
 static uECC_word_t fe25519_ct_eq_mask(uint8_t a, uint8_t b) {
     uint8_t d = (uint8_t)(a ^ b);
     d |= (uint8_t)(d >> 4);
@@ -2122,6 +2122,10 @@ uECC_NOINLINE static void ed25519_ge_add_niels(uECC_word_t *X,
 #if uECC_X25519_COMB
 #if uECC_X64_DESKTOP_TABLES
 #include "asm_x25519_x64_desktop.inc"
+#define uECC_ed25519_scalarmult_base_desktop x64_ed25519_scalarmult_base_desktop
+#elif uECC_ARM64_DESKTOP_TABLES
+#include "asm_x25519_arm64_desktop.inc"
+#define uECC_ed25519_scalarmult_base_desktop arm64_ed25519_scalarmult_base_desktop
 #endif
 #ifndef asm_ed25519_scalarmult_base_desktop
     #define asm_ed25519_scalarmult_base_desktop 0
@@ -2133,7 +2137,7 @@ static void ed25519_scalarmult_base_comb(uECC_word_t *X,
                                          uECC_word_t *Z,
                                          const uint8_t scalar[32],
                                          int need_X) {
-    x64_ed25519_scalarmult_base_desktop(X, Y, Z, scalar, need_X);
+    uECC_ed25519_scalarmult_base_desktop(X, Y, Z, scalar, need_X);
 }
 #else
 /* Constant-time fixed-base Ed25519 scalar multiplication: (X:Y:Z) = [scalar]B

@@ -76,7 +76,7 @@
     #undef uECC_VLI_API
     #define uECC_VLI_API uECC_VLI_MAYBE_UNUSED static
 #endif
-#if (uECC_WORD_SIZE == 8) && (uECC_X64_DESKTOP_TABLES || (uECC_SUPPORTS_ed25519 && (uECC_ED25519_VERIFY_WB >= 7) && !uECC_ED25519_VERIFY_COMB_REUSE))
+#if (uECC_WORD_SIZE == 8) && (uECC_DESKTOP_TABLES || (uECC_SUPPORTS_ed25519 && (uECC_ED25519_VERIFY_WB >= 7) && !uECC_ED25519_VERIFY_COMB_REUSE))
 #include "x64_desktop_tables.inc"
 #endif
 
@@ -2810,7 +2810,7 @@ static void EccPoint_mult(uECC_word_t * result,
 
 #define uECC_COMB_BRANCHLESS (uECC_FIXED_BASE_COMB && (uECC_CONSTANT_TIME || uECC_MULT_WINDOW))
 
-#if uECC_MULT_WINDOW || uECC_COMB_BRANCHLESS || (!uECC_MULT_WINDOW && uECC_HAMBURG_COZ)
+#if uECC_MULT_WINDOW || uECC_COMB_BRANCHLESS || uECC_WEIER_DESKTOP_ACTIVE || (!uECC_MULT_WINDOW && uECC_HAMBURG_COZ)
 /* Constant-time all-ones mask iff v == 0. */
 uECC_INLINE uECC_word_t ct_is_zero_mask(uECC_word_t v) {
     uECC_word_t mask = (uECC_word_t)(ct_is_nonzero_bit(v) - (uECC_word_t)1u);
@@ -2818,7 +2818,7 @@ uECC_INLINE uECC_word_t ct_is_zero_mask(uECC_word_t v) {
     return mask;
 }
 
-#if (uECC_COMB_BRANCHLESS && (uECC_FIXED_BASE_COMB >= 2)) || uECC_USE_SECP256K1_GLV_ECDH || uECC_MULT_WINDOW || (!uECC_MULT_WINDOW && uECC_HAMBURG_COZ)
+#if (uECC_COMB_BRANCHLESS && (uECC_FIXED_BASE_COMB >= 2)) || uECC_USE_SECP256K1_GLV_ECDH || uECC_MULT_WINDOW || uECC_WEIER_DESKTOP_ACTIVE || (!uECC_MULT_WINDOW && uECC_HAMBURG_COZ)
 /* Constant-time all-ones mask iff vli[0..num_words-1] == 0. */
 static uECC_word_t ct_vli_is_zero_mask(const uECC_word_t *vli, wordcount_t num_words) {
     uECC_word_t acc = 0;
@@ -2831,7 +2831,7 @@ static uECC_word_t ct_vli_is_zero_mask(const uECC_word_t *vli, wordcount_t num_w
 #endif
 #endif /* uECC_MULT_WINDOW || uECC_COMB_BRANCHLESS || (!uECC_MULT_WINDOW && uECC_HAMBURG_COZ) */
 
-#if uECC_MULT_WINDOW || uECC_COMB_BRANCHLESS
+#if uECC_MULT_WINDOW || uECC_COMB_BRANCHLESS || uECC_WEIER_DESKTOP_ACTIVE
 #if (uECC_COMB_BRANCHLESS && (uECC_FIXED_BASE_COMB >= 2)) || uECC_USE_SECP256K1_GLV_ECDH
 uECC_NOINLINE
 static void ct_select_jacobian(uECC_word_t *X1,
@@ -4072,8 +4072,14 @@ static uECC_word_t regularize_k(const uECC_word_t * const k,
 /* Constant-time generator multiplication result = scalar * G using caller-supplied scratch
    buffers tmp1 (and tmp2 when !uECC_FIXED_BASE_COMB && !uECC_MULT_WINDOW) so sign() reuses
    its own tmp/s buffers without adding stack depth. Returns 0 on RNG failure, 1 otherwise. */
-#if uECC_X64_DESKTOP_TABLES && uECC_FIXED_BASE_COMB && (uECC_MULT_WINDOW || uECC_COMB_BRANCHLESS)
+#if uECC_X64_DESKTOP_TABLES && uECC_WEIER_DESKTOP_ACTIVE
 #include "asm_x64_desktop.inc"
+#define uECC_ecc_mult_G_desktop x64_ecc_mult_G_desktop
+#define uECC_dtbl_lookup x64_dtbl_lookup
+#elif uECC_ARM64_DESKTOP_TABLES && uECC_WEIER_DESKTOP_ACTIVE
+#include "asm_arm64_desktop.inc"
+#define uECC_ecc_mult_G_desktop arm64_ecc_mult_G_desktop
+#define uECC_dtbl_lookup arm64_dtbl_lookup
 #endif
 #ifndef asm_ecc_mult_G_desktop
     #define asm_ecc_mult_G_desktop 0
@@ -4103,7 +4109,7 @@ static int EccPoint_mult_G(uECC_word_t *result,
         initial_Z = tmp1;
     }
 #if asm_ecc_mult_G_desktop
-    if (x64_ecc_mult_G_desktop(result, scalar, initial_Z, curve)) {
+    if (uECC_ecc_mult_G_desktop(result, scalar, initial_Z, curve)) {
         return 1;
     }
 #endif
@@ -5688,7 +5694,7 @@ static uint8_t verify_comb_digit(const uECC_word_t *k,
    or NULL if curve has no desktop table (e.g. secp256r1 with uECC_P256_MONTGOMERY=0). */
 static const uECC_word_t *x64_dtbl_verify_G(uECC_Curve curve) {
     uint32_t nw_unused, tc_unused;
-    return (const uECC_word_t *)x64_dtbl_lookup(curve, &nw_unused, &tc_unused);
+    return (const uECC_word_t *)uECC_dtbl_lookup(curve, &nw_unused, &tc_unused);
 }
 #endif
 #endif /* uECC_WEIER_VERIFY_COMB_REUSE */
@@ -7726,12 +7732,21 @@ static int uECC_sign_with_hc(const uint8_t *private_key,
     (uECC_X64_ASM || uECC_X25519_X64_ASM) && (uECC_OPTIMIZATION_LEVEL >= 2) && \
     (uECC_SUPPORTS_SHA256 || uECC_NEED_BUILTIN_SHA512)
 #include "asm_x64_sha.inc"
+#elif (uECC_PLATFORM == uECC_arm64) && uECC_HAVE_GNU_ASM && uECC_ARM64_SHA_ASM && \
+    (uECC_OPTIMIZATION_LEVEL >= 1) && (uECC_SUPPORTS_SHA256 || uECC_NEED_BUILTIN_SHA512)
+#include "asm_arm64_sha.inc"
 #endif
 #ifndef asm_sha256_compress
     #define asm_sha256_compress 0
 #endif
+#ifndef asm_sha256_need_c_fallback
+    #define asm_sha256_need_c_fallback 0
+#endif
 #ifndef asm_sha512_compress
     #define asm_sha512_compress 0
+#endif
+#ifndef asm_sha512_need_c_fallback
+    #define asm_sha512_need_c_fallback 0
 #endif
 
 #if uECC_SUPPORTS_SHA256

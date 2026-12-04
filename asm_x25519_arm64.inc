@@ -441,7 +441,7 @@ static void fe25519_cswap(uint64_t *a, uint64_t *b, uint64_t swap) {
 }
 #define asm_fe25519_cswap 1
 
-#if uECC_X25519_COMB
+#if uECC_X25519_COMB && !uECC_ARM64_DESKTOP_TABLES
 uECC_MAYBE_UNUSED uECC_CT_NOINLINE
 static void fe25519_comb_select(uint64_t *niels_out,
                                 uint64_t *tmp,

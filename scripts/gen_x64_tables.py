@@ -265,7 +265,7 @@ def main():
     ]
 
     # 1. Weierstrass w=7 0-doubling tables
-    lines.append("#if uECC_X64_DESKTOP_TABLES && uECC_HAS_WEIERSTRASS && uECC_FIXED_BASE_COMB && (uECC_MULT_WINDOW || uECC_COMB_BRANCHLESS)")
+    lines.append("#if uECC_WEIER_DESKTOP_ACTIVE")
     lines.append("")
     W_BITS = 7
     FULL_PTS = 1 << (W_BITS - 1)  # 64
@@ -376,7 +376,7 @@ def main():
     print(f"Verified Ed25519 w=6 fixed-base: 43 windows, {ed_tot} Niels pts ({ed_tot * 96 / 1024:.1f} KB), "
           f"{len(ed_scalars)} scalars PASS")
 
-    lines.append("#if uECC_X64_DESKTOP_TABLES && uECC_SUPPORTS_CURVE25519 && uECC_X25519_COMB")
+    lines.append("#if uECC_DESKTOP_TABLES && uECC_SUPPORTS_CURVE25519 && uECC_X25519_COMB")
     lines.append(f"uECC_ALIGN_PREFIX(64) static const uint64_t x64_ed25519_dtbl[{ed_tot} * 12] uECC_ALIGN_SUFFIX(64) = {{")
     for j, win in enumerate(ed_windows):
         for idx, pt in enumerate(win):

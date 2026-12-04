@@ -2537,6 +2537,145 @@ static void ct_select_ram_point(uECC_word_t *ox,
     uECC_BARRIER_R(bn);
     nmask = (uECC_word_t)0 - bn;
 
+#if uECC_ARM64_DESKTOP_TABLES && defined(__ARM_NEON)
+#if uECC_CONSTANT_TIME
+    #define ARM64_RAM_WIPE_64B \
+        "movi   v0.2d, #0\n\t" \
+        "movi   v1.2d, #0\n\t" \
+        "movi   v2.2d, #0\n\t" \
+        "movi   v3.2d, #0\n\t" \
+        "movi   v4.2d, #0\n\t" \
+        "movi   v7.2d, #0\n\t"
+    #define ARM64_RAM_WIPE_96B \
+        "movi   v0.2d, #0\n\t" \
+        "movi   v1.2d, #0\n\t" \
+        "movi   v2.2d, #0\n\t" \
+        "movi   v3.2d, #0\n\t" \
+        "movi   v4.2d, #0\n\t" \
+        "movi   v5.2d, #0\n\t" \
+        "movi   v6.2d, #0\n\t" \
+        "movi   v23.2d, #0\n\t"
+#else
+    #define ARM64_RAM_WIPE_64B ""
+    #define ARM64_RAM_WIPE_96B ""
+#endif
+#if uECC_ARM64_NEED_4
+    if (nw == 4) {
+        const uint64_t *px = tab_x;
+        const uint64_t *py = tab_y;
+        uint32_t n = (uint32_t)num_pts;
+        __asm__ volatile (
+            "ldp    q0, q1, [%[pt], #0]\n\t"
+            "ldp    q2, q3, [%[pt], #32]\n\t"
+            "dup    v4.4s, %w[idx]\n\t"
+            "movi   v5.4s, #1\n\t"
+            "movi   v6.4s, #1\n\t"
+            "1:\n\t"
+            "cmeq   v7.4s, v5.4s, v4.4s\n\t"
+            "ldp    q16, q17, [%[px]], #32\n\t"
+            "ldp    q18, q19, [%[py]], #32\n\t"
+            "add    v5.4s, v5.4s, v6.4s\n\t"
+            "bit    v0.16b, v16.16b, v7.16b\n\t"
+            "bit    v1.16b, v17.16b, v7.16b\n\t"
+            "bit    v2.16b, v18.16b, v7.16b\n\t"
+            "bit    v3.16b, v19.16b, v7.16b\n\t"
+            "subs   %w[n], %w[n], #1\n\t"
+            "b.ne   1b\n\t"
+            "stp    q0, q1, [%[ox], #0]\n\t"
+            "stp    q2, q3, [%[oy], #0]\n\t"
+            ARM64_RAM_WIPE_64B
+            : [px] "+&r"(px), [py] "+&r"(py), [n] "+&r"(n)
+            : [pt] "r"(point), [ox] "r"(ox), [oy] "r"(oy), [idx] "r"((uint32_t)idx)
+            : "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7",
+              "v16", "v17", "v18", "v19", "cc", "memory"
+        );
+    } else
+#endif
+#if uECC_ARM64_NEED_6
+    if (nw == 6) {
+        const uint64_t *px = tab_x;
+        const uint64_t *py = tab_y;
+        uint32_t n = (uint32_t)num_pts;
+        __asm__ volatile (
+            "ldp    q0, q1, [%[pt], #0]\n\t"
+            "ldr    q2, [%[pt], #32]\n\t"
+            "ldp    q3, q4, [%[pt], #48]\n\t"
+            "ldr    q5, [%[pt], #80]\n\t"
+            "dup    v6.4s, %w[idx]\n\t"
+            "movi   v7.4s, #1\n\t"
+            "movi   v22.4s, #1\n\t"
+            "1:\n\t"
+            "cmeq   v23.4s, v7.4s, v6.4s\n\t"
+            "ldp    q16, q17, [%[px]], #32\n\t"
+            "ldr    q18, [%[px]], #16\n\t"
+            "ldp    q19, q20, [%[py]], #32\n\t"
+            "ldr    q21, [%[py]], #16\n\t"
+            "add    v7.4s, v7.4s, v22.4s\n\t"
+            "bit    v0.16b, v16.16b, v23.16b\n\t"
+            "bit    v1.16b, v17.16b, v23.16b\n\t"
+            "bit    v2.16b, v18.16b, v23.16b\n\t"
+            "bit    v3.16b, v19.16b, v23.16b\n\t"
+            "bit    v4.16b, v20.16b, v23.16b\n\t"
+            "bit    v5.16b, v21.16b, v23.16b\n\t"
+            "subs   %w[n], %w[n], #1\n\t"
+            "b.ne   1b\n\t"
+            "stp    q0, q1, [%[ox], #0]\n\t"
+            "str    q2, [%[ox], #32]\n\t"
+            "stp    q3, q4, [%[oy], #0]\n\t"
+            "str    q5, [%[oy], #32]\n\t"
+            ARM64_RAM_WIPE_96B
+            : [px] "+&r"(px), [py] "+&r"(py), [n] "+&r"(n)
+            : [pt] "r"(point), [ox] "r"(ox), [oy] "r"(oy), [idx] "r"((uint32_t)idx)
+            : "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7",
+              "v16", "v17", "v18", "v19", "v20", "v21", "v22", "v23",
+              "cc", "memory"
+        );
+    } else
+#endif
+#if uECC_ARM64_NEED_3
+    if (nw == 3) {
+        const uint64_t *px = tab_x;
+        const uint64_t *py = tab_y;
+        const uint64_t *pty = point + 3;
+        uint32_t n = (uint32_t)num_pts;
+        __asm__ volatile (
+            "ldr    q0, [%[pt], #0]\n\t"
+            "ldr    d1, [%[pt], #16]\n\t"
+            "ldr    q2, [%[pty], #0]\n\t"
+            "ldr    d3, [%[pty], #16]\n\t"
+            "dup    v4.4s, %w[idx]\n\t"
+            "movi   v5.4s, #1\n\t"
+            "movi   v6.4s, #1\n\t"
+            "1:\n\t"
+            "cmeq   v7.4s, v5.4s, v4.4s\n\t"
+            "ldr    q16, [%[px], #0]\n\t"
+            "ldr    d17, [%[px], #16]\n\t"
+            "add    %[px], %[px], #24\n\t"
+            "ldr    q18, [%[py], #0]\n\t"
+            "ldr    d19, [%[py], #16]\n\t"
+            "add    %[py], %[py], #24\n\t"
+            "add    v5.4s, v5.4s, v6.4s\n\t"
+            "bit    v0.16b, v16.16b, v7.16b\n\t"
+            "bit    v1.16b, v17.16b, v7.16b\n\t"
+            "bit    v2.16b, v18.16b, v7.16b\n\t"
+            "bit    v3.16b, v19.16b, v7.16b\n\t"
+            "subs   %w[n], %w[n], #1\n\t"
+            "b.ne   1b\n\t"
+            "str    q0, [%[ox], #0]\n\t"
+            "str    d1, [%[ox], #16]\n\t"
+            "str    q2, [%[oy], #0]\n\t"
+            "str    d3, [%[oy], #16]\n\t"
+            ARM64_RAM_WIPE_64B
+            : [px] "+&r"(px), [py] "+&r"(py), [n] "+&r"(n)
+            : [pt] "r"(point), [pty] "r"(pty), [ox] "r"(ox), [oy] "r"(oy), [idx] "r"((uint32_t)idx)
+            : "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7",
+              "v16", "v17", "v18", "v19", "cc", "memory"
+        );
+    } else
+#endif
+#undef ARM64_RAM_WIPE_64B
+#undef ARM64_RAM_WIPE_96B
+#else /* !(uECC_ARM64_DESKTOP_TABLES && defined(__ARM_NEON)) */
 #if uECC_ARM64_NEED_4
     if (nw == 4) {
         const uint64_t *px = tab_x;
@@ -2641,6 +2780,7 @@ static void ct_select_ram_point(uECC_word_t *ox,
         );
     } else
 #endif
+#endif /* uECC_ARM64_DESKTOP_TABLES && defined(__ARM_NEON) */
     {
         uint8_t m;
         uint64_t mk0 = ct_eq_mask(0u, idx);

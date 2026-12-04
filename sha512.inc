@@ -443,7 +443,7 @@ static uint64_t sha512_read_u64_rom(const uint64_t *p) {
 #endif
 }
 
-#if !asm_sha512_compress
+#if !asm_sha512_compress || asm_sha512_need_c_fallback
 #if (uECC_SHA_COMPACT == 3)
 /* 32-bit-split 64-bit rotate/shift by public FIPS 180-4 constant n (avoids libgcc
    64-bit variable-shift helpers and eliminates 10 inlined 64-bit rotates). */
@@ -495,7 +495,7 @@ static uint64_t sha512_load_be64(const uint8_t *p) {
 }
 #endif
 
-#endif /* !asm_sha512_compress */
+#endif /* !asm_sha512_compress || asm_sha512_need_c_fallback */
 
 uECC_NOINLINE static void sha512_store_be64(uint8_t *p, uint64_t v) {
     unsigned i;
@@ -505,12 +505,12 @@ uECC_NOINLINE static void sha512_store_be64(uint8_t *p, uint64_t v) {
     }
 }
 
-#if asm_sha512_compress
-static void sha512_compress(uint64_t state[8], const uint8_t block[128]) {
-    x64_sha512_compress(state, block, sha512_K);
-}
+#if !asm_sha512_compress || asm_sha512_need_c_fallback
+#if asm_sha512_need_c_fallback
+uECC_CT_NOINLINE static void sha512_compress_c(uint64_t state[8], const uint8_t block[128]) {
 #else
 uECC_NOINLINE static void sha512_compress(uint64_t state[8], const uint8_t block[128]) {
+#endif
     uint64_t w[16];
 #if (uECC_SHA_COMPACT == 3)
     uint64_t v[8];
@@ -585,6 +585,24 @@ uECC_NOINLINE static void sha512_compress(uint64_t state[8], const uint8_t block
 #else
     state[0] += a; state[1] += b; state[2] += c; state[3] += d;
     state[4] += e; state[5] += f; state[6] += g; state[7] += h;
+#endif
+}
+#endif /* !asm_sha512_compress || asm_sha512_need_c_fallback */
+
+#if asm_sha512_compress
+static void sha512_compress(uint64_t state[8], const uint8_t block[128]) {
+#if uECC_ARM64_SHA_ASM
+#if uECC_ARM64_STATIC_SHA512
+    arm64_sha512_compress_hw(state, block, sha512_K);
+#else
+    if (uECC_ARM64_HAS_SHA512()) {
+        arm64_sha512_compress_hw(state, block, sha512_K);
+        return;
+    }
+    sha512_compress_c(state, block);
+#endif
+#else
+    x64_sha512_compress(state, block, sha512_K);
 #endif
 }
 #endif /* asm_sha512_compress */

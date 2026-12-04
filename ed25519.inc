@@ -589,7 +589,7 @@ static int8_t ed25519_wmof_next(const uint8_t k[32], int *pos, uint8_t w) {
 
 #define uECC_ED25519_VERIFY_A_PTS (1 << (uECC_ED25519_VERIFY_WA - 2))
 
-#if uECC_ED25519_VERIFY_COMB_REUSE && !uECC_X64_DESKTOP_TABLES
+#if uECC_ED25519_VERIFY_COMB_REUSE && !uECC_DESKTOP_TABLES
 /* Returns bit pos of the signed-binary encoding m = (s >> 1) | 2^(wd - 1) for public s < 2^255. */
 static uint8_t ed25519_comb_mbit(const uint8_t s[32], int pos) {
     if (pos == uECC_X25519_COMB_TEETH * uECC_X25519_COMB_D - 1) {
@@ -629,7 +629,7 @@ uECC_NOINLINE static void ed25519_double_scalarmult_vartime(uECC_word_t *X,
     uECC_word_t work[4 * uECC_X25519_WORDS];
     uECC_word_t t0[uECC_X25519_WORDS], t1[uECC_X25519_WORDS], t2[uECC_X25519_WORDS];
     uECC_word_t d2[uECC_X25519_WORDS];
-#if !(uECC_ED25519_VERIFY_COMB_REUSE && !uECC_X64_DESKTOP_TABLES)
+#if !(uECC_ED25519_VERIFY_COMB_REUSE && !uECC_DESKTOP_TABLES)
     int spos = 256, kpos = 256, i;
     int8_t sd, kd;
 #else
@@ -696,7 +696,7 @@ uECC_NOINLINE static void ed25519_double_scalarmult_vartime(uECC_word_t *X,
     Z[0] = 1u;
     uECC_vli_clear(T, uECC_X25519_WORDS);
 
-#if uECC_ED25519_VERIFY_COMB_REUSE && !uECC_X64_DESKTOP_TABLES
+#if uECC_ED25519_VERIFY_COMB_REUSE && !uECC_DESKTOP_TABLES
     {
         const int b = uECC_X25519_COMB_D / uECC_X25519_COMB_TABLES;
         int s_nz = 0;
@@ -780,7 +780,7 @@ uECC_NOINLINE static void ed25519_double_scalarmult_vartime(uECC_word_t *X,
             }
         }
     }
-#else /* !uECC_ED25519_VERIFY_COMB_REUSE || uECC_X64_DESKTOP_TABLES */
+#else /* !uECC_ED25519_VERIFY_COMB_REUSE || uECC_DESKTOP_TABLES */
 #if uECC_ED25519_VERIFY_COMB_REUSE
     #define uECC_ED25519_EFF_WB 6
 #else
@@ -841,7 +841,7 @@ uECC_NOINLINE static void ed25519_double_scalarmult_vartime(uECC_word_t *X,
         }
     }
 #undef uECC_ED25519_EFF_WB
-#endif /* uECC_ED25519_VERIFY_COMB_REUSE && !uECC_X64_DESKTOP_TABLES */
+#endif /* uECC_ED25519_VERIFY_COMB_REUSE && !uECC_DESKTOP_TABLES */
 #undef uECC_ED25519_TABA
 }
 

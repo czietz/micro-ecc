@@ -135,6 +135,21 @@
     #define uECC_ARM64_SAFEGCD62 0
 #endif
 
+/* uECC_ARM64_DESKTOP_TABLES - Enables desktop-tier 0-doubling precomputed fixed-base tables
+   (w=7 Weierstrass, w=6 Ed25519/X25519, reusing x64_desktop_tables.inc) and 128-bit NEON
+   constant-time table scanners (with GPR fallback for +nosimd) on AArch64.
+   Default: 0 (opt-in via -DuECC_ARM64_DESKTOP_TABLES=1 at optimization level >= 1). */
+#ifndef uECC_ARM64_DESKTOP_TABLES
+    #define uECC_ARM64_DESKTOP_TABLES 0
+#endif
+
+/* uECC_ARM64_SHA_ASM - Enables ARMv8.0 Crypto SHA-256 and ARMv8.2 Crypto SHA-512 compression
+   (asm_arm64_sha.inc) with compile-time fast path and runtime HWCAP/sysctl dispatch on AArch64.
+   Default: 0 (opt-in via -DuECC_ARM64_SHA_ASM=1 at optimization level >= 1). */
+#ifndef uECC_ARM64_SHA_ASM
+    #define uECC_ARM64_SHA_ASM 0
+#endif
+
 /* Level 1 on ARM with uECC_CONSTANT_TIME == 0 favors code size: it uses the smaller
    (variable-time) C fast reductions, the generic mod-n multiplication (uECC_vli_modMult),
    and the binary extended Euclidean inversion. Levels >= 2 (and level 1 with
@@ -1294,6 +1309,12 @@
          (uECC_X64_ASM || uECC_X25519_X64_ASM) && (uECC_OPTIMIZATION_LEVEL >= 6))
 #endif
 
+#define uECC_DESKTOP_TABLES (uECC_X64_DESKTOP_TABLES || uECC_ARM64_DESKTOP_TABLES)
+#define uECC_WEIER_DESKTOP_ACTIVE \
+    (uECC_HAS_WEIERSTRASS && uECC_FIXED_BASE_COMB && \
+     (uECC_ARM64_DESKTOP_TABLES || \
+      (uECC_X64_DESKTOP_TABLES && (uECC_MULT_WINDOW || uECC_CONSTANT_TIME))))
+
 /* Effective verify comb-reuse predicates (0 whenever uECC_VERIFY_COMB_REUSE == 0 or
    when no fixed-base table is compiled in). */
 #define uECC_WEIER_VERIFY_COMB_REUSE \
@@ -1364,6 +1385,26 @@
     ((uECC_PLATFORM != uECC_arm64) || (uECC_WORD_SIZE != 8) || \
      !uECC_HAVE_GNU_ASM || !SUPPORTS_INT128 || (uECC_OPTIMIZATION_LEVEL == 0))
     #error "uECC_ARM64_SAFEGCD62=1 requires ARM64 (AArch64) with uECC_WORD_SIZE=8, GNU inline asm, __int128, and optimization level >= 1"
+#endif
+#if (uECC_ARM64_DESKTOP_TABLES < 0) || (uECC_ARM64_DESKTOP_TABLES > 1)
+    #error "uECC_ARM64_DESKTOP_TABLES must be 0 or 1"
+#endif
+#if uECC_ARM64_DESKTOP_TABLES && \
+    ((uECC_PLATFORM != uECC_arm64) || (uECC_WORD_SIZE != 8) || \
+     !uECC_HAVE_GNU_ASM || (uECC_OPTIMIZATION_LEVEL == 0))
+    #error "uECC_ARM64_DESKTOP_TABLES=1 requires ARM64 (AArch64) with uECC_WORD_SIZE=8, GNU inline asm, and optimization level >= 1"
+#endif
+#if uECC_ARM64_DESKTOP_TABLES && \
+    ((defined(__BYTE_ORDER__) && defined(__ORDER_LITTLE_ENDIAN__) && \
+      (__BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__)) || defined(__AARCH64EB__))
+    #error "uECC_ARM64_DESKTOP_TABLES=1 requires little-endian ARM64 (AArch64)"
+#endif
+#if (uECC_ARM64_SHA_ASM < 0) || (uECC_ARM64_SHA_ASM > 1)
+    #error "uECC_ARM64_SHA_ASM must be 0 or 1"
+#endif
+#if uECC_ARM64_SHA_ASM && \
+    ((uECC_PLATFORM != uECC_arm64) || !uECC_HAVE_GNU_ASM || (uECC_OPTIMIZATION_LEVEL == 0))
+    #error "uECC_ARM64_SHA_ASM=1 requires ARM64 (AArch64) with GNU inline asm and optimization level >= 1"
 #endif
 #if (uECC_RV_SAFEGCD_ASM < 0) || (uECC_RV_SAFEGCD_ASM > 1)
     #error "uECC_RV_SAFEGCD_ASM must be 0 or 1"
