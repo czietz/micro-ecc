@@ -2175,6 +2175,7 @@ static uECC_Curve load_curve(uECC_Curve curve) {
 From http://eprint.iacr.org/2011/338.pdf
 */
 
+#if uECC_NEED_JACOBIAN_DBL
 /* Modify (x1, y1) => (x1 * z^2, y1 * z^3) */
 static void apply_z(uECC_word_t * X1,
                     uECC_word_t * Y1,
@@ -2187,8 +2188,9 @@ static void apply_z(uECC_word_t * X1,
     vli_field_mult(t1, t1, Z, curve);  /* z^3 */
     vli_field_mult(Y1, Y1, t1, curve); /* y1 * z^3 */
 }
+#endif /* uECC_NEED_JACOBIAN_DBL */
 
-#if !uECC_MULT_WINDOW
+#if !uECC_MULT_WINDOW && !uECC_HAMBURG_COZ
 /* P = (x1, y1) => 2P, (x2, y2) => P' */
 static void XYcZ_initial_double(uECC_word_t * X1,
                                 uECC_word_t * Y1,
@@ -2211,8 +2213,9 @@ static void XYcZ_initial_double(uECC_word_t * X1,
     curve_double_jacobian(X1, Y1, z, curve);
     apply_z(X2, Y2, z, curve);
 }
-#endif /* !uECC_MULT_WINDOW */
+#endif /* !uECC_MULT_WINDOW && !uECC_HAMBURG_COZ */
 
+#if !uECC_HAMBURG_COZ || uECC_MULT_WINDOW || uECC_HAS_ECDSA || uECC_ENABLE_VLI_API
 /* Input P = (x1, y1, Z), Q = (x2, y2, Z)
    Output P' = (x1', y1', Z3), P + Q = (x3, y3, Z3)
    or P => P', Q => P + Q
@@ -2245,8 +2248,9 @@ static void XYcZ_add(uECC_word_t * X1,
 
     uECC_vli_set(X2, t5, num_words);                   /* move x3 to output */
 }
+#endif /* XYcZ_add */
 
-#if !uECC_MULT_WINDOW || (uECC_HAS_ECDSA && (((uECC_VERIFY_METHOD == 1) && uECC_NEED_NON_GLV_VERIFY) || \
+#if (!uECC_MULT_WINDOW && !uECC_HAMBURG_COZ) || (uECC_HAS_ECDSA && (((uECC_VERIFY_METHOD == 1) && uECC_NEED_NON_GLV_VERIFY) || \
     (uECC_USE_SECP256K1_GLV && (uECC_VERIFY_METHOD != 2) && (uECC_VERIFY_METHOD != 3))))
 /* Input P = (x1, y1, Z), Q = (x2, y2, Z), sub = x1 - x2
    Output P - Q = (x3', y3', Z3), P + Q = (x3, y3, Z3)
@@ -2341,6 +2345,270 @@ uECC_NOINLINE static void ct_cswap(uECC_word_t *a,
 #endif /* !asm_ct_cswap */
 #endif /* uECC_PTR_SWAP */
 
+#if uECC_HAMBURG_COZ
+static uECC_word_t ct_vli_is_zero_mask(const uECC_word_t *vli, wordcount_t num_words);
+
+/* Constant-time masked copy: dst = mask ? src : dst (mask must be 0 or all-ones). */
+static void hamburg_ct_cmov(uECC_word_t *dst,
+                            const uECC_word_t *src,
+                            uECC_word_t mask,
+                            wordcount_t num_words) {
+    wordcount_t i;
+    uECC_BARRIER_G(mask);
+    for (i = 0; i < num_words; ++i) {
+        dst[i] ^= (uECC_word_t)((dst[i] ^ src[i]) & mask);
+    }
+}
+
+/* Constant-time word-wise AND mask: dst[i] &= mask. */
+static void hamburg_ct_and(uECC_word_t *dst,
+                           uECC_word_t mask,
+                           wordcount_t num_words) {
+    wordcount_t i;
+    uECC_BARRIER_G(mask);
+    for (i = 0; i < num_words; ++i) {
+        dst[i] &= mask;
+    }
+}
+
+/* On desktop 64-bit targets where vli_field_mult/square are inlined asm, keep cold
+   setup/finalize calls out-of-line so they do not duplicate ~15 inline copies. */
+#if (uECC_PLATFORM == uECC_x86_64) || (uECC_PLATFORM == uECC_arm64)
+uECC_NOINLINE static void hamburg_mul_cold(uECC_word_t *r,
+                                           const uECC_word_t *a,
+                                           const uECC_word_t *b,
+                                           uECC_Curve curve) {
+    vli_field_mult(r, a, b, curve);
+}
+uECC_NOINLINE static void hamburg_sqr_cold(uECC_word_t *r,
+                                           const uECC_word_t *a,
+                                           uECC_Curve curve) {
+    vli_field_square(r, a, curve);
+}
+#else
+#define hamburg_mul_cold vli_field_mult
+#define hamburg_sqr_cold vli_field_square
+#endif
+
+/* Compute out = 3 * in mod p using scratch (scratch must not alias in or out; out may alias in). */
+static void hamburg_mod_mul3(uECC_word_t *out,
+                             const uECC_word_t *in,
+                             uECC_word_t *scratch,
+                             const uECC_word_t *p,
+                             wordcount_t num_words) {
+    uECC_vli_modAdd(scratch, in, in, p, num_words);
+    uECC_vli_modAdd(out, scratch, in, p, num_words);
+}
+
+/* Compute out = 3 * xP^2 + a in internal field domain (standard or Montgomery).
+   out, xP, and scratch must not alias each other. */
+static void hamburg_tangent_num(uECC_word_t *out,
+                                const uECC_word_t *xP,
+                                uECC_word_t *scratch,
+                                uECC_Curve curve) {
+    wordcount_t num_words = uECC_CURVE_NUM_WORDS(curve);
+    const uECC_word_t *p = curve->p;
+    hamburg_sqr_cold(scratch, xP, curve);                 /* scratch = xP^2 */
+    uECC_vli_modAdd(out, scratch, scratch, p, num_words); /* out = 2 * xP^2 */
+    uECC_vli_modAdd(out, out, scratch, p, num_words);     /* out = 3 * xP^2 */
+#if uECC_SUPPORTS_BRAINPOOL
+    if (uECC_IS_BRAINPOOL(curve)) {
+#if (uECC_PLATFORM == uECC_avr) || (uECC_PLATFORM == uECC_pic18)
+        mont_load_const(scratch, curve->a_coeff, num_words);
+        uECC_vli_modAdd(out, out, scratch, p, num_words);
+#else
+        uECC_vli_modAdd(out, out, curve->a_coeff, p, num_words);
+#endif
+        return;
+    }
+#endif
+#if uECC_SUPPORTS_A_MINUS_3
+    if (!uECC_IS_SECP256K1(curve)) {
+        vli_field_set_one(scratch, curve);                /* scratch = 1 */
+        uECC_vli_modSub(out, out, scratch, p, num_words);
+        uECC_vli_modSub(out, out, scratch, p, num_words);
+        uECC_vli_modSub(out, out, scratch, p, num_words); /* out = 3 * xP^2 - 3 */
+    }
+#endif
+}
+
+/* Complete Co-Z Montgomery ladder (Hamburg, TCHES 2020 / ePrint 2020/437):
+   State (X0, X1, M, YP) = ((xQ - xP)*Z^2, (xR - xP)*Z^2, m*Z, 2*yP*Z^3) where Q - R = +/-P
+   and the line through P, Q (or -Q), -R (or R) has slope m. Each ladder step updates
+   (Q, R) -> (Q + R, 2*R) in 8M + 3S + 7A using 6 field registers total (X[2], M, YP, t1, t2).
+   Handles all regularized scalars k in 1..n-1 (including 1, n-2, n-1) and xP == 0 in constant time.
+   result may overlap point. */
+static void EccPoint_mult(uECC_word_t * result,
+                          const uECC_word_t * point,
+                          const uECC_word_t * scalar,
+                          const uECC_word_t * initial_Z,
+                          bitcount_t num_bits,
+                          uECC_Curve curve) {
+    uECC_word_t X[2][uECC_MAX_WORDS];
+    uECC_word_t M[uECC_MAX_WORDS];
+    uECC_word_t YP[uECC_MAX_WORDS];
+    uECC_word_t t1[uECC_MAX_WORDS];
+    uECC_word_t t2[uECC_MAX_WORDS];
+    wordcount_t num_words = uECC_CURVE_NUM_WORDS(curve);
+    const uECC_word_t *p = curve->p;
+    bitcount_t i;
+    uECC_word_t b;
+    uECC_word_t zero_mask;
+#if uECC_PTR_SWAP
+    uECC_word_t *x_qp, *x_rp;
+#else
+    uECC_word_t prev_b = 1;
+    uECC_word_t *x_qp = X[0];
+    uECC_word_t *x_rp = X[1];
+#endif
+
+    /* Setup state for (Q = P, R = 2P) at Z0 = 2*yP (tangent line at P):
+       M = 3*xP^2 + a, X0 = 0, X1 = M^2 - 3*xP*Z0^2, YP = Z0^4. */
+    vli_field_point_to_internal(t1, t2, point, curve);    /* t1 = xP, t2 = yP */
+    hamburg_tangent_num(M, t1, X[0], curve);              /* M = 3*xP^2 + a */
+    uECC_vli_modAdd(t2, t2, t2, p, num_words);            /* t2 = Z0 = 2*yP */
+    hamburg_sqr_cold(t2, t2, curve);                      /* t2 = Z0^2 */
+    hamburg_sqr_cold(YP, t2, curve);                      /* YP = Z0^4 = 2*yP*Z0^3 */
+    hamburg_mul_cold(t1, t1, t2, curve);                  /* t1 = xP * Z0^2 */
+    hamburg_mod_mul3(t1, t1, t2, p, num_words);           /* t1 = 3*xP*Z0^2 */
+    hamburg_sqr_cold(X[1], M, curve);                     /* X[1] = M^2 */
+    uECC_vli_modSub(X[1], X[1], t1, p, num_words);        /* X[1] = (x_{2P} - xP) * Z0^2 */
+    uECC_vli_clear(X[0], num_words);                      /* X[0] = (x_P - xP) * Z0^2 = 0 */
+
+    /* Apply projective Z blinding when initial_Z is provided. */
+    if (initial_Z) {
+        hamburg_mul_cold(M, M, initial_Z, curve);         /* M * z */
+        hamburg_sqr_cold(t1, initial_Z, curve);           /* z^2 */
+        hamburg_mul_cold(X[1], X[1], t1, curve);          /* X1 * z^2 (X0 == 0) */
+        hamburg_mul_cold(t1, t1, initial_Z, curve);       /* z^3 */
+        hamburg_mul_cold(YP, YP, t1, curve);              /* YP * z^3 */
+    }
+
+    /* Main ladder loop: 8M + 3S + 7A per bit. */
+    for (i = num_bits - 2; i >= 0; --i) {
+        b = vli_bit(scalar, i);
+#if uECC_PTR_SWAP
+        select_ptr(b, X[0], X[1], &x_qp, &x_rp);
+#else
+        ct_cswap(X[0], X[1], (uECC_word_t)(prev_b ^ b), num_words);
+        prev_b = b;
+#endif
+        vli_field_mult(t1, M, x_rp, curve);               /* M1: t1   = M * XRP */
+        uECC_vli_modAdd(t1, t1, t1, p, num_words);        /* A1: t1   = 2 * M * XRP */
+        uECC_vli_modAdd(t1, t1, YP, p, num_words);        /* A2: t1   = YR = YP + 2 * M * XRP */
+        uECC_vli_modSub(x_qp, x_qp, x_rp, p, num_words);  /* A3: x_qp = E = XQP - XRP */
+        vli_field_mult(t2, t1, x_qp, curve);              /* M2: t2   = F = YR * E */
+        vli_field_square(x_qp, x_qp, curve);              /* S1: x_qp = GL = E^2 */
+        vli_field_mult(x_rp, x_rp, x_qp, curve);          /* M3: x_rp = XRP' = XRP * GL */
+        vli_field_mult(M, M, t2, curve);                  /* M4: M    = M' = M * F */
+        vli_field_mult(t2, t2, x_qp, curve);              /* M5: t2   = F * GL */
+        vli_field_mult(YP, YP, t2, curve);                /* M6: YP   = YP' = YP * F * GL */
+        vli_field_square(t1, t1, curve);                  /* S2: t1   = H = YR^2 */
+        uECC_vli_modAdd(x_qp, t1, M, p, num_words);       /* A4: x_qp = K = H + M' */
+        uECC_vli_modAdd(t2, x_qp, M, p, num_words);       /* A5: t2   = L = K + M' */
+        uECC_vli_modSub(M, x_rp, x_qp, p, num_words);     /* A6: M    = M'' = XRP' - K */
+        vli_field_mult(x_qp, t1, t2, curve);              /* M7: x_qp = XSP = H * L */
+        vli_field_square(x_rp, x_rp, curve);              /* S3: x_rp = XRP'^2 */
+        uECC_vli_modAdd(x_rp, x_rp, YP, p, num_words);    /* A7: x_rp = XTP = XRP'^2 + YP' */
+        vli_field_mult(YP, YP, t1, curve);                /* M8: YP   = YP'' = YP' * H */
+    }
+
+#if !uECC_PTR_SWAP
+    ct_cswap(X[0], X[1], (uECC_word_t)(prev_b ^ 1u), num_words);
+#endif
+
+    /* Finalize: recover 1/Z and affine (xQ, yQ) = k * P.
+       For regularized scalars k in 1..n-1, YP == 0 iff k_reg in {2n-2, 2n-1, 2n, 2n+1}
+       (i.e. k in {n-2, n-1, 0, 1}), distinguished in constant time by bits (b1, b0). */
+    zero_mask = ct_vli_is_zero_mask(YP, num_words);
+
+#if uECC_SUPPORTS_secp160r1 || uECC_SUPPORTS_secp192r1 || \
+    uECC_SUPPORTS_secp256r1 || uECC_SUPPORTS_secp384r1
+    {
+        uECC_word_t x_is_zero = uECC_vli_isZero(point, num_words);
+        if (x_is_zero) {
+            /* Input point has xP == 0 (all supported curves admitting xP == 0 have a == -3):
+               A4 = X0 * X1 + M * YP = a * Z^4 = -3 * Z^4, so -A4 = 3 * Z^4 and
+               1/Z = (3 * YP) / (2 * yP * (-A4)). */
+            hamburg_mul_cold(t1, X[0], X[1], curve);      /* t1 = X0 * X1 */
+            hamburg_mul_cold(t2, M, YP, curve);           /* t2 = M * YP */
+            uECC_vli_modAdd(t1, t1, t2, p, num_words);    /* t1 = A4 = -3 * Z^4 */
+            uECC_vli_clear(t2, num_words);
+            uECC_vli_modSub(t1, t2, t1, p, num_words);    /* t1 = -A4 = 3 * Z^4 */
+            hamburg_mod_mul3(X[1], YP, t2, p, num_words); /* X[1] = num_norm = 3 * YP */
+        } else {
+            /* xP != 0: C = M^2 - X0 - X1 = 3 * xP * Z^2, so
+               1/Z = (2 * yP * C) / (3 * xP * YP). */
+            hamburg_sqr_cold(t2, M, curve);               /* t2 = M^2 */
+            uECC_vli_modSub(t2, t2, X[0], p, num_words);  /* t2 = M^2 - X0 */
+            uECC_vli_modSub(X[1], t2, X[1], p, num_words); /* X[1] = C = M^2 - X0 - X1 */
+            vli_field_to_internal(t1, point, curve);      /* t1 = xP */
+            hamburg_mul_cold(YP, YP, t1, curve);          /* YP = xP * YP */
+            hamburg_mod_mul3(YP, YP, t1, p, num_words);   /* YP = D_norm = 3 * xP * YP */
+        }
+        vli_field_to_internal(t2, point + num_words, curve); /* t2 = yP */
+        uECC_vli_modAdd(t2, t2, t2, p, num_words);        /* t2 = 2 * yP */
+        hamburg_mul_cold(x_is_zero ? YP : X[1], x_is_zero ? t1 : X[1], t2, curve);
+    }
+#else
+    /* xP != 0: C = M^2 - X0 - X1 = 3 * xP * Z^2, so 1/Z = (2 * yP * C) / (3 * xP * YP). */
+    hamburg_sqr_cold(t2, M, curve);                       /* t2 = M^2 */
+    uECC_vli_modSub(t2, t2, X[0], p, num_words);          /* t2 = M^2 - X0 */
+    uECC_vli_modSub(X[1], t2, X[1], p, num_words);        /* X[1] = C = M^2 - X0 - X1 */
+    vli_field_to_internal(t1, point, curve);              /* t1 = xP */
+    hamburg_mul_cold(YP, YP, t1, curve);                  /* YP = xP * YP */
+    hamburg_mod_mul3(YP, YP, t1, p, num_words);           /* YP = D_norm = 3 * xP * YP */
+    vli_field_to_internal(t2, point + num_words, curve);  /* t2 = yP */
+    uECC_vli_modAdd(t2, t2, t2, p, num_words);            /* t2 = 2 * yP */
+    hamburg_mul_cold(X[1], X[1], t2, curve);              /* X[1] = num_norm = 2 * yP * C */
+#endif
+
+    {
+        uECC_word_t b0 = vli_bit(scalar, 0);
+        uECC_word_t b1 = vli_bit(scalar, 1);
+        uECC_word_t m_b0, m_b1, is_m2P, is_mP, is_O, clear_dx_mask, keep_res_mask;
+        uECC_BARRIER_R(b0);
+        uECC_BARRIER_R(b1);
+        m_b0 = (uECC_word_t)((uECC_word_t)0 - b0);
+        m_b1 = (uECC_word_t)((uECC_word_t)0 - b1);
+        is_m2P = (uECC_word_t)(zero_mask & (uECC_word_t)~m_b1 & (uECC_word_t)~m_b0);
+        is_mP  = (uECC_word_t)(zero_mask & (uECC_word_t)~m_b1 & m_b0);
+        is_O   = (uECC_word_t)(zero_mask & m_b1 & (uECC_word_t)~m_b0);
+        clear_dx_mask = (uECC_word_t)~(uECC_word_t)(zero_mask & (uECC_word_t)~is_m2P);
+        keep_res_mask = (uECC_word_t)~is_O;
+
+        hamburg_ct_cmov(YP, t2, zero_mask, num_words);    /* denom = zero_mask ? 2*yP : D_norm */
+        vli_field_set_one(t1, curve);
+        hamburg_ct_cmov(X[1], t1, zero_mask, num_words);  /* num   = zero_mask ? 1    : num_norm */
+        vli_field_inv(YP, curve);                         /* YP = 1 / denom (never 0) */
+        hamburg_mul_cold(YP, X[1], YP, curve);            /* YP = invZ (or 1 / (2*yP)) */
+
+        vli_field_to_internal(X[1], point, curve);        /* X[1] = xP */
+        hamburg_tangent_num(t1, X[1], t2, curve);         /* t1 = 3*xP^2 + a */
+        hamburg_ct_cmov(M, t1, is_m2P, num_words);        /* M = is_m2P ? (3*xP^2 + a) : M */
+        hamburg_mul_cold(M, M, YP, curve);                /* M = m = M/Z (or m0 for -2P) */
+
+        hamburg_sqr_cold(YP, YP, curve);                  /* YP = invZ^2 */
+        hamburg_mul_cold(t1, X[0], YP, curve);            /* t1 = normal dx = X0 * invZ^2 */
+        hamburg_mod_mul3(YP, X[1], t2, p, num_words);     /* YP = 3*xP */
+        hamburg_sqr_cold(t2, M, curve);                   /* t2 = m0^2 */
+        uECC_vli_modSub(t2, t2, YP, p, num_words);        /* t2 = m0^2 - 3*xP */
+        hamburg_ct_cmov(t1, t2, is_m2P, num_words);       /* t1 = is_m2P ? (m0^2 - 3*xP) : dx */
+        hamburg_ct_and(t1, clear_dx_mask, num_words);     /* 0 for +P, -P, O */
+
+        uECC_vli_modAdd(X[0], X[1], t1, p, num_words);    /* X[0] = xQ = xP + dx */
+        vli_field_to_internal(X[1], point + num_words, curve); /* X[1] = yP */
+        hamburg_mul_cold(t2, M, t1, curve);               /* t2 = m * dx */
+        uECC_vli_modAdd(t2, t2, X[1], p, num_words);      /* t2 = yQ = yP + m * dx */
+        uECC_vli_clear(t1, num_words);
+        uECC_vli_modSub(t1, t1, t2, p, num_words);        /* t1 = -yQ mod p */
+        hamburg_ct_cmov(t2, t1, is_mP, num_words);        /* negate y for k = n - 1 */
+        hamburg_ct_and(X[0], keep_res_mask, num_words);
+        hamburg_ct_and(t2, keep_res_mask, num_words);
+        vli_field_point_from_internal(result, X[0], t2, curve);
+    }
+}
+#else /* !uECC_HAMBURG_COZ */
 /* result may overlap point. */
 static void EccPoint_mult(uECC_word_t * result,
                           const uECC_word_t * point,
@@ -2494,11 +2762,12 @@ static void EccPoint_mult(uECC_word_t * result,
     vli_field_point_from_internal(result, x0, y0, curve);
 #endif
 }
+#endif /* uECC_HAMBURG_COZ */
 #endif /* !uECC_MULT_WINDOW */
 
 #define uECC_COMB_BRANCHLESS (uECC_FIXED_BASE_COMB && (uECC_CONSTANT_TIME || uECC_MULT_WINDOW))
 
-#if uECC_MULT_WINDOW || uECC_COMB_BRANCHLESS
+#if uECC_MULT_WINDOW || uECC_COMB_BRANCHLESS || (!uECC_MULT_WINDOW && uECC_HAMBURG_COZ)
 /* Constant-time all-ones mask iff v == 0. */
 uECC_INLINE uECC_word_t ct_is_zero_mask(uECC_word_t v) {
     uECC_word_t mask = (uECC_word_t)(ct_is_nonzero_bit(v) - (uECC_word_t)1u);
@@ -2506,7 +2775,7 @@ uECC_INLINE uECC_word_t ct_is_zero_mask(uECC_word_t v) {
     return mask;
 }
 
-#if (uECC_COMB_BRANCHLESS && (uECC_FIXED_BASE_COMB >= 2)) || uECC_USE_SECP256K1_GLV_ECDH || uECC_MULT_WINDOW
+#if (uECC_COMB_BRANCHLESS && (uECC_FIXED_BASE_COMB >= 2)) || uECC_USE_SECP256K1_GLV_ECDH || uECC_MULT_WINDOW || (!uECC_MULT_WINDOW && uECC_HAMBURG_COZ)
 /* Constant-time all-ones mask iff vli[0..num_words-1] == 0. */
 static uECC_word_t ct_vli_is_zero_mask(const uECC_word_t *vli, wordcount_t num_words) {
     uECC_word_t acc = 0;
@@ -2517,7 +2786,9 @@ static uECC_word_t ct_vli_is_zero_mask(const uECC_word_t *vli, wordcount_t num_w
     return ct_is_zero_mask(acc);
 }
 #endif
+#endif /* uECC_MULT_WINDOW || uECC_COMB_BRANCHLESS || (!uECC_MULT_WINDOW && uECC_HAMBURG_COZ) */
 
+#if uECC_MULT_WINDOW || uECC_COMB_BRANCHLESS
 #if (uECC_COMB_BRANCHLESS && (uECC_FIXED_BASE_COMB >= 2)) || uECC_USE_SECP256K1_GLV_ECDH
 uECC_NOINLINE
 static void ct_select_jacobian(uECC_word_t *X1,

@@ -631,6 +631,19 @@
     #error "uECC_MULT_WINDOW must be 0, 3, 4, or 5"
 #endif
 
+/* uECC_HAMBURG_COZ - Selects Mike Hamburg's TCHES 2020 (ePrint 2020/437) complete Co-Z
+   Montgomery ladder (8M + 3S + 7A per bit, 6 field registers) when uECC_MULT_WINDOW == 0:
+   0 - Classic Meloni/Hutter-Joye XYcZ_add/XYcZ_addC Co-Z ladder (9M + 5S + 17A per bit).
+   1 - Hamburg complete Co-Z Montgomery ladder (8M + 3S + 7A per bit; handles all scalars
+       1..n-1 including edge cases 1, n-2, n-1, with lower peak stack RAM). */
+#ifndef uECC_HAMBURG_COZ
+    #define uECC_HAMBURG_COZ 0
+#endif
+
+#if (uECC_HAMBURG_COZ < 0) || (uECC_HAMBURG_COZ > 1)
+    #error "uECC_HAMBURG_COZ must be 0 or 1"
+#endif
+
 /* uECC_CACHE_SAFE - Eliminates secret-dependent memory-access and pointer-swapping
    patterns that can leak via data caches on cached CPUs:
    - Disables pointer XOR swaps in Weierstrass Co-Z ladder / regularize_k() (uECC_PTR_SWAP=0)

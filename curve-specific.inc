@@ -150,6 +150,14 @@ static void p256_from_mont(uECC_word_t *dst, const uECC_word_t *src) {
     } \
 } while (0)
 
+#define vli_field_to_internal(dst, src, curve) do { \
+    if (uECC_IS_MONT_CURVE(curve)) { \
+        p256_to_mont((dst), (src), (curve)); \
+    } else { \
+        uECC_vli_set((dst), (src), uECC_CURVE_NUM_WORDS(curve)); \
+    } \
+} while (0)
+
 #define vli_field_from_internal(dst, src, curve) do { \
     if (uECC_IS_MONT_CURVE(curve)) { \
         p256_from_mont((dst), (src)); \
@@ -258,6 +266,14 @@ static void mont_from_domain(uECC_word_t *dst, const uECC_word_t *src, uECC_Curv
     } \
 } while (0)
 
+#define vli_field_to_internal(dst, src, curve) do { \
+    if (uECC_IS_MONT_CURVE(curve)) { \
+        mont_to_domain((dst), (src), (curve)); \
+    } else { \
+        uECC_vli_set((dst), (src), uECC_CURVE_NUM_WORDS(curve)); \
+    } \
+} while (0)
+
 #define vli_field_from_internal(dst, src, curve) do { \
     if (uECC_IS_MONT_CURVE(curve)) { \
         mont_from_domain((dst), (src), (curve)); \
@@ -326,6 +342,7 @@ uECC_MAYBE_UNUSED uECC_INLINE const uECC_word_t *vli_field_load_G(uECC_word_t *b
 #else /* !uECC_USE_MONT */
 #define vli_field_to_mont(vli, curve) ((void)0)
 #define vli_field_from_mont(vli, curve) ((void)0)
+#define vli_field_to_internal(dst, src, curve) uECC_vli_set((dst), (src), uECC_CURVE_NUM_WORDS(curve))
 #define vli_field_from_internal(dst, src, curve) uECC_vli_set((dst), (src), uECC_CURVE_NUM_WORDS(curve))
 #define vli_field_point_to_internal(dx, dy, src, curve) do { \
     uECC_vli_set((dx), (src), uECC_CURVE_NUM_WORDS(curve)); \
@@ -367,7 +384,7 @@ static void vli_field_set_one(uECC_word_t *z, uECC_Curve curve) {
 
 /* Inversions of public data (verification, ECDH window table) use vli_field_inv_pub(). */
 #define uECC_NEED_FIELD_INV_PUB (uECC_MULT_WINDOW || (uECC_HAS_ECDSA && ((uECC_VERIFY_METHOD == 2) || (uECC_VERIFY_METHOD == 3) || uECC_NEED_NON_GLV_VERIFY || !uECC_VERIFY_NO_FINAL_INV)))
-#if uECC_MULT_WINDOW || uECC_FIXED_BASE_COMB || uECC_ENABLE_VLI_API || (uECC_NEED_FIELD_INV_PUB && !uECC_PUB_INV_DISTINCT)
+#if uECC_MULT_WINDOW || uECC_FIXED_BASE_COMB || uECC_ENABLE_VLI_API || (!uECC_MULT_WINDOW && uECC_HAMBURG_COZ) || (uECC_NEED_FIELD_INV_PUB && !uECC_PUB_INV_DISTINCT)
 uECC_MONT_NOINLINE
 uECC_MAYBE_UNUSED static void vli_field_inv(uECC_word_t *z, uECC_Curve curve) {
 #if uECC_USE_BRAINPOOL_MONT
@@ -416,9 +433,13 @@ uECC_MAYBE_UNUSED static void vli_field_inv_pub(uECC_word_t *z, uECC_Curve curve
 #endif
 #undef uECC_MONT_NOINLINE
 
-#if ((!uECC_DBL_3M5S) && (uECC_SUPPORTS_secp160r1 || uECC_SUPPORTS_secp192r1 || \
+#define uECC_NEED_JACOBIAN_DBL \
+    (!uECC_HAMBURG_COZ || uECC_MULT_WINDOW || uECC_FIXED_BASE_COMB || \
+     uECC_HAS_ECDSA || uECC_ENABLE_VLI_API)
+
+#if uECC_NEED_JACOBIAN_DBL && (((!uECC_DBL_3M5S) && (uECC_SUPPORTS_secp160r1 || uECC_SUPPORTS_secp192r1 || \
     uECC_SUPPORTS_secp224r1 || uECC_SUPPORTS_secp256r1 || uECC_SUPPORTS_secp384r1)) || \
-    uECC_SUPPORTS_secp256k1
+    uECC_SUPPORTS_secp256k1)
 /* a = a / 2 mod p (a < p, p odd), constant time. */
 #if !asm_modHalf
 #if uECC_MODHALF_SINGLE_PASS && ((uECC_WORD_SIZE < 8) || SUPPORTS_INT128)
@@ -467,8 +488,8 @@ static void vli_modHalf(uECC_word_t *a,
 #endif /* !asm_modHalf */
 #endif
 
-#if uECC_SUPPORTS_secp160r1 || uECC_SUPPORTS_secp192r1 || \
-    uECC_SUPPORTS_secp224r1 || uECC_SUPPORTS_secp256r1 || uECC_SUPPORTS_secp384r1
+#if uECC_NEED_JACOBIAN_DBL && (uECC_SUPPORTS_secp160r1 || uECC_SUPPORTS_secp192r1 || \
+    uECC_SUPPORTS_secp224r1 || uECC_SUPPORTS_secp256r1 || uECC_SUPPORTS_secp384r1)
 #if uECC_DBL_3M5S
 /* dbl-2001-b (a = -3): 3M + 5S, 7 modAdd + 7 modSub, no halving, no copies.
    Z1 == 0 maps to Z3 == 0 (callers with uninitialized X1/Y1 skip when Z1 == 0). */
@@ -562,7 +583,7 @@ static void double_jacobian_default(uECC_word_t * X1,
 
 #endif /* uECC_SUPPORTS_secp... */
 
-#if uECC_SUPPORTS_BRAINPOOL
+#if uECC_NEED_JACOBIAN_DBL && uECC_SUPPORTS_BRAINPOOL
 /* General-a Jacobian doubling (dbl-2007-bl: 2M + 8S, 3 temporaries, constant-time, no halvings).
    Works identically in standard form (L0) and Montgomery domain (L1+, with a_coeff = a * R mod p).
    Z1 == 0 maps to Z3 == 0. */
@@ -2191,6 +2212,7 @@ static const struct uECC_Curve_t curve_secp256k1 = {
 uECC_Curve uECC_secp256k1(void) { return &curve_secp256k1; }
 
 
+#if uECC_NEED_JACOBIAN_DBL
 /* Double in place */
 static void double_jacobian_secp256k1(uECC_word_t * X1,
                                       uECC_word_t * Y1,
@@ -2224,6 +2246,7 @@ static void double_jacobian_secp256k1(uECC_word_t * X1,
     uECC_vli_modSub(Y1, Y1, t5, curve->p, num_words_secp256k1); /* t2 = B * (A - x3) - y1^4 = y3 */
 #endif
 }
+#endif /* uECC_NEED_JACOBIAN_DBL */
 
 #if uECC_MMOD_COMPACT && !uECC_ASM_MMOD && (uECC_WORD_SIZE == 4)
 /* Smaller, variable-time reduction (uECC_MMOD_COMPACT; level 1 on ARM). */
@@ -2910,6 +2933,7 @@ static void vli_mmod_fast_brainpoolP384r1(uECC_word_t *result, uECC_word_t *prod
 
 /* Direct curve dispatch for doubling, curve RHS, and modular square root (avoids storing
    function pointers in struct uECC_Curve_t so --gc-sections can strip unused helpers). */
+#if uECC_NEED_JACOBIAN_DBL
 #if (uECC_NUM_DBL_VARIANTS == 1)
     #if uECC_SUPPORTS_A_MINUS_3
         #define curve_double_jacobian double_jacobian_default
@@ -2942,6 +2966,7 @@ uECC_NOINLINE static void curve_double_jacobian(uECC_word_t *X1,
 #endif
 }
 #endif /* uECC_NUM_DBL_VARIANTS == 1 */
+#endif /* uECC_NEED_JACOBIAN_DBL */
 
 
 #if uECC_NEED_MOD_SQRT
