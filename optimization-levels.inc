@@ -712,6 +712,19 @@
     #error "uECC_HAMBURG_COZ must be 0 or 1"
 #endif
 
+/* uECC_POINT_VM - Replaces straight-line C point-arithmetic formulas (Weierstrass Co-Z,
+   Hamburg Co-Z, Jacobian doubling/madd, X25519 Montgomery ladder, and Ed25519 Edwards ops)
+   with a compact 2-byte-per-instruction register-file bytecode interpreter reading ROM
+   programs directly over caller pointer register files (zero extra big-int stack buffers).
+   Platform assembly point overrides remain intact. Default: 0. */
+#ifndef uECC_POINT_VM
+    #define uECC_POINT_VM 0
+#endif
+
+#if (uECC_POINT_VM < 0) || (uECC_POINT_VM > 1)
+    #error "uECC_POINT_VM must be 0 or 1"
+#endif
+
 /* uECC_CACHE_SAFE - Eliminates secret-dependent memory-access and pointer-swapping
    patterns that can leak via data caches on cached CPUs:
    - Disables pointer XOR swaps in Weierstrass Co-Z ladder / regularize_k() (uECC_PTR_SWAP=0)
@@ -1557,10 +1570,11 @@
     #endif
 #endif
 
-#if uECC_FIXED_BASE_COMB || uECC_USE_SECP256K1_GLV || uECC_USE_SECP256K1_GLV_ECDH || uECC_USE_MONT || uECC_SUPPORTS_BRAINPOOL || uECC_MODN_MULT_TABLE || (uECC_HAS_ECDSA && (uECC_VERIFY_METHOD == 3)) || (uECC_SUPPORTS_CURVE25519 && uECC_X25519_COMB) || uECC_SUPPORTS_ed25519 || uECC_SUPPORTS_SHA256 || uECC_SUPPORTS_SHA512
+#if uECC_FIXED_BASE_COMB || uECC_USE_SECP256K1_GLV || uECC_USE_SECP256K1_GLV_ECDH || uECC_USE_MONT || uECC_SUPPORTS_BRAINPOOL || uECC_MODN_MULT_TABLE || (uECC_HAS_ECDSA && (uECC_VERIFY_METHOD == 3)) || (uECC_SUPPORTS_CURVE25519 && uECC_X25519_COMB) || uECC_SUPPORTS_ed25519 || uECC_SUPPORTS_SHA256 || uECC_SUPPORTS_SHA512 || uECC_POINT_VM
     #if (uECC_PLATFORM == uECC_avr)
         #include <avr/pgmspace.h>
         #define uECC_COMB_PROGMEM PROGMEM
+        #define uECC_COMB_READ_BYTE(p) pgm_read_byte(p)
         #if (uECC_WORD_SIZE == 1)
             #define uECC_COMB_READ_WORD(p) ((uECC_word_t)pgm_read_byte(p))
         #elif (uECC_WORD_SIZE == 2)
@@ -1577,6 +1591,7 @@
         #endif
     #else
         #define uECC_COMB_PROGMEM
+        #define uECC_COMB_READ_BYTE(p) (*(p))
         #define uECC_COMB_READ_WORD(p) (*(p))
     #endif
 #endif

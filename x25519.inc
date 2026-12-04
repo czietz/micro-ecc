@@ -1684,6 +1684,114 @@ uECC_NOINLINE static void fe25519_mul9(uECC_word_t *r, const uECC_word_t *a) {
 } while (0)
 #endif /* !asm_fe25519_addsub */
 
+#if uECC_POINT_VM
+/* Compact 2-byte-per-instruction register-file bytecode VM for Curve25519/Ed25519 point ops.
+   Instruction format:
+     byte 0: [op:4 | dst:4]   (0x00 terminates execution; valid ops are 1..15)
+     byte 1: [src1:4 | src2:4]
+   FE25519_VM_OP_ADDSUB writes sum to regs[dst] and diff to regs[dst + 1].
+   FE25519_VM_OP_SQN repeats fe25519_sq count times where count = sqn_cnt[src2]. */
+#define uECC_FE25519_VM_HAS_SQ  (uECC_SQUARE_FUNC || asm_fe25519_sq)
+#define uECC_FE25519_VM_HAS_SQN (!uECC_X25519_USE_SAFEGCD || uECC_SUPPORTS_ed25519)
+
+#if uECC_FE25519_VM_HAS_SQN
+uECC_NOINLINE static void fe25519_sq_n(uECC_word_t *out, const uECC_word_t *in, unsigned count);
+#endif
+
+enum {
+    FE25519_VM_OP_END = 0,
+    FE25519_VM_OP_ADD,
+    FE25519_VM_OP_SUB,
+    FE25519_VM_OP_ADDSUB,
+    FE25519_VM_OP_MUL,
+#if uECC_FE25519_VM_HAS_SQ
+    FE25519_VM_OP_SQ,
+#endif
+#if uECC_FE25519_VM_HAS_SQN
+    FE25519_VM_OP_SQN,
+#endif
+#if uECC_SUPPORTS_x25519
+    FE25519_VM_OP_MUL121665,
+#endif
+    FE25519_VM_OP_COUNT
+};
+
+#define FE25519_VM_INS(op, d, s1, s2) \
+    (uint8_t)((((unsigned)(op)) << 4) | (unsigned)(d)), \
+    (uint8_t)((((unsigned)(s1)) << 4) | (unsigned)(s2))
+#define FE25519_VM_ADD(d, a, b)     FE25519_VM_INS(FE25519_VM_OP_ADD,       (d), (a), (b))
+#define FE25519_VM_SUB(d, a, b)     FE25519_VM_INS(FE25519_VM_OP_SUB,       (d), (a), (b))
+#define FE25519_VM_ADDSUB(d, a, b)  FE25519_VM_INS(FE25519_VM_OP_ADDSUB,    (d), (a), (b))
+#define FE25519_VM_MUL(d, a, b)     FE25519_VM_INS(FE25519_VM_OP_MUL,       (d), (a), (b))
+#if uECC_FE25519_VM_HAS_SQ
+#define FE25519_VM_SQ(d, a)         FE25519_VM_INS(FE25519_VM_OP_SQ,        (d), (a), 0u)
+#else
+#define FE25519_VM_SQ(d, a)         FE25519_VM_INS(FE25519_VM_OP_MUL,       (d), (a), (a))
+#endif
+#if uECC_FE25519_VM_HAS_SQN
+#define FE25519_VM_SQN(d, a, idx)   FE25519_VM_INS(FE25519_VM_OP_SQN,       (d), (a), (idx))
+#endif
+#if uECC_SUPPORTS_x25519
+#define FE25519_VM_MUL121665(d, a)  FE25519_VM_INS(FE25519_VM_OP_MUL121665, (d), (a), 0u)
+#endif
+#define FE25519_VM_END              0x00u
+
+uECC_MAYBE_UNUSED uECC_NOINLINE
+static void fe25519_vm_exec(const uint8_t *pc, uECC_word_t *const *regs) {
+#if uECC_FE25519_VM_HAS_SQN
+    static const uint8_t sqn_cnt[6] uECC_COMB_PROGMEM = {2u, 5u, 10u, 20u, 50u, 100u};
+#endif
+    for (;;) {
+        uint8_t b0 = uECC_COMB_READ_BYTE(pc);
+        uint8_t b1;
+        unsigned d;
+        uECC_word_t *rd;
+        const uECC_word_t *r1;
+        const uECC_word_t *r2;
+        if (b0 == 0u) {
+            return;
+        }
+        b1 = uECC_COMB_READ_BYTE(pc + 1);
+        pc += 2;
+        d = (unsigned)(b0 & 0x0Fu);
+        rd = regs[d];
+        r1 = regs[b1 >> 4];
+        r2 = regs[b1 & 0x0Fu];
+        switch (b0 >> 4) {
+            case FE25519_VM_OP_ADD:
+                fe25519_add(rd, r1, r2);
+                break;
+            case FE25519_VM_OP_SUB:
+                fe25519_sub(rd, r1, r2);
+                break;
+            case FE25519_VM_OP_ADDSUB:
+                fe25519_addsub(rd, regs[d + 1u], r1, r2);
+                break;
+            case FE25519_VM_OP_MUL:
+                fe25519_mul(rd, r1, r2);
+                break;
+#if uECC_FE25519_VM_HAS_SQ
+            case FE25519_VM_OP_SQ:
+                fe25519_sq(rd, r1);
+                break;
+#endif
+#if uECC_FE25519_VM_HAS_SQN
+            case FE25519_VM_OP_SQN:
+                fe25519_sq_n(rd, r1, (unsigned)uECC_COMB_READ_BYTE(sqn_cnt + (b1 & 0x0Fu)));
+                break;
+#endif
+#if uECC_SUPPORTS_x25519
+            case FE25519_VM_OP_MUL121665:
+                fe25519_mul121665(rd, r1);
+                break;
+#endif
+            default:
+                break;
+        }
+    }
+}
+#endif /* uECC_POINT_VM */
+
 /* ---- Field inversion modulo p = 2^255 - 19 (with inv(0) == 0 per RFC 7748) ---- */
 
 #if !uECC_X25519_USE_SAFEGCD || uECC_SUPPORTS_ed25519
@@ -1706,6 +1814,44 @@ static void fe25519_pow250m1(uECC_word_t *out250,
     uECC_word_t t2[uECC_X25519_WORDS];
     uECC_word_t t3[uECC_X25519_WORDS];
 
+#if uECC_POINT_VM
+    {
+        /* regs: 0=out250, 1=z, 2=t0, 3=t1, 4=t2, 5=t3
+           sqn_cnt indices: 0=2, 1=5, 2=10, 3=20, 4=50, 5=100 */
+        static const uint8_t prog_pow_a[] uECC_COMB_PROGMEM = {
+            FE25519_VM_SQ(2, 1),     /* t0 = z^2 */
+            FE25519_VM_SQN(3, 2, 0), /* t1 = z^8 */
+            FE25519_VM_MUL(3, 3, 1), /* t1 = z^9 */
+            FE25519_VM_MUL(2, 2, 3), /* t0 = z^11 */
+            FE25519_VM_END
+        };
+        static const uint8_t prog_pow_b[] uECC_COMB_PROGMEM = {
+            FE25519_VM_SQ(4, 2),     /* t2 = z^22 */
+            FE25519_VM_MUL(3, 3, 4), /* t1 = z^(2^5 - 1) */
+            FE25519_VM_SQN(4, 3, 1), /* t2 = sq_n(t1, 5) */
+            FE25519_VM_MUL(3, 4, 3), /* t1 = z^(2^10 - 1) */
+            FE25519_VM_SQN(4, 3, 2), /* t2 = sq_n(t1, 10) */
+            FE25519_VM_MUL(4, 4, 3), /* t2 = z^(2^20 - 1) */
+            FE25519_VM_SQN(5, 4, 3), /* t3 = sq_n(t2, 20) */
+            FE25519_VM_MUL(4, 5, 4), /* t2 = z^(2^40 - 1) */
+            FE25519_VM_SQN(4, 4, 2), /* t2 = sq_n(t2, 10) */
+            FE25519_VM_MUL(3, 4, 3), /* t1 = z^(2^50 - 1) */
+            FE25519_VM_SQN(4, 3, 4), /* t2 = sq_n(t1, 50) */
+            FE25519_VM_MUL(4, 4, 3), /* t2 = z^(2^100 - 1) */
+            FE25519_VM_SQN(5, 4, 5), /* t3 = sq_n(t2, 100) */
+            FE25519_VM_MUL(4, 5, 4), /* t2 = z^(2^200 - 1) */
+            FE25519_VM_SQN(4, 4, 4), /* t2 = sq_n(t2, 50) */
+            FE25519_VM_MUL(0, 4, 3), /* out250 = z^(2^250 - 1) */
+            FE25519_VM_END
+        };
+        uECC_word_t *regs[6] = {out250, (uECC_word_t *)z, t0, t1, t2, t3};
+        fe25519_vm_exec(prog_pow_a, regs);
+        if (out11) {
+            uECC_vli_set(out11, t0, uECC_X25519_WORDS);
+        }
+        fe25519_vm_exec(prog_pow_b, regs);
+    }
+#else
     fe25519_sq(t0, z);               /* z^2 */
     fe25519_sq_n(t1, t0, 2);         /* z^8 */
     fe25519_mul(t1, t1, z);          /* z^9 */
@@ -1729,6 +1875,7 @@ static void fe25519_pow250m1(uECC_word_t *out250,
     fe25519_mul(t2, t3, t2);         /* z^(2^200 - 1) */
     fe25519_sq_n(t2, t2, 50);
     fe25519_mul(out250, t2, t1);     /* z^(2^250 - 1) */
+#endif
 }
 #endif /* !uECC_X25519_USE_SAFEGCD || uECC_SUPPORTS_ed25519 */
 
@@ -1814,12 +1961,32 @@ uECC_INLINE void fe25519_ptr_cswap(uECC_word_t **a, uECC_word_t **b, uECC_word_t
 #endif /* uECC_X25519_PTR_SWAP */
 
 #if uECC_X25519_CLAMP_TAIL
+#if uECC_POINT_VM
+/* regs: 0=x2, 1=z2, 2=x_in, 3=z_in, 4=tmp0, 5=tmp1.
+   Offset 6 (tail) is shared with x25519_scalarmult when !uECC_X25519_COMB. */
+static const uint8_t prog_x25519_dbl[] uECC_COMB_PROGMEM = {
+    FE25519_VM_ADDSUB(4, 2, 3), /* tmp0 = x+z, tmp1 = x-z */
+    FE25519_VM_SQ(0, 4),        /* x2 = AA = A^2 */
+    FE25519_VM_SQ(1, 5),        /* z2 = BB = B^2 */
+    FE25519_VM_SUB(4, 0, 1),    /* tmp0 = E = AA - BB */
+    FE25519_VM_MUL121665(5, 4), /* tmp1 = 121665 * E */
+    FE25519_VM_ADD(5, 5, 0),    /* tmp1 = AA + 121665 * E */
+    FE25519_VM_MUL(0, 0, 1),    /* x2' = AA * BB */
+    FE25519_VM_MUL(1, 4, 5),    /* z2' = E * (AA + 121665 * E) */
+    FE25519_VM_END
+};
+#endif
+
 uECC_NOINLINE static void x25519_double_step(uECC_word_t *x2,
                                              uECC_word_t *z2,
                                              const uECC_word_t *x_in,
                                              const uECC_word_t *z_in,
                                              uECC_word_t *tmp0,
                                              uECC_word_t *tmp1) {
+#if uECC_POINT_VM
+    uECC_word_t *regs[6] = {x2, z2, (uECC_word_t *)x_in, (uECC_word_t *)z_in, tmp0, tmp1};
+    fe25519_vm_exec(prog_x25519_dbl, regs);
+#else
     fe25519_addsub(tmp0, tmp1, x_in, z_in); /* A = x + z, B = x - z */
     fe25519_sq(x2, tmp0);                   /* AA = A^2 */
     fe25519_sq(z2, tmp1);                   /* BB = B^2 */
@@ -1828,6 +1995,7 @@ uECC_NOINLINE static void x25519_double_step(uECC_word_t *x2,
     fe25519_add(tmp1, tmp1, x2);            /* AA + 121665 * E */
     fe25519_mul(x2, x2, z2);                /* x2' = AA * BB */
     fe25519_mul(z2, tmp0, tmp1);            /* z2' = E * (AA + 121665 * E) */
+#endif
 }
 #endif /* uECC_X25519_CLAMP_TAIL */
 
@@ -1941,6 +2109,69 @@ uECC_NOINLINE static void x25519_scalarmult(uint8_t out[32],
 #endif
         swap = kt;
 
+#if uECC_POINT_VM
+        {
+#if uECC_X25519_COMB
+            /* regs: 0=X2, 1=Z2, 2=X3, 3=Z3, 4=tmp0, 5=tmp1, 6=x1 */
+            static const uint8_t prog_step[] uECC_COMB_PROGMEM = {
+                FE25519_VM_ADDSUB(4, 0, 1), /* tmp0 = A = x2+z2, tmp1 = B = x2-z2 */
+                FE25519_VM_ADDSUB(0, 2, 3), /* X2 = C = x3+z3, Z2 = D = x3-z3 */
+                FE25519_VM_MUL(3, 1, 4),    /* Z3 = DA = D * A */
+                FE25519_VM_MUL(2, 0, 5),    /* X3 = CB = C * B */
+                FE25519_VM_SQ(0, 4),        /* X2 = AA = A^2 */
+                FE25519_VM_SQ(1, 5),        /* Z2 = BB = B^2 */
+                FE25519_VM_ADDSUB(4, 3, 2), /* tmp0 = DA+CB, tmp1 = DA-CB */
+                FE25519_VM_SQ(2, 4),        /* X3 = (DA+CB)^2 */
+                FE25519_VM_SQ(4, 5),        /* tmp0 = (DA-CB)^2 */
+                FE25519_VM_MUL(3, 4, 6),    /* Z3 = x1 * (DA-CB)^2 */
+                FE25519_VM_SUB(4, 0, 1),    /* tmp0 = E = AA - BB */
+                FE25519_VM_MUL121665(5, 4), /* tmp1 = 121665 * E */
+                FE25519_VM_ADD(5, 5, 0),    /* tmp1 = AA + 121665 * E */
+                FE25519_VM_MUL(0, 0, 1),    /* X2 = AA * BB */
+                FE25519_VM_MUL(1, 4, 5),    /* Z2 = E * (AA + 121665 * E) */
+                FE25519_VM_END
+            };
+            uECC_word_t *regs[7] = {X2_PTR, Z2_PTR, X3_PTR, Z3_PTR, tmp0, tmp1, x1};
+            fe25519_vm_exec(prog_step, regs);
+#else
+            /* regs: 0=X2, 1=Z2, 2=X3, 3=Z3, 4=tmp0, 5=tmp1 */
+            static const uint8_t prog_step_a[] uECC_COMB_PROGMEM = {
+                FE25519_VM_ADDSUB(4, 0, 1), /* tmp0 = A = x2+z2, tmp1 = B = x2-z2 */
+                FE25519_VM_ADDSUB(0, 2, 3), /* X2 = C = x3+z3, Z2 = D = x3-z3 */
+                FE25519_VM_MUL(3, 1, 4),    /* Z3 = DA = D * A */
+                FE25519_VM_MUL(2, 0, 5),    /* X3 = CB = C * B */
+                FE25519_VM_SQ(0, 4),        /* X2 = AA = A^2 */
+                FE25519_VM_SQ(1, 5),        /* Z2 = BB = B^2 */
+                FE25519_VM_ADDSUB(4, 3, 2), /* tmp0 = DA+CB, tmp1 = DA-CB */
+                FE25519_VM_SQ(2, 4),        /* X3 = (DA+CB)^2 */
+                FE25519_VM_SQ(4, 5),        /* tmp0 = (DA-CB)^2 */
+                FE25519_VM_END
+            };
+#if !uECC_X25519_CLAMP_TAIL
+            static const uint8_t prog_step_b[] uECC_COMB_PROGMEM = {
+                FE25519_VM_SUB(4, 0, 1),    /* tmp0 = E = AA - BB */
+                FE25519_VM_MUL121665(5, 4), /* tmp1 = 121665 * E */
+                FE25519_VM_ADD(5, 5, 0),    /* tmp1 = AA + 121665 * E */
+                FE25519_VM_MUL(0, 0, 1),    /* X2 = AA * BB */
+                FE25519_VM_MUL(1, 4, 5),    /* Z2 = E * (AA + 121665 * E) */
+                FE25519_VM_END
+            };
+#endif
+            uECC_word_t *regs[6] = {X2_PTR, Z2_PTR, X3_PTR, Z3_PTR, tmp0, tmp1};
+            fe25519_vm_exec(prog_step_a, regs);
+            if (base_is_9) {
+                fe25519_mul9(Z3_PTR, tmp0); /* z3' = 9 * (DA - CB)^2 */
+            } else {
+                fe25519_mul(Z3_PTR, tmp0, x1); /* z3' = x1 * (DA - CB)^2 */
+            }
+#if uECC_X25519_CLAMP_TAIL
+            fe25519_vm_exec(prog_x25519_dbl + 6, regs);
+#else
+            fe25519_vm_exec(prog_step_b, regs);
+#endif
+#endif
+        }
+#else
         fe25519_addsub(tmp0, tmp1, X2_PTR, Z2_PTR); /* A = x2 + z2, B = x2 - z2 */
         fe25519_addsub(X2_PTR, Z2_PTR, X3_PTR, Z3_PTR); /* C = x3 + z3, D = x3 - z3 */
         fe25519_mul(Z3_PTR, Z2_PTR, tmp0);          /* DA = D * A */
@@ -1963,6 +2194,7 @@ uECC_NOINLINE static void x25519_scalarmult(uint8_t out[32],
         fe25519_add(tmp1, tmp1, X2_PTR);            /* AA + 121665 * E */
         fe25519_mul(X2_PTR, X2_PTR, Z2_PTR);        /* x2' = AA * BB */
         fe25519_mul(Z2_PTR, tmp0, tmp1);            /* z2' = E * (AA + 121665 * E) */
+#endif
     }
 
 #if uECC_X25519_PTR_SWAP
@@ -2063,6 +2295,18 @@ uECC_NOINLINE static void fe25519_comb_select(uECC_word_t *niels_out,
 #endif /* uECC_X25519_COMB */
 
 #if uECC_X25519_COMB || uECC_SUPPORTS_ed25519
+#if uECC_POINT_VM
+/* Shared 4-mul extended Edwards finalization tail for ed25519_ge_add_niels and
+   ed25519_ge_add_cached: regs 0=Y (H), 1=X (E), 2=Z, 3=T, 4=t0 (G), 5=t1 (F). */
+static const uint8_t prog_ed25519_add_tail[] uECC_COMB_PROGMEM = {
+    FE25519_VM_MUL(3, 1, 0), /* offset 0: T' = E * H */
+    FE25519_VM_MUL(1, 1, 5), /* offset 2: X' = E * F */
+    FE25519_VM_MUL(0, 4, 0), /* offset 4: Y' = G * H */
+    FE25519_VM_MUL(2, 5, 4), /* Z' = F * G */
+    FE25519_VM_END
+};
+#endif
+
 /* Extended twisted Edwards doubling (a = -1): 3M + 4S (4M + 4S when need_T). */
 uECC_MAYBE_UNUSED uECC_NOINLINE static void ed25519_ge_dbl(uECC_word_t *X,
                                          uECC_word_t *Y,
@@ -2072,6 +2316,31 @@ uECC_MAYBE_UNUSED uECC_NOINLINE static void ed25519_ge_dbl(uECC_word_t *X,
                                          uECC_word_t *t1,
                                          uECC_word_t *t2,
                                          int need_T) {
+#if uECC_POINT_VM
+    /* regs: 0=X, 1=Y, 2=Z, 3=T, 4=t0, 5=t1, 6=t2 */
+    static const uint8_t prog_body[] uECC_COMB_PROGMEM = {
+        FE25519_VM_SQ(4, 0),        /* t0 = XX = X^2 */
+        FE25519_VM_SQ(5, 1),        /* t1 = YY = Y^2 */
+        FE25519_VM_ADD(6, 0, 1),    /* t2 = A = X + Y */
+        FE25519_VM_SQ(0, 6),        /* X = AA = A^2 */
+        FE25519_VM_SQ(6, 2),        /* t2 = Z^2 */
+        FE25519_VM_ADD(6, 6, 6),    /* t2 = B = 2*Z^2 */
+        FE25519_VM_ADDSUB(1, 5, 4), /* Y = Y3 = YY + XX, Z = Z3 = YY - XX */
+        FE25519_VM_SUB(4, 0, 1),    /* t0 = X3 = AA - Y3 */
+        FE25519_VM_SUB(5, 6, 2),    /* t1 = T3 = B - Z3 */
+        FE25519_VM_END
+    };
+    static const uint8_t prog_tail[] uECC_COMB_PROGMEM = {
+        FE25519_VM_MUL(3, 4, 1),    /* offset 0: T' = X3 * Y3 */
+        FE25519_VM_MUL(0, 4, 5),    /* offset 2: X' = X3 * T3 */
+        FE25519_VM_MUL(1, 1, 2),    /* Y' = Y3 * Z3 */
+        FE25519_VM_MUL(2, 2, 5),    /* Z' = Z3 * T3 */
+        FE25519_VM_END
+    };
+    uECC_word_t *regs[7] = {X, Y, Z, T, t0, t1, t2};
+    fe25519_vm_exec(prog_body, regs);
+    fe25519_vm_exec(prog_tail + (need_T ? 0 : 2), regs);
+#else
     fe25519_sq(t0, X);                 /* XX = X^2 */
     fe25519_sq(t1, Y);                 /* YY = Y^2 */
     fe25519_add(t2, X, Y);             /* A = X + Y */
@@ -2087,6 +2356,7 @@ uECC_MAYBE_UNUSED uECC_NOINLINE static void ed25519_ge_dbl(uECC_word_t *X,
     }
     fe25519_mul(Y, Y, Z);              /* Y' = Y3 * Z3 */
     fe25519_mul(Z, Z, t1);             /* Z' = Z3 * T3 */
+#endif
 }
 
 /* Extended twisted Edwards mixed Niels addition: 7M (6M if !need_T, 5M if !need_T && !need_X). */
@@ -2100,6 +2370,27 @@ uECC_NOINLINE static void ed25519_ge_add_niels(uECC_word_t *X,
                                                uECC_word_t *t2,
                                                int need_T,
                                                int need_X) {
+#if uECC_POINT_VM
+    /* regs: 0=Y, 1=X, 2=Z, 3=T, 4=t0, 5=t1, 6=t2, 7=yp, 8=ym, 9=d2xy */
+    static const uint8_t prog_body[] uECC_COMB_PROGMEM = {
+        FE25519_VM_ADDSUB(4, 0, 1), /* t0 = Y+X, t1 = Y-X */
+        FE25519_VM_MUL(4, 4, 7),    /* t0 = B = (Y+X) * yp */
+        FE25519_VM_MUL(5, 5, 8),    /* t1 = A = (Y-X) * ym */
+        FE25519_VM_MUL(6, 3, 9),    /* t2 = C = T * d2xy */
+        FE25519_VM_ADD(3, 2, 2),    /* T = D = 2 * Z */
+        FE25519_VM_ADDSUB(0, 4, 5), /* Y = H = B+A, X = E = B-A */
+        FE25519_VM_ADDSUB(4, 3, 6), /* t0 = G = D+C, t1 = F = D-C */
+        FE25519_VM_END
+    };
+    uECC_word_t *regs[10] = {
+        Y, X, Z, T, t0, t1, t2,
+        (uECC_word_t *)niels,
+        (uECC_word_t *)(niels + uECC_X25519_WORDS),
+        (uECC_word_t *)(niels + 2u * uECC_X25519_WORDS)
+    };
+    fe25519_vm_exec(prog_body, regs);
+    fe25519_vm_exec(prog_ed25519_add_tail + (need_T ? 0 : (need_X ? 2 : 4)), regs);
+#else
     fe25519_addsub(t0, t1, Y, X);      /* t0 = Y + X, t1 = Y - X */
     fe25519_mul(t0, t0, niels);        /* B = (Y + X) * yp */
     fe25519_mul(t1, t1, niels + uECC_X25519_WORDS); /* A = (Y - X) * ym */
@@ -2115,6 +2406,7 @@ uECC_NOINLINE static void ed25519_ge_add_niels(uECC_word_t *X,
     }
     fe25519_mul(Y, t0, Y);             /* Y' = G * H */
     fe25519_mul(Z, t1, t0);            /* Z' = F * G */
+#endif
 }
 
 #endif /* uECC_X25519_COMB || uECC_SUPPORTS_ed25519 */

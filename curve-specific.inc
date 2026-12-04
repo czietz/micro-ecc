@@ -702,18 +702,118 @@ static void vli_modHalf(uECC_word_t *a,
 #endif /* !asm_modHalf */
 #endif
 
+#if uECC_POINT_VM
+/* Compact 2-byte-per-instruction register-file bytecode VM for Weierstrass point arithmetic.
+   Instruction format:
+     byte 0: [op:4 | dst:4]   (0x00 terminates execution; valid ops are 1..15)
+     byte 1: [src1:4 | src2:4]
+   Operates directly over caller-provided pointer register file regs[N] (zero copy-in/out). */
+#define uECC_VM_NEED_SET     (!uECC_HAMBURG_COZ || uECC_MULT_WINDOW || uECC_HAS_ECDSA || uECC_ENABLE_VLI_API)
+#define uECC_VM_NEED_HALF     (uECC_NEED_JACOBIAN_DBL &&      (((!uECC_DBL_3M5S) && uECC_SUPPORTS_A_MINUS_3) || uECC_SUPPORTS_secp256k1))
+
+enum {
+    uECC_VM_OP_END = 0,
+    uECC_VM_OP_ADD,
+    uECC_VM_OP_SUB,
+    uECC_VM_OP_MUL,
+#if uECC_SQUARE_FUNC
+    uECC_VM_OP_SQR,
+#endif
+#if uECC_VM_NEED_SET
+    uECC_VM_OP_SET,
+#endif
+#if uECC_VM_NEED_HALF
+    uECC_VM_OP_HALF,
+#endif
+    uECC_VM_OP_COUNT
+};
+
+#define uECC_VM_INS(op, d, s1, s2)     (uint8_t)((((unsigned)(op)) << 4) | (unsigned)(d)),     (uint8_t)((((unsigned)(s1)) << 4) | (unsigned)(s2))
+#define uECC_VM_ADD(d, a, b)  uECC_VM_INS(uECC_VM_OP_ADD,  (d), (a), (b))
+#define uECC_VM_SUB(d, a, b)  uECC_VM_INS(uECC_VM_OP_SUB,  (d), (a), (b))
+#define uECC_VM_MUL(d, a, b)  uECC_VM_INS(uECC_VM_OP_MUL,  (d), (a), (b))
+#if uECC_SQUARE_FUNC
+#define uECC_VM_SQR(d, a)     uECC_VM_INS(uECC_VM_OP_SQR,  (d), (a), 0u)
+#else
+#define uECC_VM_SQR(d, a)     uECC_VM_INS(uECC_VM_OP_MUL,  (d), (a), (a))
+#endif
+#if uECC_VM_NEED_SET
+#define uECC_VM_SET(d, a)     uECC_VM_INS(uECC_VM_OP_SET,  (d), (a), 0u)
+#endif
+#if uECC_VM_NEED_HALF
+#define uECC_VM_HALF(d, scr)  uECC_VM_INS(uECC_VM_OP_HALF, (d), (scr), 0u)
+#endif
+#define uECC_VM_END           0x00u
+
+uECC_MAYBE_UNUSED uECC_NOINLINE
+static void uECC_point_vm_exec(const uint8_t *pc,
+                               uECC_word_t *const *regs,
+                               uECC_Curve curve) {
+    wordcount_t num_words = uECC_CURVE_NUM_WORDS(curve);
+    const uECC_word_t *p = curve->p;
+    for (;;) {
+        uint8_t b0 = uECC_COMB_READ_BYTE(pc);
+        uint8_t b1;
+        uECC_word_t *rd;
+        uECC_word_t *r1;
+        const uECC_word_t *r2;
+        if (b0 == 0u) {
+            return;
+        }
+        b1 = uECC_COMB_READ_BYTE(pc + 1);
+        pc += 2;
+        rd = regs[b0 & 0x0Fu];
+        r1 = regs[b1 >> 4];
+        r2 = regs[b1 & 0x0Fu];
+        switch (b0 >> 4) {
+            case uECC_VM_OP_ADD:
+                uECC_vli_modAdd(rd, r1, r2, p, num_words);
+                break;
+            case uECC_VM_OP_SUB:
+                uECC_vli_modSub(rd, r1, r2, p, num_words);
+                break;
+            case uECC_VM_OP_MUL:
+                vli_field_mult(rd, r1, r2, curve);
+                break;
+#if uECC_SQUARE_FUNC
+            case uECC_VM_OP_SQR:
+                vli_field_square(rd, r1, curve);
+                break;
+#endif
+#if uECC_VM_NEED_SET
+            case uECC_VM_OP_SET:
+                uECC_vli_set(rd, r1, num_words);
+                break;
+#endif
+#if uECC_VM_NEED_HALF
+            case uECC_VM_OP_HALF:
+                vli_modHalf(rd, r1, p, num_words);
+                break;
+#endif
+            default:
+                break;
+        }
+    }
+}
+#endif /* uECC_POINT_VM */
+
 #if uECC_NEED_JACOBIAN_DBL && uECC_SUPPORTS_A_MINUS_3
 #if uECC_DBL_3M5S
 /* dbl-2001-b (a = -3): 3M + 5S, 7 modAdd + 7 modSub, no halving, no copies.
    Z1 == 0 maps to Z3 == 0 (callers with uninitialized X1/Y1 skip when Z1 == 0). */
+#if uECC_POINT_VM
+uECC_NOINLINE
+#endif
 static void double_jacobian_default(uECC_word_t * X1,
                                     uECC_word_t * Y1,
                                     uECC_word_t * Z1,
                                     uECC_Curve curve) {
     uECC_word_t t1[uECC_MAX_WORDS];
     uECC_word_t t2[uECC_MAX_WORDS];
+#if !uECC_POINT_VM
     wordcount_t num_words = uECC_CURVE_NUM_WORDS(curve);
     const uECC_word_t *p = curve->p;
+#endif
 
 #if asm_double_jacobian_secp256r1
     if (uECC_IS_SECP256R1(curve)) {
@@ -727,6 +827,38 @@ static void double_jacobian_default(uECC_word_t * X1,
         return;
     }
 #endif
+#if uECC_POINT_VM
+    {
+        /* regs: 0=X1, 1=Y1, 2=Z1, 3=t1, 4=t2 */
+        static const uint8_t prog[] uECC_COMB_PROGMEM = {
+            uECC_VM_SQR(3, 2),    /* t1 = delta = z1^2 */
+            uECC_VM_SQR(4, 1),    /* t2 = gamma = y1^2 */
+            uECC_VM_ADD(2, 1, 2), /* z1 = y1 + z1 */
+            uECC_VM_SQR(2, 2),    /* z1 = (y1 + z1)^2 */
+            uECC_VM_SUB(2, 2, 4),
+            uECC_VM_SUB(2, 2, 3), /* z3 = 2*y1*z1 */
+            uECC_VM_ADD(1, 0, 3), /* y1 = x1 + delta */
+            uECC_VM_SUB(3, 0, 3), /* t1 = x1 - delta */
+            uECC_VM_MUL(1, 1, 3), /* y1 = x1^2 - delta^2 */
+            uECC_VM_ADD(3, 1, 1),
+            uECC_VM_ADD(1, 1, 3), /* y1 = alpha = 3*(x1^2 - delta^2) */
+            uECC_VM_ADD(4, 4, 4), /* t2 = 2*gamma */
+            uECC_VM_MUL(3, 0, 4), /* t1 = 2*beta = 2*x1*gamma */
+            uECC_VM_ADD(3, 3, 3), /* t1 = 4*beta */
+            uECC_VM_SQR(0, 1),    /* x1 = alpha^2 */
+            uECC_VM_SUB(0, 0, 3),
+            uECC_VM_SUB(0, 0, 3), /* x3 = alpha^2 - 8*beta */
+            uECC_VM_SUB(3, 3, 0), /* t1 = 4*beta - x3 */
+            uECC_VM_MUL(3, 1, 3), /* t1 = alpha*(4*beta - x3) */
+            uECC_VM_SQR(4, 4),    /* t2 = 4*gamma^2 */
+            uECC_VM_ADD(4, 4, 4), /* t2 = 8*gamma^2 */
+            uECC_VM_SUB(1, 3, 4), /* y3 = alpha*(4*beta - x3) - 8*gamma^2 */
+            uECC_VM_END
+        };
+        uECC_word_t *regs[5] = {X1, Y1, Z1, t1, t2};
+        uECC_point_vm_exec(prog, regs, curve);
+    }
+#else
     vli_field_square(t1, Z1, curve);           /* t1 = delta = z1^2 */
     vli_field_square(t2, Y1, curve);           /* t2 = gamma = y1^2 */
     uECC_vli_modAdd(Z1, Y1, Z1, p, num_words); /* z1 = y1 + z1 */
@@ -749,18 +881,24 @@ static void double_jacobian_default(uECC_word_t * X1,
     vli_field_square(t2, t2, curve);           /* t2 = 4*gamma^2 */
     uECC_vli_modAdd(t2, t2, t2, p, num_words); /* t2 = 8*gamma^2 */
     uECC_vli_modSub(Y1, t1, t2, p, num_words); /* y3 = alpha*(4*beta - x3) - 8*gamma^2 */
+#endif
 }
 #else
 /* Reordered 4M + 4S so that x3, y3, z3 are produced in place (no trailing copies).
    Z1 == 0 maps to Z3 == 0 (callers with uninitialized X1/Y1 skip when Z1 == 0). */
+#if uECC_POINT_VM
+uECC_NOINLINE
+#endif
 static void double_jacobian_default(uECC_word_t * X1,
                                     uECC_word_t * Y1,
                                     uECC_word_t * Z1,
                                     uECC_Curve curve) {
     uECC_word_t t4[uECC_MAX_WORDS];
     uECC_word_t t5[uECC_MAX_WORDS];
+#if !uECC_POINT_VM
     wordcount_t num_words = uECC_CURVE_NUM_WORDS(curve);
     const uECC_word_t *p = curve->p;
+#endif
 
 #if asm_double_jacobian_secp256r1
     if (uECC_IS_SECP256R1(curve)) {
@@ -774,6 +912,33 @@ static void double_jacobian_default(uECC_word_t * X1,
         return;
     }
 #endif
+#if uECC_POINT_VM
+    {
+        /* regs: 0=X1, 1=Y1, 2=Z1, 3=t4, 4=t5 */
+        static const uint8_t prog[] uECC_COMB_PROGMEM = {
+            uECC_VM_SQR(3, 2),    /* t4 = z1^2 */
+            uECC_VM_ADD(4, 0, 3), /* t5 = x1 + z1^2 */
+            uECC_VM_SUB(3, 0, 3), /* t4 = x1 - z1^2 */
+            uECC_VM_MUL(4, 4, 3), /* t5 = x1^2 - z1^4 */
+            uECC_VM_ADD(3, 4, 4), /* t4 = 2*(x1^2 - z1^4) */
+            uECC_VM_ADD(4, 4, 3), /* t5 = 3*(x1^2 - z1^4) */
+            uECC_VM_HALF(4, 3),   /* t5 = B = 3/2*(x1^2 - z1^4) */
+            uECC_VM_MUL(2, 1, 2), /* z3 = y1*z1 */
+            uECC_VM_SQR(1, 1),    /* y1 = y1^2 */
+            uECC_VM_MUL(3, 0, 1), /* t4 = A = x1*y1^2 */
+            uECC_VM_SQR(1, 1),    /* y1 = y1^4 */
+            uECC_VM_SQR(0, 4),    /* x1 = B^2 */
+            uECC_VM_SUB(0, 0, 3),
+            uECC_VM_SUB(0, 0, 3), /* x3 = B^2 - 2A */
+            uECC_VM_SUB(3, 3, 0), /* t4 = A - x3 */
+            uECC_VM_MUL(3, 4, 3), /* t4 = B * (A - x3) */
+            uECC_VM_SUB(1, 3, 1), /* y3 = B * (A - x3) - y1^4 */
+            uECC_VM_END
+        };
+        uECC_word_t *regs[5] = {X1, Y1, Z1, t4, t5};
+        uECC_point_vm_exec(prog, regs, curve);
+    }
+#else
     vli_field_square(t4, Z1, curve);           /* t4 = z1^2 */
     uECC_vli_modAdd(t5, X1, t4, p, num_words); /* t5 = x1 + z1^2 */
     uECC_vli_modSub(t4, X1, t4, p, num_words); /* t4 = x1 - z1^2 */
@@ -791,6 +956,7 @@ static void double_jacobian_default(uECC_word_t * X1,
     uECC_vli_modSub(t4, t4, X1, p, num_words); /* t4 = A - x3 */
     vli_field_mult(t4, t5, t4, curve);         /* t4 = B * (A - x3) */
     uECC_vli_modSub(Y1, t4, Y1, p, num_words); /* y3 = B * (A - x3) - y1^4 */
+#endif
 }
 #endif
 
@@ -800,12 +966,57 @@ static void double_jacobian_default(uECC_word_t * X1,
 /* General-a Jacobian doubling (dbl-2007-bl: 2M + 8S, 3 temporaries, constant-time, no halvings).
    Works identically in standard form (L0) and Montgomery domain (L1+, with a_coeff = a * R mod p).
    Z1 == 0 maps to Z3 == 0. */
+#if uECC_POINT_VM
+uECC_NOINLINE
+#endif
 static void double_jacobian_generic_a(uECC_word_t * X1,
                                       uECC_word_t * Y1,
                                       uECC_word_t * Z1,
                                       uECC_Curve curve) {
 #if asm_double_jacobian_n_brainpool
     x64_double_jacobian_n_brainpool(X1, Y1, Z1, 1, curve);
+#elif uECC_POINT_VM
+    uECC_word_t t1[uECC_MAX_WORDS];
+    uECC_word_t t2[uECC_MAX_WORDS];
+    uECC_word_t t3[uECC_MAX_WORDS];
+    /* regs: 0=X1, 1=Y1, 2=Z1, 3=t1, 4=t2, 5=t3, 6=a_coeff (t3 preloaded on AVR/PIC18) */
+    static const uint8_t prog[] uECC_COMB_PROGMEM = {
+        uECC_VM_SQR(3, 2),    /* t1 = ZZ = Z1^2 */
+        uECC_VM_SQR(4, 1),    /* t2 = YY = Y1^2 */
+        uECC_VM_ADD(2, 1, 2), /* Z1 = Y1 + Z1 */
+        uECC_VM_SQR(2, 2),    /* Z1 = (Y1 + Z1)^2 */
+        uECC_VM_SUB(2, 2, 4),
+        uECC_VM_SUB(2, 2, 3), /* Z3 = 2*Y1*Z1 */
+        uECC_VM_SQR(3, 3),    /* t1 = Z1^4 */
+        uECC_VM_MUL(3, 3, 6), /* t1 = a * Z1^4 */
+        uECC_VM_SQR(5, 0),    /* t3 = XX = X1^2 */
+        uECC_VM_ADD(1, 5, 5), /* Y1 = 2*XX */
+        uECC_VM_ADD(1, 1, 5), /* Y1 = 3*XX */
+        uECC_VM_ADD(1, 1, 3), /* Y1 = M = 3*XX + a*Z1^4 */
+        uECC_VM_ADD(3, 0, 4), /* t1 = X1 + YY */
+        uECC_VM_SQR(3, 3),    /* t1 = (X1 + YY)^2 */
+        uECC_VM_SUB(3, 3, 5), /* t1 = (X1 + YY)^2 - XX */
+        uECC_VM_SQR(4, 4),    /* t2 = YYYY = YY^2 */
+        uECC_VM_SUB(3, 3, 4), /* t1 = 2*X1*YY */
+        uECC_VM_ADD(3, 3, 3), /* t1 = S = 4*X1*YY */
+        uECC_VM_SQR(0, 1),    /* X1 = M^2 */
+        uECC_VM_SUB(0, 0, 3),
+        uECC_VM_SUB(0, 0, 3), /* X3 = M^2 - 2*S */
+        uECC_VM_SUB(3, 3, 0), /* t1 = S - X3 */
+        uECC_VM_MUL(1, 1, 3), /* Y1 = M * (S - X3) */
+        uECC_VM_ADD(4, 4, 4), /* t2 = 2*YYYY */
+        uECC_VM_ADD(4, 4, 4), /* t2 = 4*YYYY */
+        uECC_VM_ADD(4, 4, 4), /* t2 = 8*YYYY */
+        uECC_VM_SUB(1, 1, 4), /* Y3 = M * (S - X3) - 8*YYYY */
+        uECC_VM_END
+    };
+#if (uECC_PLATFORM == uECC_avr) || (uECC_PLATFORM == uECC_pic18)
+    uECC_word_t *regs[7] = {X1, Y1, Z1, t1, t2, t3, t3};
+    mont_load_const(t3, curve->a_coeff, uECC_CURVE_NUM_WORDS(curve));
+#else
+    uECC_word_t *regs[7] = {X1, Y1, Z1, t1, t2, t3, (uECC_word_t *)curve->a_coeff};
+#endif
+    uECC_point_vm_exec(prog, regs, curve);
 #else
     uECC_word_t t1[uECC_MAX_WORDS];
     uECC_word_t t2[uECC_MAX_WORDS];
@@ -2442,6 +2653,9 @@ uECC_Curve uECC_secp256k1(void) { return &curve_secp256k1; }
 
 #if uECC_NEED_JACOBIAN_DBL
 /* Double in place */
+#if uECC_POINT_VM
+uECC_NOINLINE
+#endif
 static void double_jacobian_secp256k1(uECC_word_t * X1,
                                       uECC_word_t * Y1,
                                       uECC_word_t * Z1,
@@ -2449,6 +2663,29 @@ static void double_jacobian_secp256k1(uECC_word_t * X1,
 #if asm_double_jacobian_secp256k1
     (void)curve;
     x64_double_jacobian_k256(X1, Y1, Z1);
+#elif uECC_POINT_VM
+    uECC_word_t t4[num_words_secp256k1];
+    uECC_word_t t5[num_words_secp256k1];
+    /* regs: 0=X1, 1=Y1, 2=Z1, 3=t4, 4=t5 */
+    static const uint8_t prog[] uECC_COMB_PROGMEM = {
+        uECC_VM_SQR(4, 1),    /* t5 = y1^2 */
+        uECC_VM_MUL(3, 0, 4), /* t4 = x1*y1^2 = A */
+        uECC_VM_SQR(0, 0),    /* X1 = x1^2 */
+        uECC_VM_SQR(4, 4),    /* t5 = y1^4 */
+        uECC_VM_MUL(2, 1, 2), /* Z1 = y1*z1 = z3 */
+        uECC_VM_ADD(1, 0, 0), /* Y1 = 2*x1^2 */
+        uECC_VM_ADD(1, 1, 0), /* Y1 = 3*x1^2 */
+        uECC_VM_HALF(1, 0),   /* Y1 = 3/2*x1^2 = B (scratch = X1) */
+        uECC_VM_SQR(0, 1),    /* X1 = B^2 */
+        uECC_VM_SUB(0, 0, 3), /* X1 = B^2 - A */
+        uECC_VM_SUB(0, 0, 3), /* X1 = B^2 - 2A = x3 */
+        uECC_VM_SUB(3, 3, 0), /* t4 = A - x3 */
+        uECC_VM_MUL(1, 1, 3), /* Y1 = B * (A - x3) */
+        uECC_VM_SUB(1, 1, 4), /* Y1 = B * (A - x3) - y1^4 = y3 */
+        uECC_VM_END
+    };
+    uECC_word_t *regs[5] = {X1, Y1, Z1, t4, t5};
+    uECC_point_vm_exec(prog, regs, curve);
 #else
     /* t1 = X, t2 = Y, t3 = Z */
     uECC_word_t t4[num_words_secp256k1];

@@ -2184,16 +2184,32 @@ From http://eprint.iacr.org/2011/338.pdf
 
 #if uECC_NEED_JACOBIAN_DBL
 /* Modify (x1, y1) => (x1 * z^2, y1 * z^3) */
+#if uECC_POINT_VM
+uECC_NOINLINE
+#endif
 static void apply_z(uECC_word_t * X1,
                     uECC_word_t * Y1,
                     const uECC_word_t * const Z,
                     uECC_Curve curve) {
     uECC_word_t t1[uECC_MAX_WORDS];
 
+#if uECC_POINT_VM
+    /* regs: 0=X1, 1=Y1, 2=Z, 3=t1 */
+    static const uint8_t prog[] uECC_COMB_PROGMEM = {
+        uECC_VM_SQR(3, 2),    /* t1 = z^2 */
+        uECC_VM_MUL(0, 0, 3), /* X1 = x1 * z^2 */
+        uECC_VM_MUL(3, 3, 2), /* t1 = z^3 */
+        uECC_VM_MUL(1, 1, 3), /* Y1 = y1 * z^3 */
+        uECC_VM_END
+    };
+    uECC_word_t *regs[4] = {X1, Y1, (uECC_word_t *)Z, t1};
+    uECC_point_vm_exec(prog, regs, curve);
+#else
     vli_field_square(t1, Z, curve);    /* z^2 */
     vli_field_mult(X1, X1, t1, curve); /* x1 * z^2 */
     vli_field_mult(t1, t1, Z, curve);  /* z^3 */
     vli_field_mult(Y1, Y1, t1, curve); /* y1 * z^3 */
+#endif
 }
 #endif /* uECC_NEED_JACOBIAN_DBL */
 
@@ -2228,6 +2244,9 @@ static void XYcZ_initial_double(uECC_word_t * X1,
    or P => P', Q => P + Q
    sub = x1' - x3 (used for subsequent call to XYcZ_addC()).
 */
+#if uECC_POINT_VM
+uECC_NOINLINE
+#endif
 static void XYcZ_add(uECC_word_t * X1,
                      uECC_word_t * Y1,
                      uECC_word_t * X2,
@@ -2236,6 +2255,28 @@ static void XYcZ_add(uECC_word_t * X1,
                      uECC_Curve curve) {
     /* t1 = X1, t2 = Y1, t3 = X2, t4 = Y2 */
     uECC_word_t t5[uECC_MAX_WORDS];
+#if uECC_POINT_VM
+    /* regs: 0=X1, 1=Y1, 2=X2, 3=Y2, 4=sub, 5=t5 (sub may alias X1) */
+    static const uint8_t prog[] uECC_COMB_PROGMEM = {
+        uECC_VM_SUB(5, 2, 0), /* t5 = x2 - x1 */
+        uECC_VM_SQR(5, 5),    /* t5 = (x2 - x1)^2 = A */
+        uECC_VM_MUL(0, 0, 5), /* X1 = x1*A = B */
+        uECC_VM_MUL(2, 2, 5), /* X2 = x2*A = C */
+        uECC_VM_SUB(3, 3, 1), /* Y2 = y2 - y1 */
+        uECC_VM_SQR(5, 3),    /* t5 = (y2 - y1)^2 = D */
+        uECC_VM_SUB(5, 5, 0), /* t5 = D - B */
+        uECC_VM_SUB(5, 5, 2), /* t5 = D - B - C = x3 */
+        uECC_VM_SUB(2, 2, 0), /* X2 = C - B */
+        uECC_VM_MUL(1, 1, 2), /* Y1 = y1*(C - B) */
+        uECC_VM_SUB(4, 0, 5), /* sub = B - x3 */
+        uECC_VM_MUL(3, 3, 4), /* Y2 = (y2 - y1)*(B - x3) */
+        uECC_VM_SUB(3, 3, 1), /* Y2 = y3 */
+        uECC_VM_SET(2, 5),    /* X2 = x3 */
+        uECC_VM_END
+    };
+    uECC_word_t *regs[6] = {X1, Y1, X2, Y2, sub, t5};
+    uECC_point_vm_exec(prog, regs, curve);
+#else
     wordcount_t num_words = uECC_CURVE_NUM_WORDS(curve);
 
     uECC_vli_modSub(t5, X2, X1, curve->p, num_words);  /* t5 = x2 - x1 */
@@ -2254,6 +2295,7 @@ static void XYcZ_add(uECC_word_t * X1,
     uECC_vli_modSub(Y2, Y2, Y1, curve->p, num_words);  /* t4 = y3 */
 
     uECC_vli_set(X2, t5, num_words);                   /* move x3 to output */
+#endif
 }
 #endif /* XYcZ_add */
 
@@ -2263,6 +2305,9 @@ static void XYcZ_add(uECC_word_t * X1,
    Output P - Q = (x3', y3', Z3), P + Q = (x3, y3, Z3)
    or P => P - Q, Q => P + Q
 */
+#if uECC_POINT_VM
+uECC_NOINLINE
+#endif
 static void XYcZ_addC(uECC_word_t * X1,
                       uECC_word_t * Y1,
                       uECC_word_t * X2,
@@ -2273,6 +2318,33 @@ static void XYcZ_addC(uECC_word_t * X1,
     uECC_word_t t5[uECC_MAX_WORDS];
     uECC_word_t t6[uECC_MAX_WORDS];
     uECC_word_t t7[uECC_MAX_WORDS];
+#if uECC_POINT_VM
+    /* regs: 0=X1, 1=Y1, 2=X2, 3=Y2, 4=sub, 5=t5, 6=t6, 7=t7 */
+    static const uint8_t prog[] uECC_COMB_PROGMEM = {
+        uECC_VM_SQR(5, 4),    /* t5 = sub^2 = A */
+        uECC_VM_MUL(0, 0, 5), /* X1 = x1*A = B */
+        uECC_VM_MUL(2, 2, 5), /* X2 = x2*A = C */
+        uECC_VM_ADD(5, 3, 1), /* t5 = y2 + y1 */
+        uECC_VM_SUB(3, 3, 1), /* Y2 = y2 - y1 */
+        uECC_VM_SUB(6, 2, 0), /* t6 = C - B */
+        uECC_VM_MUL(1, 1, 6), /* Y1 = y1 * (C - B) = E */
+        uECC_VM_ADD(6, 0, 2), /* t6 = B + C */
+        uECC_VM_SQR(2, 3),    /* X2 = (y2 - y1)^2 = D */
+        uECC_VM_SUB(2, 2, 6), /* X2 = D - (B + C) = x3 */
+        uECC_VM_SUB(7, 0, 2), /* t7 = B - x3 */
+        uECC_VM_MUL(3, 3, 7), /* Y2 = (y2 - y1)*(B - x3) */
+        uECC_VM_SUB(3, 3, 1), /* Y2 = y3 */
+        uECC_VM_SQR(7, 5),    /* t7 = (y2 + y1)^2 = F */
+        uECC_VM_SUB(7, 7, 6), /* t7 = F - (B + C) = x3' */
+        uECC_VM_SUB(6, 7, 0), /* t6 = x3' - B */
+        uECC_VM_MUL(6, 6, 5), /* t6 = (y2 + y1)*(x3' - B) */
+        uECC_VM_SUB(1, 6, 1), /* Y1 = y3' */
+        uECC_VM_SET(0, 7),    /* X1 = x3' */
+        uECC_VM_END
+    };
+    uECC_word_t *regs[8] = {X1, Y1, X2, Y2, sub, t5, t6, t7};
+    uECC_point_vm_exec(prog, regs, curve);
+#else
     wordcount_t num_words = uECC_CURVE_NUM_WORDS(curve);
 
     vli_field_square(t5, sub, curve);          /* t5 = (x2 - x1)^2 = A */
@@ -2298,6 +2370,7 @@ static void XYcZ_addC(uECC_word_t * X1,
     uECC_vli_modSub(Y1, t6, Y1, curve->p, num_words); /* t2 = (y2+y1)*(x3' - B) - E = y3' */
 
     uECC_vli_set(X1, t7, num_words);                  /* move x3' to output */
+#endif
 }
 #endif /* XYcZ_addC */
 
@@ -2461,7 +2534,12 @@ static void EccPoint_mult(uECC_word_t * result,
     bitcount_t i;
     uECC_word_t b;
     uECC_word_t zero_mask;
-#if uECC_PTR_SWAP
+#if uECC_POINT_VM
+    uECC_word_t *vm_regs[6] = {X[0], X[1], M, YP, t1, t2};
+#if !uECC_PTR_SWAP
+    uECC_word_t prev_b = 1;
+#endif
+#elif uECC_PTR_SWAP
     uECC_word_t *x_qp, *x_rp;
 #else
     uECC_word_t prev_b = 1;
@@ -2473,6 +2551,79 @@ static void EccPoint_mult(uECC_word_t * result,
        M = 3*xP^2 + a, X0 = 0, X1 = M^2 - 3*xP*Z0^2, YP = Z0^4. */
     vli_field_point_to_internal(t1, t2, point, curve);    /* t1 = xP, t2 = yP */
     hamburg_tangent_num(M, t1, X[0], curve);              /* M = 3*xP^2 + a */
+#if uECC_POINT_VM
+    {
+        /* vm_regs: 0=X[0], 1=X[1], 2=M, 3=YP, 4=t1, 5=t2 */
+        static const uint8_t prog_init[] uECC_COMB_PROGMEM = {
+            uECC_VM_ADD(5, 5, 5), /* t2 = Z0 = 2*yP */
+            uECC_VM_SQR(5, 5),    /* t2 = Z0^2 */
+            uECC_VM_SQR(3, 5),    /* YP = Z0^4 */
+            uECC_VM_MUL(4, 4, 5), /* t1 = xP * Z0^2 */
+            uECC_VM_ADD(5, 4, 4), /* t2 = 2 * xP * Z0^2 */
+            uECC_VM_ADD(4, 4, 5), /* t1 = 3 * xP * Z0^2 */
+            uECC_VM_SQR(1, 2),    /* X[1] = M^2 */
+            uECC_VM_SUB(1, 1, 4), /* X[1] = M^2 - 3*xP*Z0^2 */
+            uECC_VM_END
+        };
+        uECC_point_vm_exec(prog_init, vm_regs, curve);
+    }
+    uECC_vli_clear(X[0], num_words);                      /* X[0] = (x_P - xP) * Z0^2 = 0 */
+
+    /* Apply projective Z blinding when initial_Z is provided. */
+    if (initial_Z) {
+        static const uint8_t prog_blind[] uECC_COMB_PROGMEM = {
+            uECC_VM_MUL(2, 2, 5), /* M * z */
+            uECC_VM_SQR(4, 5),    /* z^2 */
+            uECC_VM_MUL(1, 1, 4), /* X1 * z^2 */
+            uECC_VM_MUL(4, 4, 5), /* z^3 */
+            uECC_VM_MUL(3, 3, 4), /* YP * z^3 */
+            uECC_VM_END
+        };
+        vm_regs[5] = (uECC_word_t *)initial_Z;
+        uECC_point_vm_exec(prog_blind, vm_regs, curve);
+        vm_regs[5] = t2;
+    }
+
+    /* Main ladder loop: 8M + 3S + 7A per bit. */
+    {
+        /* vm_regs: 0=x_qp, 1=x_rp, 2=M, 3=YP, 4=t1, 5=t2 */
+        static const uint8_t prog_step[] uECC_COMB_PROGMEM = {
+            uECC_VM_MUL(4, 2, 1), /* M1: t1   = M * XRP */
+            uECC_VM_ADD(4, 4, 4), /* A1: t1   = 2 * M * XRP */
+            uECC_VM_ADD(4, 4, 3), /* A2: t1   = YR = YP + 2 * M * XRP */
+            uECC_VM_SUB(0, 0, 1), /* A3: x_qp = E = XQP - XRP */
+            uECC_VM_MUL(5, 4, 0), /* M2: t2   = F = YR * E */
+            uECC_VM_SQR(0, 0),    /* S1: x_qp = GL = E^2 */
+            uECC_VM_MUL(1, 1, 0), /* M3: x_rp = XRP' = XRP * GL */
+            uECC_VM_MUL(2, 2, 5), /* M4: M    = M' = M * F */
+            uECC_VM_MUL(5, 5, 0), /* M5: t2   = F * GL */
+            uECC_VM_MUL(3, 3, 5), /* M6: YP   = YP' = YP * F * GL */
+            uECC_VM_SQR(4, 4),    /* S2: t1   = H = YR^2 */
+            uECC_VM_ADD(0, 4, 2), /* A4: x_qp = K = H + M' */
+            uECC_VM_ADD(5, 0, 2), /* A5: t2   = L = K + M' */
+            uECC_VM_SUB(2, 1, 0), /* A6: M    = M'' = XRP' - K */
+            uECC_VM_MUL(0, 4, 5), /* M7: x_qp = XSP = H * L */
+            uECC_VM_SQR(1, 1),    /* S3: x_rp = XRP'^2 */
+            uECC_VM_ADD(1, 1, 3), /* A7: x_rp = XTP = XRP'^2 + YP' */
+            uECC_VM_MUL(3, 3, 4), /* M8: YP   = YP'' = YP' * H */
+            uECC_VM_END
+        };
+        for (i = num_bits - 2; i >= 0; --i) {
+            b = vli_bit(scalar, i);
+#if uECC_PTR_SWAP
+            select_ptr(b, X[0], X[1], &vm_regs[0], &vm_regs[1]);
+#else
+            ct_cswap(X[0], X[1], (uECC_word_t)(prev_b ^ b), num_words);
+            prev_b = b;
+#endif
+            uECC_point_vm_exec(prog_step, vm_regs, curve);
+        }
+#if uECC_PTR_SWAP
+        vm_regs[0] = X[0];
+        vm_regs[1] = X[1];
+#endif
+    }
+#else
     uECC_vli_modAdd(t2, t2, t2, p, num_words);            /* t2 = Z0 = 2*yP */
     hamburg_sqr_cold(t2, t2, curve);                      /* t2 = Z0^2 */
     hamburg_sqr_cold(YP, t2, curve);                      /* YP = Z0^4 = 2*yP*Z0^3 */
@@ -2519,6 +2670,7 @@ static void EccPoint_mult(uECC_word_t * result,
         uECC_vli_modAdd(x_rp, x_rp, YP, p, num_words);    /* A7: x_rp = XTP = XRP'^2 + YP' */
         vli_field_mult(YP, YP, t1, curve);                /* M8: YP   = YP'' = YP' * H */
     }
+#endif
 
 #if !uECC_PTR_SWAP
     ct_cswap(X[0], X[1], (uECC_word_t)(prev_b ^ 1u), num_words);
@@ -2595,11 +2747,26 @@ static void EccPoint_mult(uECC_word_t * result,
         hamburg_ct_cmov(M, t1, is_m2P, num_words);        /* M = is_m2P ? (3*xP^2 + a) : M */
         hamburg_mul_cold(M, M, YP, curve);                /* M = m = M/Z (or m0 for -2P) */
 
+#if uECC_POINT_VM
+        {
+            static const uint8_t prog_fin[] uECC_COMB_PROGMEM = {
+                uECC_VM_SQR(3, 3),    /* YP = invZ^2 */
+                uECC_VM_MUL(4, 0, 3), /* t1 = normal dx = X0 * invZ^2 */
+                uECC_VM_ADD(5, 1, 1), /* t2 = 2*xP */
+                uECC_VM_ADD(3, 1, 5), /* YP = 3*xP */
+                uECC_VM_SQR(5, 2),    /* t2 = m0^2 */
+                uECC_VM_SUB(5, 5, 3), /* t2 = m0^2 - 3*xP */
+                uECC_VM_END
+            };
+            uECC_point_vm_exec(prog_fin, vm_regs, curve);
+        }
+#else
         hamburg_sqr_cold(YP, YP, curve);                  /* YP = invZ^2 */
         hamburg_mul_cold(t1, X[0], YP, curve);            /* t1 = normal dx = X0 * invZ^2 */
         hamburg_mod_mul3(YP, X[1], t2, p, num_words);     /* YP = 3*xP */
         hamburg_sqr_cold(t2, M, curve);                   /* t2 = m0^2 */
         uECC_vli_modSub(t2, t2, YP, p, num_words);        /* t2 = m0^2 - 3*xP */
+#endif
         hamburg_ct_cmov(t1, t2, is_m2P, num_words);       /* t1 = is_m2P ? (m0^2 - 3*xP) : dx */
         hamburg_ct_and(t1, clear_dx_mask, num_words);     /* 0 for +P, -P, O */
 
@@ -2814,6 +2981,71 @@ static void EccPoint_mult(uECC_word_t * result,
 
 #define uECC_COMB_BRANCHLESS (uECC_FIXED_BASE_COMB && (uECC_CONSTANT_TIME || uECC_MULT_WINDOW))
 
+#if uECC_POINT_VM && (uECC_MULT_WINDOW || uECC_FIXED_BASE_COMB || uECC_WEIER_DESKTOP_ACTIVE)
+#if uECC_MADD_HMV
+/* regs pre:  0=X1, 1=Y1, 2=Z1, 3=t1, 4=t2, 5=x2, 6=y2
+   regs post: 0=X1, 1=Y1, 2=Z1, 3=t1, 4=t2, 5=t3, 6=t4 */
+static const uint8_t prog_madd_pre[] uECC_COMB_PROGMEM = {
+    uECC_VM_SQR(3, 2),    /* t1 = Z1^2 */
+    uECC_VM_MUL(4, 3, 2), /* t2 = Z1^3 */
+    uECC_VM_MUL(3, 3, 5), /* t1 = U2 = x2 * Z1^2 */
+    uECC_VM_MUL(4, 4, 6), /* t2 = S2 = y2 * Z1^3 */
+    uECC_VM_SUB(3, 3, 0), /* t1 = H = U2 - X1 */
+    uECC_VM_SUB(4, 4, 1), /* t2 = R = S2 - Y1 */
+    uECC_VM_END
+};
+static const uint8_t prog_madd_post[] uECC_COMB_PROGMEM = {
+    uECC_VM_MUL(2, 2, 3), /* Z3 = Z1 * H */
+    uECC_VM_SQR(5, 3),    /* t3 = H^2 */
+    uECC_VM_MUL(6, 5, 3), /* t4 = H^3 */
+    uECC_VM_MUL(5, 5, 0), /* t3 = X1 * H^2 */
+    uECC_VM_SQR(0, 4),    /* X1 = R^2 */
+    uECC_VM_SUB(0, 0, 6), /* R^2 - H^3 */
+    uECC_VM_ADD(3, 5, 5), /* t1 = 2 * X1 * H^2 */
+    uECC_VM_SUB(0, 0, 3), /* X3 = R^2 - H^3 - 2*X1*H^2 */
+    uECC_VM_SUB(5, 5, 0), /* t3 = X1 * H^2 - X3 */
+    uECC_VM_MUL(5, 5, 4), /* t3 = R * (X1 * H^2 - X3) */
+    uECC_VM_MUL(6, 6, 1), /* t4 = Y1 * H^3 */
+    uECC_VM_SUB(1, 5, 6), /* Y3 = R * (X1 * H^2 - X3) - Y1 * H^3 */
+    uECC_VM_END
+};
+#else
+/* regs pre:  0=X1, 1=Y1, 2=Z1, 3=t1, 4=t2, 5=t3, 6=x2, 7=y2
+   regs post: 0=X1, 1=Y1, 2=Z1, 3=t1, 4=t2, 5=t3, 6=t4, 7=t5 */
+static const uint8_t prog_madd_pre[] uECC_COMB_PROGMEM = {
+    uECC_VM_SQR(3, 2),    /* t1 = Z1^2 = Z1Z1 */
+    uECC_VM_MUL(4, 6, 3), /* t2 = x2 * Z1Z1 = U2 */
+    uECC_VM_MUL(5, 7, 2), /* t3 = y2 * Z1 */
+    uECC_VM_MUL(5, 5, 3), /* t3 = y2 * Z1^3 = S2 */
+    uECC_VM_SUB(4, 4, 0), /* t2 = U2 - X1 = H */
+    uECC_VM_SUB(5, 5, 1), /* t3 = S2 - Y1 */
+    uECC_VM_END
+};
+static const uint8_t prog_madd_post[] uECC_COMB_PROGMEM = {
+    uECC_VM_ADD(5, 5, 5), /* t3 = 2*(S2 - Y1) = r */
+    uECC_VM_SQR(6, 4),    /* t4 = H^2 = HH */
+    uECC_VM_ADD(7, 6, 6),
+    uECC_VM_ADD(7, 7, 7), /* t5 = 4*HH = I */
+    uECC_VM_ADD(2, 2, 4), /* Z1 + H */
+    uECC_VM_SQR(2, 2),    /* (Z1 + H)^2 */
+    uECC_VM_SUB(2, 2, 3), /* (Z1 + H)^2 - Z1Z1 */
+    uECC_VM_SUB(2, 2, 6), /* Z3 = (Z1 + H)^2 - Z1Z1 - HH */
+    uECC_VM_MUL(3, 4, 7), /* t1 = H * I = J */
+    uECC_VM_MUL(4, 0, 7), /* t2 = X1 * I = V */
+    uECC_VM_SQR(0, 5),    /* r^2 */
+    uECC_VM_SUB(0, 0, 3), /* r^2 - J */
+    uECC_VM_SUB(0, 0, 4),
+    uECC_VM_SUB(0, 0, 4), /* X3 = r^2 - J - 2*V */
+    uECC_VM_SUB(4, 4, 0), /* V - X3 */
+    uECC_VM_MUL(4, 5, 4), /* r * (V - X3) */
+    uECC_VM_MUL(1, 1, 3), /* Y1 * J */
+    uECC_VM_ADD(1, 1, 1), /* 2 * Y1 * J */
+    uECC_VM_SUB(1, 4, 1), /* Y3 = r*(V - X3) - 2*Y1*J */
+    uECC_VM_END
+};
+#endif
+#endif
+
 #if uECC_MULT_WINDOW || uECC_COMB_BRANCHLESS || uECC_WEIER_DESKTOP_ACTIVE || (!uECC_MULT_WINDOW && uECC_HAMBURG_COZ)
 /* Constant-time all-ones mask iff v == 0. */
 uECC_INLINE uECC_word_t ct_is_zero_mask(uECC_word_t v) {
@@ -2896,6 +3128,19 @@ static uECC_word_t jacobian_madd_fast(uECC_word_t *X1,
         return x64_jacobian_madd_brainpool(X1, Y1, Z1, x2, y2, curve);
     }
 #endif
+#if uECC_POINT_VM
+    {
+        uECC_word_t *regs[7] = {X1, Y1, Z1, t1, t2, (uECC_word_t *)x2, (uECC_word_t *)y2};
+        (void)p;
+        uECC_point_vm_exec(prog_madd_pre, regs, curve);
+        for (i = 0; i < nw; ++i) {
+            hs_or |= t1[i] | t2[i];
+        }
+        regs[5] = t3;
+        regs[6] = t4;
+        uECC_point_vm_exec(prog_madd_post, regs, curve);
+    }
+#else
     vli_field_square(t1, Z1, curve);          /* t1 = Z1^2 */
     vli_field_mult(t2, t1, Z1, curve);        /* t2 = Z1^3 */
     vli_field_mult(t1, t1, x2, curve);        /* t1 = U2 = x2 * Z1^2 */
@@ -2917,6 +3162,7 @@ static uECC_word_t jacobian_madd_fast(uECC_word_t *X1,
     vli_field_mult(t3, t3, t2, curve);        /* t3 = R * (X1 * H^2 - X3) */
     vli_field_mult(t4, t4, Y1, curve);        /* t4 = Y1 * H^3 */
     uECC_vli_modSub(Y1, t3, t4, p, nw);       /* Y3 = R * (X1 * H^2 - X3) - Y1 * H^3 */
+#endif
     return ct_is_zero_mask(hs_or);
 }
 #else
@@ -2958,6 +3204,19 @@ static uECC_word_t jacobian_madd_fast(uECC_word_t *X1,
         return x64_jacobian_madd_brainpool(X1, Y1, Z1, x2, y2, curve);
     }
 #endif
+#if uECC_POINT_VM
+    {
+        uECC_word_t *regs[8] = {X1, Y1, Z1, t1, t2, t3, (uECC_word_t *)x2, (uECC_word_t *)y2};
+        (void)p;
+        uECC_point_vm_exec(prog_madd_pre, regs, curve);
+        for (i = 0; i < nw; ++i) {
+            hs_or |= t2[i] | t3[i];
+        }
+        regs[6] = t4;
+        regs[7] = t5;
+        uECC_point_vm_exec(prog_madd_post, regs, curve);
+    }
+#else
     vli_field_square(t1, Z1, curve);          /* t1 = Z1^2 = Z1Z1 */
     vli_field_mult(t2, x2, t1, curve);        /* t2 = x2 * Z1Z1 = U2 */
     vli_field_mult(t3, y2, Z1, curve);        /* t3 = y2 * Z1 */
@@ -2986,6 +3245,7 @@ static uECC_word_t jacobian_madd_fast(uECC_word_t *X1,
     vli_field_mult(Y1, Y1, t1, curve);        /* Y1 * J */
     uECC_vli_modAdd(Y1, Y1, Y1, p, nw);       /* 2 * Y1 * J */
     uECC_vli_modSub(Y1, t2, Y1, p, nw);       /* Y3 = r*(V - X3) - 2*Y1*J */
+#endif
     return ct_is_zero_mask(hs_or);
 }
 #endif /* uECC_MADD_HMV */
@@ -3763,6 +4023,24 @@ static void jacobian_madd(uECC_word_t *X1,
         }
     }
 #endif
+#if uECC_POINT_VM
+    {
+        uECC_word_t *regs[7] = {X1, Y1, Z1, t1, t2, (uECC_word_t *)x2, (uECC_word_t *)y2};
+        (void)p;
+        uECC_point_vm_exec(prog_madd_pre, regs, curve);
+        if (uECC_vli_isZero(t1, nw)) {
+            if (uECC_vli_isZero(t2, nw)) {
+                curve_double_jacobian(X1, Y1, Z1, curve);
+            } else {
+                uECC_vli_clear(Z1, nw);
+            }
+            return;
+        }
+        regs[5] = t3;
+        regs[6] = t4;
+        uECC_point_vm_exec(prog_madd_post, regs, curve);
+    }
+#else
     vli_field_square(t1, Z1, curve);          /* t1 = Z1^2 */
     vli_field_mult(t2, t1, Z1, curve);        /* t2 = Z1^3 */
     vli_field_mult(t1, t1, x2, curve);        /* t1 = U2 */
@@ -3789,6 +4067,7 @@ static void jacobian_madd(uECC_word_t *X1,
     vli_field_mult(t3, t3, t2, curve);
     vli_field_mult(t4, t4, Y1, curve);
     uECC_vli_modSub(Y1, t3, t4, p, nw);       /* Y3 */
+#endif
 }
 #else
 /* madd-2007-bl: 7M + 4S, 5 temporaries. */
@@ -3854,6 +4133,24 @@ static void jacobian_madd(uECC_word_t *X1,
         }
     }
 #endif
+#if uECC_POINT_VM
+    {
+        uECC_word_t *regs[8] = {X1, Y1, Z1, t1, t2, t3, (uECC_word_t *)x2, (uECC_word_t *)y2};
+        (void)p;
+        uECC_point_vm_exec(prog_madd_pre, regs, curve);
+        if (uECC_vli_isZero(t2, nw)) {
+            if (uECC_vli_isZero(t3, nw)) {
+                curve_double_jacobian(X1, Y1, Z1, curve);
+            } else {
+                uECC_vli_clear(Z1, nw);
+            }
+            return;
+        }
+        regs[6] = t4;
+        regs[7] = t5;
+        uECC_point_vm_exec(prog_madd_post, regs, curve);
+    }
+#else
     vli_field_square(t1, Z1, curve);          /* t1 = Z1^2 = Z1Z1 */
     vli_field_mult(t2, x2, t1, curve);        /* t2 = x2 * Z1Z1 = U2 */
     vli_field_mult(t3, y2, Z1, curve);        /* t3 = y2 * Z1 */
@@ -3887,6 +4184,7 @@ static void jacobian_madd(uECC_word_t *X1,
     vli_field_mult(Y1, Y1, t1, curve);        /* Y1 * J */
     uECC_vli_modAdd(Y1, Y1, Y1, p, nw);       /* 2 * Y1 * J */
     uECC_vli_modSub(Y1, t2, Y1, p, nw);       /* Y3 = r*(V - X3) - 2*Y1*J */
+#endif
 }
 #endif /* uECC_MADD_HMV */
 #undef uECC_COMB_MADD_NOINLINE
