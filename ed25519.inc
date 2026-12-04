@@ -510,6 +510,13 @@ uECC_NOINLINE static void ed25519_scalarmult_base_bin(uECC_word_t *X,
     int i;
     unsigned u;
 
+#if asm_x25519_x64_avx2
+    if (uECC_X64_HAS_AVX2()) {
+        (void)fe25519_random_z(Z);
+        x64_ed25519_scalarmult_base_bin_avx2(X, Y, Z, Z, scalar, ed25519_B_odd);
+        return;
+    }
+#endif
     for (u = 0; u < 31u; ++u) {
         m[u] = (uint8_t)((scalar[u] >> 1) | (scalar[u + 1u] << 7));
     }
@@ -694,6 +701,24 @@ uECC_NOINLINE static void ed25519_double_scalarmult_vartime(uECC_word_t *X,
 #if asm_x25519_x64_ifma
     if (uECC_X64_HAS_IFMA()) {
         x64_ed25519_double_scalarmult_ifma(X, Y, Z, s, k, Ax, Ay, At,
+#if uECC_ED25519_VERIFY_COMB_REUSE && uECC_X64_DESKTOP_TABLES
+                                           x64_ed25519_dtbl,
+                                           (uint8_t)6u,
+#elif uECC_ED25519_VERIFY_COMB_REUSE
+                                           (const uint64_t *)0,
+                                           (uint8_t)0u,
+#else
+                                           ed25519_B_odd,
+                                           (uint8_t)uECC_ED25519_VERIFY_WB,
+#endif
+                                           (uint8_t)uECC_ED25519_VERIFY_WA,
+                                           ed25519_wmof_next);
+        return;
+    }
+#endif
+#if asm_x25519_x64_avx2
+    if (uECC_X64_HAS_AVX2()) {
+        x64_ed25519_double_scalarmult_avx2(X, Y, Z, s, k, Ax, Ay, At,
 #if uECC_ED25519_VERIFY_COMB_REUSE && uECC_X64_DESKTOP_TABLES
                                            x64_ed25519_dtbl,
                                            (uint8_t)6u,

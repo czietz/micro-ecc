@@ -1081,6 +1081,14 @@
     #endif
 #endif
 
+/* uECC_X25519_X64_AVX2 - Enables 4-way AVX2 (256-bit ymm, radix-2^25.5) F_{2^255-19}
+   X25519 Montgomery ladder and Ed25519 extended Twisted Edwards point engine for
+   non-IFMA x86-64 CPUs. Default: 0 (opt-in until Pareto sweep). Clean no-op when
+   !uECC_SUPPORTS_CURVE25519 or when !uECC_X64_RUNTIME_DISPATCH && !defined(__AVX2__). */
+#ifndef uECC_X25519_X64_AVX2
+    #define uECC_X25519_X64_AVX2 0
+#endif
+
 /* uECC_X25519_ASM_HELPERS - Enables per-architecture assembly for small F_{2^255-19}
    helpers (add, sub, mul121665, mul9, cswap, comb_select, and MSP430 MPY32 reduce512).
    Pareto-placed per target: L1 on PIC18, L2 on PIC24/dsPIC33A/MIPS/RISC-V/MSP430-MPY32, L3 on
@@ -1308,7 +1316,7 @@
 #ifndef uECC_X64_RUNTIME_DISPATCH
     #if (uECC_PLATFORM == uECC_x86_64) && (uECC_WORD_SIZE == 8) && uECC_HAVE_GNU_ASM && \
         (uECC_OPTIMIZATION_LEVEL >= 2) && \
-        (uECC_X64_ASM || uECC_X25519_X64_ASM || uECC_USE_X64_P256_POINT_ASM) && \
+        (uECC_X64_ASM || uECC_X25519_X64_ASM || uECC_X25519_X64_AVX2 || uECC_USE_X64_P256_POINT_ASM) && \
         (defined(__clang__) || (defined(__GNUC__) && (__GNUC__ >= 6)))
         #define uECC_X64_RUNTIME_DISPATCH 1
     #else
@@ -1400,6 +1408,14 @@
 #if uECC_X25519_X64_ADX && \
     (!uECC_X25519_X64_ASM || !defined(__BMI2__) || !defined(__ADX__))
     #error "uECC_X25519_X64_ADX=1 requires uECC_X25519_X64_ASM=1 and BMI2/ADX support (-mbmi2 -madx)"
+#endif
+#if (uECC_X25519_X64_AVX2 < 0) || (uECC_X25519_X64_AVX2 > 1)
+    #error "uECC_X25519_X64_AVX2 must be 0 or 1"
+#endif
+#if uECC_X25519_X64_AVX2 && \
+    ((uECC_PLATFORM != uECC_x86_64) || (uECC_WORD_SIZE != 8) || \
+     !uECC_HAVE_GNU_ASM || (uECC_OPTIMIZATION_LEVEL == 0))
+    #error "uECC_X25519_X64_AVX2=1 requires x86-64 with uECC_WORD_SIZE=8, GNU inline asm, and optimization level >= 1"
 #endif
 #if (uECC_ARM64_ASM < 0) || (uECC_ARM64_ASM > 1)
     #error "uECC_ARM64_ASM must be 0 or 1"

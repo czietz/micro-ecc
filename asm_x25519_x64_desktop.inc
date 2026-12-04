@@ -405,7 +405,7 @@ static void x64_ed25519_scalarmult_base_desktop_ifma(uint64_t X_out[4],
    Non-IFMA AVX2 / SSE2 + ADX/base 0-doubling w=6 fixed-base engine
    ============================================================================ */
 
-#if !uECC_X64_STATIC_IFMA
+#if !uECC_X64_STATIC_IFMA || asm_x25519_x64_avx2
 
 #if uECC_X64_CAN_AVX2
 uECC_MAYBE_UNUSED uECC_X64_TARGET_AVX2
@@ -461,6 +461,51 @@ static void x64_ed25519_sel_niels_avx2(uint64_t out[12],
     out[8] = buf[8]; out[9] = buf[9]; out[10] = buf[10]; out[11] = buf[11];
 }
 #endif /* uECC_X64_CAN_AVX2 */
+
+#if asm_x25519_x64_avx2
+uECC_MAYBE_UNUSED uECC_NOINLINE uECC_X64_TARGET_AVX2
+static void x64_ed25519_scalarmult_base_desktop_avx2(uint64_t X_out[4],
+                                                     uint64_t Y_out[4],
+                                                     uint64_t Z_out[4],
+                                                     const uint64_t Z_init[4],
+                                                     const uint8_t scalar[32]) {
+    int8_t d[43];
+    uint64_t z_10[10];
+    uint64_t niels[12];
+    x64_avx2_u64x4 P[10], C[10];
+    unsigned j;
+    int i;
+
+    x64_ed25519_recode_w6(d, scalar);
+    x64_avx2_fe_to_10(z_10, Z_init);
+
+    /* Z-blinded identity (0 : Z : Z : 0) in 10x25.5 AVX2 lanes. */
+    for (i = 0; i < 10; ++i) {
+        x64_avx2_u64x4 vp = { 0ull, z_10[i], z_10[i], 0ull };
+        P[i] = vp;
+    }
+
+    for (j = 0u; j < 42u; ++j) {
+        uint32_t neg = 0u;
+        uint32_t abs_d = x64_ed25519_digit_abs(d[j], &neg);
+        x64_ed25519_sel_niels_avx2(niels, x64_ed25519_dtbl + (size_t)j * 32u * 12u, 32u, abs_d);
+        x64_avx2_load_niels_cneg(C, niels, (uint64_t)neg);
+        x64_avx2_ed_add(P, C);
+    }
+
+    /* Top window 42 (16 entries, d[42] in 0..16, always non-negative). */
+    x64_ed25519_sel_niels_avx2(niels, x64_ed25519_dtbl + (size_t)42u * 32u * 12u, 16u, (uint32_t)d[42]);
+    x64_avx2_load_niels(C, niels);
+    x64_avx2_ed_add(P, C);
+
+    x64_avx2_extract_xyz(X_out, Y_out, Z_out, P);
+
+    X64_WIPE(d); X64_WIPE(z_10); X64_WIPE(niels);
+    X64_WIPE(P); X64_WIPE(C);
+    x64_avx2_scrub_stack();
+    x64_avx2_wipe_and_vzeroupper();
+}
+#endif /* asm_x25519_x64_avx2 */
 
 #if !uECC_X64_STATIC_AVX2
 uECC_MAYBE_UNUSED
@@ -613,8 +658,24 @@ static void x64_ed25519_scalarmult_base_desktop(uECC_word_t *X,
         x64_ed25519_scalarmult_base_desktop_ifma(X, Y, Z, Z, scalar);
         return;
     }
+#if asm_x25519_x64_avx2
+    if (uECC_X64_HAS_AVX2()) {
+        (void)need_X;
+        (void)fe25519_random_z(Z);
+        x64_ed25519_scalarmult_base_desktop_avx2(X, Y, Z, Z, scalar);
+        return;
+    }
+#endif
     x64_ed25519_scalarmult_base_desktop_base(X, Y, Z, scalar, need_X);
 #endif
+#elif asm_x25519_x64_avx2
+    if (uECC_X64_HAS_AVX2()) {
+        (void)need_X;
+        (void)fe25519_random_z(Z);
+        x64_ed25519_scalarmult_base_desktop_avx2(X, Y, Z, Z, scalar);
+        return;
+    }
+    x64_ed25519_scalarmult_base_desktop_base(X, Y, Z, scalar, need_X);
 #else
     x64_ed25519_scalarmult_base_desktop_base(X, Y, Z, scalar, need_X);
 #endif

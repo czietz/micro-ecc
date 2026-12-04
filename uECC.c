@@ -378,7 +378,7 @@ uECC_MAYBE_UNUSED static uECC_word_t ct_eq_mask(uint8_t a, uint8_t b) {
 #endif
 
 #if (uECC_PLATFORM == uECC_x86_64) && uECC_HAVE_GNU_ASM && (uECC_WORD_SIZE == 8) && \
-    (uECC_X64_ASM || uECC_X25519_X64_ASM || uECC_X64_SAFEGCD62 || uECC_USE_X64_P256_POINT_ASM)
+    (uECC_X64_ASM || uECC_X25519_X64_ASM || uECC_X25519_X64_AVX2 || uECC_X64_SAFEGCD62 || uECC_USE_X64_P256_POINT_ASM)
     #include "asm_x64_cpuid.inc"
 #endif
 

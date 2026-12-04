@@ -204,6 +204,12 @@ uECC_NOINLINE static void fe25519_canonical(uECC_word_t *a) {
 #ifndef asm_x25519_x64_ifma
     #define asm_x25519_x64_ifma 0
 #endif
+#if uECC_X25519_X64_AVX2
+    #include "asm_x25519_x64_avx2.inc"
+#endif
+#ifndef asm_x25519_x64_avx2
+    #define asm_x25519_x64_avx2 0
+#endif
 
 /* ---- Constant-time conditional swap ---- */
 
@@ -2039,7 +2045,7 @@ uECC_NOINLINE static void x25519_scalarmult(uint8_t out[32],
 
 #if !uECC_X25519_COMB
     if (base_is_9) {
-#if asm_x25519_x64_ifma || asm_x25519_x64_ladder_adx
+#if asm_x25519_x64_ifma || asm_x25519_x64_avx2 || asm_x25519_x64_ladder_adx
         uECC_vli_clear(x1, uECC_X25519_WORDS);
         x1[0] = 9u;
         uECC_vli_set(X3_PTR, x1, uECC_X25519_WORDS);
@@ -2058,6 +2064,18 @@ uECC_NOINLINE static void x25519_scalarmult(uint8_t out[32],
     if (uECC_X64_HAS_IFMA()) {
         (void)fe25519_random_z(Z3_PTR);
         x64_x25519_ladder_ifma(X2_PTR, Z2_PTR, x1, Z3_PTR, k);
+        fe25519_inv(tmp0, Z2_PTR);
+        fe25519_mul(X2_PTR, X2_PTR, tmp0);
+        fe25519_canonical(X2_PTR);
+        fe25519_to_bytes(out, X2_PTR);
+        return;
+    }
+#endif
+#if asm_x25519_x64_avx2
+    if (uECC_X64_HAS_AVX2()) {
+        (void)fe25519_random_z(Z3_PTR);
+        fe25519_mul(X3_PTR, x1, Z3_PTR);
+        x64_x25519_ladder_avx2(X2_PTR, Z2_PTR, x1, X3_PTR, Z3_PTR, k);
         fe25519_inv(tmp0, Z2_PTR);
         fe25519_mul(X2_PTR, X2_PTR, tmp0);
         fe25519_canonical(X2_PTR);
@@ -2471,6 +2489,14 @@ static void ed25519_scalarmult_base_comb(uECC_word_t *X,
     if (uECC_X64_HAS_IFMA()) {
         (void)fe25519_random_z(Z);
         x64_ed25519_scalarmult_base_comb_ifma(X, Y, Z, Z, scalar,
+                                              x25519_comb_table, x25519_comb_neg_B);
+        return;
+    }
+#endif
+#if asm_x25519_x64_avx2
+    if (uECC_X64_HAS_AVX2()) {
+        (void)fe25519_random_z(Z);
+        x64_ed25519_scalarmult_base_comb_avx2(X, Y, Z, Z, scalar,
                                               x25519_comb_table, x25519_comb_neg_B);
         return;
     }
