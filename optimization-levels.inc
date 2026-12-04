@@ -193,6 +193,21 @@
     #define uECC_RV_HAS_ZBB 0
 #endif
 
+/* uECC_ASM_384_OPT - Enables 384-bit and fused assembly kernel closure across ARM32/Thumb-2
+   (secp384r1 Solinas reduction, nw=12 CT modAdd/modSub, out-of-line UMAAL 12-word mult/square,
+   fused 12-word CIOS Montgomery mult), RISC-V RV64/RV32 (native secp384r1 Solinas reduction,
+   CIOS mont_mult/mont_redc, RV32 fused P-256 square, K-256 mult/square, fe25519_sq, and
+   RV32/RV64 fe25519_comb_select), and 1-level additive 384-bit Karatsuba multiplication on
+   MSP430 MPY32, dsPIC33A, MIPS32, and non-UMAAL ARM. Clean no-op at L0, on targets without
+   a 384-bit/fused gap, or when corresponding curves are disabled.
+   Default: 0 (opt-in via -DuECC_ASM_384_OPT=1 until Pareto sweep). */
+#ifndef uECC_ASM_384_OPT
+    #define uECC_ASM_384_OPT 0
+#endif
+#if (uECC_ASM_384_OPT < 0) || (uECC_ASM_384_OPT > 1)
+    #error "uECC_ASM_384_OPT must be 0 or 1"
+#endif
+
 /* Level 1 on ARM with uECC_CONSTANT_TIME == 0 favors code size: it uses the smaller
    (variable-time) C fast reductions, the generic mod-n multiplication (uECC_vli_modMult),
    and the binary extended Euclidean inversion. Levels >= 2 (and level 1 with

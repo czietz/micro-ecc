@@ -9,6 +9,188 @@
 #define _UECC_ASM_ARM_MODADDSUB_H_
 
 #if uECC_ARM_NEED_12
+#if uECC_ASM_384_OPT
+/* Zero-stack branchless constant-time 12-word (384-bit) modAdd and modSub for ARM32 / Thumb-2.
+   Alias-safe for result == left and/or result == right. Keeps upper 4 words in r4..r7 across passes. */
+uECC_NOINLINE
+static void arm_vli_modAdd_12(uECC_word_t *result,
+                              const uECC_word_t *left,
+                              const uECC_word_t *right,
+                              const uECC_word_t *mod) {
+    register uECC_word_t *r0 __asm__("r0") = result;
+    register const uECC_word_t *r1 __asm__("r1") = left;
+    register const uECC_word_t *r2 __asm__("r2") = right;
+    register const uECC_word_t *r3 __asm__("r3") = mod;
+    __asm__ volatile (
+        ".syntax unified \n\t"
+        /* Pass 1: sum = left + right; store [0..7] to result, keep [8..11] in r4..r7. */
+        "ldmia r1!, {r4, r5, r6, r7} \n\t"
+        "ldmia r2!, {r8, r9, r10, r11} \n\t"
+        "adds  r4, r4, r8 \n\t"
+        "adcs  r5, r5, r9 \n\t"
+        "adcs  r6, r6, r10 \n\t"
+        "adcs  r7, r7, r11 \n\t"
+        "stmia r0!, {r4, r5, r6, r7} \n\t"
+        "ldmia r1!, {r4, r5, r6, r7} \n\t"
+        "ldmia r2!, {r8, r9, r10, r11} \n\t"
+        "adcs  r4, r4, r8 \n\t"
+        "adcs  r5, r5, r9 \n\t"
+        "adcs  r6, r6, r10 \n\t"
+        "adcs  r7, r7, r11 \n\t"
+        "stmia r0!, {r4, r5, r6, r7} \n\t"
+        "ldmia r1, {r4, r5, r6, r7} \n\t"
+        "ldmia r2, {r8, r9, r10, r11} \n\t"
+        "adcs  r4, r4, r8 \n\t"
+        "adcs  r5, r5, r9 \n\t"
+        "adcs  r6, r6, r10 \n\t"
+        "adcs  r7, r7, r11 \n\t"
+        "sbc   r12, r12, r12 \n\t"      /* r12 = carry - 1 (0 if carry, -1 if no carry) */
+        /* Pass 2: trial sum - mod to determine borrow (r1/r2 are now free). */
+        "sub   r0, r0, #32 \n\t"
+        "ldmia r0!, {r8, r9, r10} \n\t"
+        "ldmia r3!, {r1, r2, lr} \n\t"
+        "subs  r8, r8, r1 \n\t"
+        "sbcs  r9, r9, r2 \n\t"
+        "sbcs  r10, r10, lr \n\t"
+        "ldmia r0!, {r8, r9, r10} \n\t"
+        "ldmia r3!, {r1, r2, lr} \n\t"
+        "sbcs  r8, r8, r1 \n\t"
+        "sbcs  r9, r9, r2 \n\t"
+        "sbcs  r10, r10, lr \n\t"
+        "ldmia r0!, {r8, r9} \n\t"
+        "ldmia r3!, {r1, r2} \n\t"
+        "sbcs  r8, r8, r1 \n\t"
+        "sbcs  r9, r9, r2 \n\t"
+        "ldmia r3!, {r1, r2, r8, r9} \n\t"
+        "sbcs  r1, r4, r1 \n\t"
+        "sbcs  r2, r5, r2 \n\t"
+        "sbcs  r8, r6, r8 \n\t"
+        "sbcs  r9, r7, r9 \n\t"
+        "sbc   lr, lr, lr \n\t"         /* lr = -borrow (0 if sum >= mod, -1 if sum < mod) */
+        "and   r12, r12, lr \n\t"       /* -1 iff (!carry && borrow) */
+        "mvn   r12, r12 \n\t"           /* mask = -1 iff (carry || !borrow): subtract mod */
+        /* Pass 3: result = sum - (mod & mask). */
+        "sub   r0, r0, #32 \n\t"
+        "sub   r3, r3, #48 \n\t"
+        "ldmia r0, {r8, r9, r10} \n\t"
+        "ldmia r3!, {r1, r2, r11} \n\t"
+        "and   r1, r1, r12 \n\t"
+        "and   r2, r2, r12 \n\t"
+        "and   r11, r11, r12 \n\t"
+        "subs  r8, r8, r1 \n\t"
+        "sbcs  r9, r9, r2 \n\t"
+        "sbcs  r10, r10, r11 \n\t"
+        "stmia r0!, {r8, r9, r10} \n\t"
+        "ldmia r0, {r8, r9, r10} \n\t"
+        "ldmia r3!, {r1, r2, r11} \n\t"
+        "and   r1, r1, r12 \n\t"
+        "and   r2, r2, r12 \n\t"
+        "and   r11, r11, r12 \n\t"
+        "sbcs  r8, r8, r1 \n\t"
+        "sbcs  r9, r9, r2 \n\t"
+        "sbcs  r10, r10, r11 \n\t"
+        "stmia r0!, {r8, r9, r10} \n\t"
+        "ldmia r0, {r8, r9} \n\t"
+        "ldmia r3!, {r1, r2} \n\t"
+        "and   r1, r1, r12 \n\t"
+        "and   r2, r2, r12 \n\t"
+        "sbcs  r8, r8, r1 \n\t"
+        "sbcs  r9, r9, r2 \n\t"
+        "stmia r0!, {r8, r9} \n\t"
+        "ldmia r3, {r1, r2, r8, r9} \n\t"
+        "and   r1, r1, r12 \n\t"
+        "and   r2, r2, r12 \n\t"
+        "and   r8, r8, r12 \n\t"
+        "and   r9, r9, r12 \n\t"
+        "sbcs  r4, r4, r1 \n\t"
+        "sbcs  r5, r5, r2 \n\t"
+        "sbcs  r6, r6, r8 \n\t"
+        "sbcs  r7, r7, r9 \n\t"
+        "stmia r0, {r4, r5, r6, r7} \n\t"
+        RESUME_SYNTAX
+        : "+r" (r0), "+r" (r1), "+r" (r2), "+r" (r3)
+        :
+        : "r4", "r5", "r6", "r7", "r8", "r9", "r10", "r11", "r12", "r14", "cc", "memory"
+    );
+}
+
+uECC_NOINLINE
+static void arm_vli_modSub_12(uECC_word_t *result,
+                              const uECC_word_t *left,
+                              const uECC_word_t *right,
+                              const uECC_word_t *mod) {
+    register uECC_word_t *r0 __asm__("r0") = result;
+    register const uECC_word_t *r1 __asm__("r1") = left;
+    register const uECC_word_t *r2 __asm__("r2") = right;
+    register const uECC_word_t *r3 __asm__("r3") = mod;
+    __asm__ volatile (
+        ".syntax unified \n\t"
+        /* Pass 1: diff = left - right; store [0..7] to result, keep [8..11] in r4..r7. */
+        "ldmia r1!, {r4, r5, r6, r7} \n\t"
+        "ldmia r2!, {r8, r9, r10, r11} \n\t"
+        "subs  r4, r4, r8 \n\t"
+        "sbcs  r5, r5, r9 \n\t"
+        "sbcs  r6, r6, r10 \n\t"
+        "sbcs  r7, r7, r11 \n\t"
+        "stmia r0!, {r4, r5, r6, r7} \n\t"
+        "ldmia r1!, {r4, r5, r6, r7} \n\t"
+        "ldmia r2!, {r8, r9, r10, r11} \n\t"
+        "sbcs  r4, r4, r8 \n\t"
+        "sbcs  r5, r5, r9 \n\t"
+        "sbcs  r6, r6, r10 \n\t"
+        "sbcs  r7, r7, r11 \n\t"
+        "stmia r0!, {r4, r5, r6, r7} \n\t"
+        "ldmia r1, {r4, r5, r6, r7} \n\t"
+        "ldmia r2, {r8, r9, r10, r11} \n\t"
+        "sbcs  r4, r4, r8 \n\t"
+        "sbcs  r5, r5, r9 \n\t"
+        "sbcs  r6, r6, r10 \n\t"
+        "sbcs  r7, r7, r11 \n\t"
+        "sbc   r12, r12, r12 \n\t"      /* mask = -borrow */
+        /* Pass 2: result = diff + (mod & mask). */
+        "sub   r0, r0, #32 \n\t"
+        "ldmia r0, {r8, r9, r10} \n\t"
+        "ldmia r3!, {r1, r2, r11} \n\t"
+        "and   r1, r1, r12 \n\t"
+        "and   r2, r2, r12 \n\t"
+        "and   r11, r11, r12 \n\t"
+        "adds  r8, r8, r1 \n\t"
+        "adcs  r9, r9, r2 \n\t"
+        "adcs  r10, r10, r11 \n\t"
+        "stmia r0!, {r8, r9, r10} \n\t"
+        "ldmia r0, {r8, r9, r10} \n\t"
+        "ldmia r3!, {r1, r2, r11} \n\t"
+        "and   r1, r1, r12 \n\t"
+        "and   r2, r2, r12 \n\t"
+        "and   r11, r11, r12 \n\t"
+        "adcs  r8, r8, r1 \n\t"
+        "adcs  r9, r9, r2 \n\t"
+        "adcs  r10, r10, r11 \n\t"
+        "stmia r0!, {r8, r9, r10} \n\t"
+        "ldmia r0, {r8, r9} \n\t"
+        "ldmia r3!, {r1, r2} \n\t"
+        "and   r1, r1, r12 \n\t"
+        "and   r2, r2, r12 \n\t"
+        "adcs  r8, r8, r1 \n\t"
+        "adcs  r9, r9, r2 \n\t"
+        "stmia r0!, {r8, r9} \n\t"
+        "ldmia r3, {r1, r2, r8, r9} \n\t"
+        "and   r1, r1, r12 \n\t"
+        "and   r2, r2, r12 \n\t"
+        "and   r8, r8, r12 \n\t"
+        "and   r9, r9, r12 \n\t"
+        "adcs  r4, r4, r1 \n\t"
+        "adcs  r5, r5, r2 \n\t"
+        "adcs  r6, r6, r8 \n\t"
+        "adcs  r7, r7, r9 \n\t"
+        "stmia r0, {r4, r5, r6, r7} \n\t"
+        RESUME_SYNTAX
+        : "+r" (r0), "+r" (r1), "+r" (r2), "+r" (r3)
+        :
+        : "r4", "r5", "r6", "r7", "r8", "r9", "r10", "r11", "r12", "r14", "cc", "memory"
+    );
+}
+#else
 /* Constant-time 12-word modAdd/modSub fallback for secp384r1 when included alongside
    <= 256-bit curves (which use the fused register-resident asm below). */
 static void arm_vli_modAdd_12(uECC_word_t *result,
@@ -40,6 +222,7 @@ static void arm_vli_modSub_12(uECC_word_t *result,
         result[i] ^= (result[i] ^ tmp[i]) & mask;
     }
 }
+#endif /* uECC_ASM_384_OPT */
 #endif /* uECC_ARM_NEED_12 */
 
 #if uECC_ENABLE_VLI_API
@@ -123,11 +306,15 @@ uECC_VLI_API void uECC_vli_modAdd(uECC_word_t *result,
                                   wordcount_t num_words) {
     (void)num_words;
 #if uECC_ARM_NEED_12
-    if (num_words == 12) {
+#if (uECC_MIN_WORDS < 12) || uECC_ENABLE_VLI_API
+    if (num_words == 12)
+#endif
+    {
         arm_vli_modAdd_12(result, left, right, mod);
         return;
     }
 #endif
+#if uECC_ARM_NEED_8 || uECC_ARM_NEED_7 || uECC_ARM_NEED_6 || uECC_ARM_NEED_5
     {
         register uECC_word_t *r0 __asm__("r0") = result;
         register const uECC_word_t *r1 __asm__("r1") = left;
@@ -368,6 +555,7 @@ uECC_VLI_API void uECC_vli_modAdd(uECC_word_t *result,
         }
 #endif
     }
+#endif /* uECC_ARM_NEED_8 || uECC_ARM_NEED_7 || uECC_ARM_NEED_6 || uECC_ARM_NEED_5 */
 #if uECC_ENABLE_VLI_API
     arm_vli_modAdd_generic(result, left, right, mod, num_words);
 #endif
@@ -385,11 +573,15 @@ uECC_VLI_API void uECC_vli_modSub(uECC_word_t *result,
                                   wordcount_t num_words) {
     (void)num_words;
 #if uECC_ARM_NEED_12
-    if (num_words == 12) {
+#if (uECC_MIN_WORDS < 12) || uECC_ENABLE_VLI_API
+    if (num_words == 12)
+#endif
+    {
         arm_vli_modSub_12(result, left, right, mod);
         return;
     }
 #endif
+#if uECC_ARM_NEED_8 || uECC_ARM_NEED_7 || uECC_ARM_NEED_6 || uECC_ARM_NEED_5
     {
         register uECC_word_t *r0 __asm__("r0") = result;
         register const uECC_word_t *r1 __asm__("r1") = left;
@@ -578,6 +770,7 @@ uECC_VLI_API void uECC_vli_modSub(uECC_word_t *result,
         }
 #endif
     }
+#endif /* uECC_ARM_NEED_8 || uECC_ARM_NEED_7 || uECC_ARM_NEED_6 || uECC_ARM_NEED_5 */
 #if uECC_ENABLE_VLI_API
     arm_vli_modSub_generic(result, left, right, mod, num_words);
 #endif
@@ -594,11 +787,15 @@ uECC_VLI_API void uECC_vli_modAdd(uECC_word_t *result,
                                   wordcount_t num_words) {
     (void)num_words;
 #if uECC_ARM_NEED_12
-    if (num_words == 12) {
+#if (uECC_MIN_WORDS < 12) || uECC_ENABLE_VLI_API
+    if (num_words == 12)
+#endif
+    {
         arm_vli_modAdd_12(result, left, right, mod);
         return;
     }
 #endif
+#if uECC_ARM_NEED_8 || uECC_ARM_NEED_7 || uECC_ARM_NEED_6 || uECC_ARM_NEED_5
     {
         register uECC_word_t *r0 __asm__("r0") = result;
         register const uECC_word_t *r1 __asm__("r1") = left;
@@ -817,6 +1014,7 @@ uECC_VLI_API void uECC_vli_modAdd(uECC_word_t *result,
         }
 #endif
     }
+#endif /* uECC_ARM_NEED_8 || uECC_ARM_NEED_7 || uECC_ARM_NEED_6 || uECC_ARM_NEED_5 */
 #if uECC_ENABLE_VLI_API
     arm_vli_modAdd_generic(result, left, right, mod, num_words);
 #endif
@@ -832,11 +1030,15 @@ uECC_VLI_API void uECC_vli_modSub(uECC_word_t *result,
                                   wordcount_t num_words) {
     (void)num_words;
 #if uECC_ARM_NEED_12
-    if (num_words == 12) {
+#if (uECC_MIN_WORDS < 12) || uECC_ENABLE_VLI_API
+    if (num_words == 12)
+#endif
+    {
         arm_vli_modSub_12(result, left, right, mod);
         return;
     }
 #endif
+#if uECC_ARM_NEED_8 || uECC_ARM_NEED_7 || uECC_ARM_NEED_6 || uECC_ARM_NEED_5
     {
         register uECC_word_t *r0 __asm__("r0") = result;
         register const uECC_word_t *r1 __asm__("r1") = left;
@@ -1001,6 +1203,7 @@ uECC_VLI_API void uECC_vli_modSub(uECC_word_t *result,
         }
 #endif
     }
+#endif /* uECC_ARM_NEED_8 || uECC_ARM_NEED_7 || uECC_ARM_NEED_6 || uECC_ARM_NEED_5 */
 #if uECC_ENABLE_VLI_API
     arm_vli_modSub_generic(result, left, right, mod, num_words);
 #endif

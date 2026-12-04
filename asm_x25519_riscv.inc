@@ -44,7 +44,7 @@
     "sw    " r6 ", 24(a0) \n\t" \
     "sw    " r7 ", 28(a0) \n\t"
 
-#if !(uECC_X25519_FUSED_MUL && uECC_ASM_MULT_UNROLL) || uECC_SQUARE_FUNC
+#if !(uECC_X25519_FUSED_MUL && uECC_ASM_MULT_UNROLL) || (uECC_SQUARE_FUNC && !uECC_ASM_384_OPT)
 /* Constant-time fe25519_reduce512(result, product): result = (lo + 38 * hi) mod (2^256 - 38).
    Uses only 3 callee-saved registers (s1..s3). Alias-safe for result == product. */
 #define uECC_RV32_FE_RED_COL(dst, off_lo, off_hi) \
@@ -204,6 +204,159 @@ uECC_NOINLINE static void fe25519_mul(uint32_t *r, const uint32_t *a, const uint
     );
 }
 #define asm_fe25519_mul 1
+
+#if uECC_SQUARE_FUNC && uECC_ASM_384_OPT
+/* Fused RV32IM F_{2^255-19} squaring: 28 upper-triangle cross products + doubling + 8 diagonal
+   squares (36 muls vs 64 in fe25519_mul), followed immediately by inline *38 reduction in the
+   same inline-asm frame (zero second call / register spill overhead). Alias-safe for r == a. */
+#if uECC_RV_HAS_ZBA
+    #define uECC_RV32_FE_SH1ADD(rd, rs1, rs2) "sh1add " rd ", " rs1 ", " rs2 " \n\t"
+#else
+    #define uECC_RV32_FE_SH1ADD(rd, rs1, rs2) "slli " rd ", " rs1 ", 1 \n\t" "or " rd ", " rd ", " rs2 " \n\t"
+#endif
+
+#define uECC_RV32_FE_SQ_RED_COL(dst, off_lo, off_hi) \
+    "lw    t2, " #off_lo "(a1) \n\t" \
+    "lw    t3, " #off_hi "(a1) \n\t" \
+    "mul   t4, t3, t6 \n\t" \
+    "mulhu t5, t3, t6 \n\t" \
+    "add   t4, t4, t1 \n\t" \
+    "sltu  t0, t4, t1 \n\t" \
+    "add   t5, t5, t0 \n\t" \
+    "add   " dst ", t4, t2 \n\t" \
+    "sltu  t0, " dst ", t2 \n\t" \
+    "add   t1, t5, t0 \n\t"
+
+uECC_NOINLINE static void fe25519_sq(uint32_t *r, const uint32_t *a) {
+    uint32_t prod[16];
+    register uint32_t *a0 __asm__("a0") = r;
+    register const uint32_t *a1 __asm__("a1") = a;
+    register uint32_t *a2 __asm__("a2") = prod;
+    __asm__ volatile (
+        "mv    t5, a0 \n\t"
+        "mv    t6, a2 \n\t"
+        "mv    a0, a2 \n\t"
+        "lw    s1, 0(a1) \n\t"
+        "lw    s2, 4(a1) \n\t"
+        "lw    s3, 8(a1) \n\t"
+        "lw    s4, 12(a1) \n\t"
+        "lw    s5, 16(a1) \n\t"
+        "lw    s6, 20(a1) \n\t"
+        "lw    s7, 24(a1) \n\t"
+        "lw    s8, 28(a1) \n\t"
+        /* Row 0: a0 * a[1..7] -> prod[1..2], live a3..a7, s9 */
+        "mul   t2, s1, s2 \n\t"
+        "mulhu t1, s1, s2 \n\t"
+        "sw    t2, 4(a0) \n\t"
+        uECC_RV32_FE_MUL0("a2", "s1", "s3")
+        "sw    a2, 8(a0) \n\t"
+        uECC_RV32_FE_MUL0("a3", "s1", "s4")
+        uECC_RV32_FE_MUL0("a4", "s1", "s5")
+        uECC_RV32_FE_MUL0("a5", "s1", "s6")
+        uECC_RV32_FE_MUL0("a6", "s1", "s7")
+        uECC_RV32_FE_MUL0("a7", "s1", "s8")
+        "mv    s9, t1 \n\t"
+        /* Row 1 */
+        uECC_RV32_FE_MAC0("t2", "s2", "s3", "a3")
+        "sw    t2, 12(a0) \n\t"
+        uECC_RV32_FE_MAC("a4", "t1", "s2", "s4", "a4")
+        "sw    a4, 16(a0) \n\t"
+        uECC_RV32_FE_MAC("a5", "t1", "s2", "s5", "a5")
+        uECC_RV32_FE_MAC("a6", "t1", "s2", "s6", "a6")
+        uECC_RV32_FE_MAC("a7", "t1", "s2", "s7", "a7")
+        uECC_RV32_FE_MAC("s9", "s10", "s2", "s8", "s9")
+        /* Row 2 */
+        uECC_RV32_FE_MAC0("t2", "s3", "s4", "a5")
+        "sw    t2, 20(a0) \n\t"
+        uECC_RV32_FE_MAC("a6", "t1", "s3", "s5", "a6")
+        "sw    a6, 24(a0) \n\t"
+        uECC_RV32_FE_MAC("a7", "t1", "s3", "s6", "a7")
+        uECC_RV32_FE_MAC("s9", "t1", "s3", "s7", "s9")
+        uECC_RV32_FE_MAC("s10", "s11", "s3", "s8", "s10")
+        /* Row 3 */
+        uECC_RV32_FE_MAC0("t2", "s4", "s5", "a7")
+        "sw    t2, 28(a0) \n\t"
+        uECC_RV32_FE_MAC("s9", "t1", "s4", "s6", "s9")
+        "sw    s9, 32(a0) \n\t"
+        uECC_RV32_FE_MAC("s10", "t1", "s4", "s7", "s10")
+        uECC_RV32_FE_MAC("s11", "a2", "s4", "s8", "s11")
+        /* Row 4 */
+        uECC_RV32_FE_MAC0("t2", "s5", "s6", "s10")
+        "sw    t2, 36(a0) \n\t"
+        uECC_RV32_FE_MAC("s11", "t1", "s5", "s7", "s11")
+        "sw    s11, 40(a0) \n\t"
+        uECC_RV32_FE_MAC("a2", "a3", "s5", "s8", "a2")
+        /* Row 5 */
+        uECC_RV32_FE_MAC0("t2", "s6", "s7", "a2")
+        "sw    t2, 44(a0) \n\t"
+        uECC_RV32_FE_MAC("a3", "a4", "s6", "s8", "a3")
+        "sw    a3, 48(a0) \n\t"
+        /* Row 6 */
+        uECC_RV32_FE_MAC0("t2", "s7", "s8", "a4")
+        "sw    t2, 52(a0) \n\t"
+        "sw    t1, 56(a0) \n\t"
+        /* Diagonal-doubling pass */
+        "sw    zero, 0(a0) \n\t"
+        "sw    zero, 60(a0) \n\t"
+        "addi  a5, a1, 32 \n\t"
+        "li    a6, 0 \n\t"
+        "li    a7, 0 \n\t"
+        "1: \n\t"
+        "lw    t0, 0(a1) \n\t"
+        "addi  a1, a1, 4 \n\t"
+        "lw    t2, 0(a0) \n\t"
+        "lw    t3, 4(a0) \n\t"
+        uECC_RV32_FE_SH1ADD("a2", "t2", "a6")
+        "srli  a6, t2, 31 \n\t"
+        uECC_RV32_FE_SH1ADD("a3", "t3", "a6")
+        "srli  a6, t3, 31 \n\t"
+        "mul   t2, t0, t0 \n\t"
+        "mulhu t3, t0, t0 \n\t"
+        "add   a2, a2, a7 \n\t"
+        "sltu  a7, a2, a7 \n\t"
+        "add   a2, a2, t2 \n\t"
+        "sltu  t4, a2, t2 \n\t"
+        "or    a7, a7, t4 \n\t"
+        "add   a3, a3, a7 \n\t"
+        "sltu  a7, a3, a7 \n\t"
+        "add   a3, a3, t3 \n\t"
+        "sltu  t4, a3, t3 \n\t"
+        "or    a7, a7, t4 \n\t"
+        "sw    a2, 0(a0) \n\t"
+        "sw    a3, 4(a0) \n\t"
+        "addi  a0, a0, 8 \n\t"
+        "bne   a1, a5, 1b \n\t"
+        /* Inline *38 reduction: a0 = result (t5), a1 = prod (t6) */
+        "mv    a0, t5 \n\t"
+        "mv    a1, t6 \n\t"
+        "li    t6, 38 \n\t"
+        "lw    t2, 0(a1) \n\t"
+        "lw    t3, 32(a1) \n\t"
+        "mul   t4, t3, t6 \n\t"
+        "mulhu t1, t3, t6 \n\t"
+        "add   a3, t4, t2 \n\t"
+        "sltu  t0, a3, t2 \n\t"
+        "add   t1, t1, t0 \n\t"
+        uECC_RV32_FE_SQ_RED_COL("a4",  4, 36)
+        uECC_RV32_FE_SQ_RED_COL("a5",  8, 40)
+        uECC_RV32_FE_SQ_RED_COL("a6", 12, 44)
+        uECC_RV32_FE_SQ_RED_COL("a7", 16, 48)
+        uECC_RV32_FE_SQ_RED_COL("s1", 20, 52)
+        uECC_RV32_FE_SQ_RED_COL("s2", 24, 56)
+        uECC_RV32_FE_SQ_RED_COL("s3", 28, 60)
+        uECC_RV32_FE_REDUCE_FOLD_STORE("s1", "s2", "s3")
+        : "+r" (a0), "+r" (a1), "+r" (a2)
+        :
+        : "a3", "a4", "a5", "a6", "a7",
+          "t0", "t1", "t2", "t3", "t4", "t5", "t6",
+          "s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8", "s9", "s10", "s11",
+          "memory"
+    );
+}
+#define asm_fe25519_sq 1
+#undef uECC_RV32_FE_SH1ADD
+#undef uECC_RV32_FE_SQ_RED_COL
+#endif /* uECC_SQUARE_FUNC && uECC_ASM_384_OPT */
 #undef uECC_RV32_FE_MUL0
 #undef uECC_RV32_FE_MAC0
 #undef uECC_RV32_FE_MAC
@@ -408,7 +561,7 @@ uECC_NOINLINE static void fe25519_mul_small_rv32(uint32_t *r, const uint32_t *a,
 #undef uECC_RV32_FE_MULK_STEP
 #endif /* uECC_SUPPORTS_x25519 */
 
-#if (uECC_SUPPORTS_x25519 && !uECC_X25519_PTR_SWAP) || uECC_X25519_COMB || uECC_SUPPORTS_ed25519
+#if (uECC_SUPPORTS_x25519 && !uECC_X25519_PTR_SWAP) || (uECC_X25519_COMB && !uECC_ASM_384_OPT) || (uECC_SUPPORTS_ed25519 && (!uECC_X25519_COMB || !uECC_ASM_384_OPT))
 #define uECC_RV32_FE_CSWAP_STEP(off) \
     "lw   %[t0], " #off "(%[pa]) \n\t" \
     "lw   %[t1], " #off "(%[pb]) \n\t" \
@@ -498,6 +651,142 @@ uECC_NOINLINE static void fe25519_addsub(uint32_t *sum,
 #undef uECC_RV32_FE_FOLD_SUB
 
 #endif /* uECC_X25519_ASM_HELPERS */
+
+#if uECC_X25519_COMB && uECC_ASM_384_OPT
+/* Constant-time RV32IM Niels comb point selector & conditional negator:
+   Pass 1 selects yp[0..7] and ym[0..7] together in registers, conditionally swaps & stores;
+   Pass 2 selects d2xy[0..7], conditionally negates mod (2^256 - 38), & stores. Zero stack. */
+uECC_NOINLINE static void fe25519_comb_select(uECC_word_t *niels_out,
+                                              uECC_word_t *tmp,
+                                              const uECC_word_t *tbl,
+                                              uint8_t idx,
+                                              uint8_t neg) {
+    register uECC_word_t *a0 __asm__("a0") = niels_out;
+    register const uECC_word_t *a1 __asm__("a1") = tbl;
+    register uint32_t a2 __asm__("a2") = (uint32_t)idx;
+    register uint32_t a3 __asm__("a3") = (uint32_t)neg;
+    register uint32_t a4 __asm__("a4") = (uint32_t)uECC_X25519_COMB_PTS;
+    (void)tmp;
+    __asm__ volatile (
+        "mv    t4, a3 \n\t"
+        "mv    t5, a4 \n\t"
+        "mv    t6, a1 \n\t"
+        /* Pass 1: scan yp[0..7] (s1..s8) + ym[0..7] (s9..s11, a3..a7) */
+        "li    s1, 0 \n\t"
+        "li    s2, 0 \n\t"
+        "li    s3, 0 \n\t"
+        "li    s4, 0 \n\t"
+        "li    s5, 0 \n\t"
+        "li    s6, 0 \n\t"
+        "li    s7, 0 \n\t"
+        "li    s8, 0 \n\t"
+        "li    s9, 0 \n\t"
+        "li    s10, 0 \n\t"
+        "li    s11, 0 \n\t"
+        "li    a3, 0 \n\t"
+        "li    a4, 0 \n\t"
+        "li    a5, 0 \n\t"
+        "li    a6, 0 \n\t"
+        "li    a7, 0 \n\t"
+        "li    t0, 0 \n\t"
+        "1: \n\t"
+        "xor   t2, t0, a2 \n\t"
+        "sltiu t2, t2, 1 \n\t"
+        "sub   t2, zero, t2 \n\t"
+        "lw    t3, 0(a1) \n\t" "and t3, t3, t2 \n\t" "or s1, s1, t3 \n\t"
+        "lw    t3, 4(a1) \n\t" "and t3, t3, t2 \n\t" "or s2, s2, t3 \n\t"
+        "lw    t3, 8(a1) \n\t" "and t3, t3, t2 \n\t" "or s3, s3, t3 \n\t"
+        "lw    t3, 12(a1) \n\t" "and t3, t3, t2 \n\t" "or s4, s4, t3 \n\t"
+        "lw    t3, 16(a1) \n\t" "and t3, t3, t2 \n\t" "or s5, s5, t3 \n\t"
+        "lw    t3, 20(a1) \n\t" "and t3, t3, t2 \n\t" "or s6, s6, t3 \n\t"
+        "lw    t3, 24(a1) \n\t" "and t3, t3, t2 \n\t" "or s7, s7, t3 \n\t"
+        "lw    t3, 28(a1) \n\t" "and t3, t3, t2 \n\t" "or s8, s8, t3 \n\t"
+        "lw    t3, 32(a1) \n\t" "and t3, t3, t2 \n\t" "or s9, s9, t3 \n\t"
+        "lw    t3, 36(a1) \n\t" "and t3, t3, t2 \n\t" "or s10, s10, t3 \n\t"
+        "lw    t3, 40(a1) \n\t" "and t3, t3, t2 \n\t" "or s11, s11, t3 \n\t"
+        "lw    t3, 44(a1) \n\t" "and t3, t3, t2 \n\t" "or a3, a3, t3 \n\t"
+        "lw    t3, 48(a1) \n\t" "and t3, t3, t2 \n\t" "or a4, a4, t3 \n\t"
+        "lw    t3, 52(a1) \n\t" "and t3, t3, t2 \n\t" "or a5, a5, t3 \n\t"
+        "lw    t3, 56(a1) \n\t" "and t3, t3, t2 \n\t" "or a6, a6, t3 \n\t"
+        "lw    t3, 60(a1) \n\t" "and t3, t3, t2 \n\t" "or a7, a7, t3 \n\t"
+        "addi  a1, a1, 96 \n\t"
+        "addi  t0, t0, 1 \n\t"
+        "bne   t0, t5, 1b \n\t"
+        /* Conditional swap yp <-> ym when neg == 1 and store to niels_out[0..15] */
+        "sub   t2, zero, t4 \n\t"
+        "xor   t3, s1, s9 \n\t" "and t3, t3, t2 \n\t" "xor s1, s1, t3 \n\t" "xor s9, s9, t3 \n\t" "sw s1, 0(a0) \n\t" "sw s9, 32(a0) \n\t"
+        "xor   t3, s2, s10 \n\t" "and t3, t3, t2 \n\t" "xor s2, s2, t3 \n\t" "xor s10, s10, t3 \n\t" "sw s2, 4(a0) \n\t" "sw s10, 36(a0) \n\t"
+        "xor   t3, s3, s11 \n\t" "and t3, t3, t2 \n\t" "xor s3, s3, t3 \n\t" "xor s11, s11, t3 \n\t" "sw s3, 8(a0) \n\t" "sw s11, 40(a0) \n\t"
+        "xor   t3, s4, a3 \n\t" "and t3, t3, t2 \n\t" "xor s4, s4, t3 \n\t" "xor a3, a3, t3 \n\t" "sw s4, 12(a0) \n\t" "sw a3, 44(a0) \n\t"
+        "xor   t3, s5, a4 \n\t" "and t3, t3, t2 \n\t" "xor s5, s5, t3 \n\t" "xor a4, a4, t3 \n\t" "sw s5, 16(a0) \n\t" "sw a4, 48(a0) \n\t"
+        "xor   t3, s6, a5 \n\t" "and t3, t3, t2 \n\t" "xor s6, s6, t3 \n\t" "xor a5, a5, t3 \n\t" "sw s6, 20(a0) \n\t" "sw a5, 52(a0) \n\t"
+        "xor   t3, s7, a6 \n\t" "and t3, t3, t2 \n\t" "xor s7, s7, t3 \n\t" "xor a6, a6, t3 \n\t" "sw s7, 24(a0) \n\t" "sw a6, 56(a0) \n\t"
+        "xor   t3, s8, a7 \n\t" "and t3, t3, t2 \n\t" "xor s8, s8, t3 \n\t" "xor a7, a7, t3 \n\t" "sw s8, 28(a0) \n\t" "sw a7, 60(a0) \n\t"
+        /* Pass 2: scan d2xy[0..7] (s1..s8) */
+        "mv    a1, t6 \n\t"
+        "li    s1, 0 \n\t"
+        "li    s2, 0 \n\t"
+        "li    s3, 0 \n\t"
+        "li    s4, 0 \n\t"
+        "li    s5, 0 \n\t"
+        "li    s6, 0 \n\t"
+        "li    s7, 0 \n\t"
+        "li    s8, 0 \n\t"
+        "li    t0, 0 \n\t"
+        "2: \n\t"
+        "xor   t2, t0, a2 \n\t"
+        "sltiu t2, t2, 1 \n\t"
+        "sub   t2, zero, t2 \n\t"
+        "lw    t3, 64(a1) \n\t" "and t3, t3, t2 \n\t" "or s1, s1, t3 \n\t"
+        "lw    t3, 68(a1) \n\t" "and t3, t3, t2 \n\t" "or s2, s2, t3 \n\t"
+        "lw    t3, 72(a1) \n\t" "and t3, t3, t2 \n\t" "or s3, s3, t3 \n\t"
+        "lw    t3, 76(a1) \n\t" "and t3, t3, t2 \n\t" "or s4, s4, t3 \n\t"
+        "lw    t3, 80(a1) \n\t" "and t3, t3, t2 \n\t" "or s5, s5, t3 \n\t"
+        "lw    t3, 84(a1) \n\t" "and t3, t3, t2 \n\t" "or s6, s6, t3 \n\t"
+        "lw    t3, 88(a1) \n\t" "and t3, t3, t2 \n\t" "or s7, s7, t3 \n\t"
+        "lw    t3, 92(a1) \n\t" "and t3, t3, t2 \n\t" "or s8, s8, t3 \n\t"
+        "addi  a1, a1, 96 \n\t"
+        "addi  t0, t0, 1 \n\t"
+        "bne   t0, t5, 2b \n\t"
+        /* Conditional negate d2xy mod (2^256 - 38) and store to niels_out[16..23] */
+        "sltu  t1, zero, s1 \n\t" "sub a3, zero, s1 \n\t"
+        "sltu  t0, zero, s2 \n\t" "sub a4, zero, s2 \n\t" "sltu t3, a4, t1 \n\t" "sub a4, a4, t1 \n\t" "or t1, t0, t3 \n\t"
+        "sltu  t0, zero, s3 \n\t" "sub a5, zero, s3 \n\t" "sltu t3, a5, t1 \n\t" "sub a5, a5, t1 \n\t" "or t1, t0, t3 \n\t"
+        "sltu  t0, zero, s4 \n\t" "sub a6, zero, s4 \n\t" "sltu t3, a6, t1 \n\t" "sub a6, a6, t1 \n\t" "or t1, t0, t3 \n\t"
+        "sltu  t0, zero, s5 \n\t" "sub a7, zero, s5 \n\t" "sltu t3, a7, t1 \n\t" "sub a7, a7, t1 \n\t" "or t1, t0, t3 \n\t"
+        "sltu  t0, zero, s6 \n\t" "sub s9, zero, s6 \n\t" "sltu t3, s9, t1 \n\t" "sub s9, s9, t1 \n\t" "or t1, t0, t3 \n\t"
+        "sltu  t0, zero, s7 \n\t" "sub s10, zero, s7 \n\t" "sltu t3, s10, t1 \n\t" "sub s10, s10, t1 \n\t" "or t1, t0, t3 \n\t"
+        "sltu  t0, zero, s8 \n\t" "sub s11, zero, s8 \n\t" "sltu t3, s11, t1 \n\t" "sub s11, s11, t1 \n\t" "or t1, t0, t3 \n\t"
+        "sub   t1, zero, t1 \n\t" "andi t1, t1, 38 \n\t"
+        "sltu  t0, a3, t1 \n\t" "sub a3, a3, t1 \n\t"
+        "sltu  t1, a4, t0 \n\t" "sub a4, a4, t0 \n\t"
+        "sltu  t0, a5, t1 \n\t" "sub a5, a5, t1 \n\t"
+        "sltu  t1, a6, t0 \n\t" "sub a6, a6, t0 \n\t"
+        "sltu  t0, a7, t1 \n\t" "sub a7, a7, t1 \n\t"
+        "sltu  t1, s9, t0 \n\t" "sub s9, s9, t0 \n\t"
+        "sltu  t0, s10, t1 \n\t" "sub s10, s10, t1 \n\t"
+        "sltu  t1, s11, t0 \n\t" "sub s11, s11, t0 \n\t"
+        "sub   t1, zero, t1 \n\t" "andi t1, t1, 38 \n\t"
+        "sub   a3, a3, t1 \n\t"
+        "sub   t2, zero, t4 \n\t"
+        "xor   t3, s1, a3 \n\t" "and t3, t3, t2 \n\t" "xor s1, s1, t3 \n\t" "sw s1, 64(a0) \n\t"
+        "xor   t3, s2, a4 \n\t" "and t3, t3, t2 \n\t" "xor s2, s2, t3 \n\t" "sw s2, 68(a0) \n\t"
+        "xor   t3, s3, a5 \n\t" "and t3, t3, t2 \n\t" "xor s3, s3, t3 \n\t" "sw s3, 72(a0) \n\t"
+        "xor   t3, s4, a6 \n\t" "and t3, t3, t2 \n\t" "xor s4, s4, t3 \n\t" "sw s4, 76(a0) \n\t"
+        "xor   t3, s5, a7 \n\t" "and t3, t3, t2 \n\t" "xor s5, s5, t3 \n\t" "sw s5, 80(a0) \n\t"
+        "xor   t3, s6, s9 \n\t" "and t3, t3, t2 \n\t" "xor s6, s6, t3 \n\t" "sw s6, 84(a0) \n\t"
+        "xor   t3, s7, s10 \n\t" "and t3, t3, t2 \n\t" "xor s7, s7, t3 \n\t" "sw s7, 88(a0) \n\t"
+        "xor   t3, s8, s11 \n\t" "and t3, t3, t2 \n\t" "xor s8, s8, t3 \n\t" "sw s8, 92(a0) \n\t"
+        : "+r" (a0), "+r" (a1), "+r" (a2), "+r" (a3), "+r" (a4)
+        :
+        : "a5", "a6", "a7",
+          "t0", "t1", "t2", "t3", "t4", "t5", "t6",
+          "s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8", "s9", "s10", "s11",
+          "memory"
+    );
+}
+#define asm_fe25519_comb_select 1
+#endif /* uECC_X25519_COMB && uECC_ASM_384_OPT */
 
 
 /* ============================================================================
@@ -915,7 +1204,7 @@ uECC_NOINLINE static void fe25519_mul_small_rv64(uint64_t *r, const uint64_t *a,
 #undef uECC_RV64_FE_MULK_STEP
 #endif /* uECC_SUPPORTS_x25519 */
 
-#if (uECC_SUPPORTS_x25519 && !uECC_X25519_PTR_SWAP) || uECC_X25519_COMB || uECC_SUPPORTS_ed25519
+#if (uECC_SUPPORTS_x25519 && !uECC_X25519_PTR_SWAP) || (uECC_X25519_COMB && !uECC_ASM_384_OPT) || (uECC_SUPPORTS_ed25519 && (!uECC_X25519_COMB || !uECC_ASM_384_OPT))
 #define uECC_RV64_FE_CSWAP_STEP(off) \
     "ld   %[t0], " #off "(%[pa]) \n\t" \
     "ld   %[t1], " #off "(%[pb]) \n\t" \
@@ -996,6 +1285,88 @@ uECC_NOINLINE static void fe25519_addsub(uint64_t *sum,
 #undef uECC_RV64_FE_FOLD_SUB
 
 #endif /* uECC_X25519_ASM_HELPERS */
+
+#if uECC_X25519_COMB && uECC_ASM_384_OPT
+/* Single-pass constant-time RV64IM Niels comb point selector & conditional negator:
+   holds all 12 words (96 B) of (yp, ym, d2xy) in s1..s11, a7 with zero stack spills. */
+uECC_NOINLINE static void fe25519_comb_select(uECC_word_t *niels_out,
+                                              uECC_word_t *tmp,
+                                              const uECC_word_t *tbl,
+                                              uint8_t idx,
+                                              uint8_t neg) {
+    register uECC_word_t *a0 __asm__("a0") = niels_out;
+    register const uECC_word_t *a1 __asm__("a1") = tbl;
+    register uint64_t a2 __asm__("a2") = (uint64_t)idx;
+    register uint64_t a3 __asm__("a3") = (uint64_t)neg;
+    register uint64_t a4 __asm__("a4") = (uint64_t)uECC_X25519_COMB_PTS;
+    (void)tmp;
+    __asm__ volatile (
+        "mv    t4, a3 \n\t"
+        "mv    t5, a4 \n\t"
+        "li    s1, 0 \n\t"
+        "li    s2, 0 \n\t"
+        "li    s3, 0 \n\t"
+        "li    s4, 0 \n\t"
+        "li    s5, 0 \n\t"
+        "li    s6, 0 \n\t"
+        "li    s7, 0 \n\t"
+        "li    s8, 0 \n\t"
+        "li    s9, 0 \n\t"
+        "li    s10, 0 \n\t"
+        "li    s11, 0 \n\t"
+        "li    a7, 0 \n\t"
+        "li    t0, 0 \n\t"
+        "1: \n\t"
+        "xor   t2, t0, a2 \n\t"
+        "sltiu t2, t2, 1 \n\t"
+        "sub   t2, zero, t2 \n\t"
+        "ld    t3, 0(a1) \n\t" "and t3, t3, t2 \n\t" "or s1, s1, t3 \n\t"
+        "ld    t3, 8(a1) \n\t" "and t3, t3, t2 \n\t" "or s2, s2, t3 \n\t"
+        "ld    t3, 16(a1) \n\t" "and t3, t3, t2 \n\t" "or s3, s3, t3 \n\t"
+        "ld    t3, 24(a1) \n\t" "and t3, t3, t2 \n\t" "or s4, s4, t3 \n\t"
+        "ld    t3, 32(a1) \n\t" "and t3, t3, t2 \n\t" "or s5, s5, t3 \n\t"
+        "ld    t3, 40(a1) \n\t" "and t3, t3, t2 \n\t" "or s6, s6, t3 \n\t"
+        "ld    t3, 48(a1) \n\t" "and t3, t3, t2 \n\t" "or s7, s7, t3 \n\t"
+        "ld    t3, 56(a1) \n\t" "and t3, t3, t2 \n\t" "or s8, s8, t3 \n\t"
+        "ld    t3, 64(a1) \n\t" "and t3, t3, t2 \n\t" "or s9, s9, t3 \n\t"
+        "ld    t3, 72(a1) \n\t" "and t3, t3, t2 \n\t" "or s10, s10, t3 \n\t"
+        "ld    t3, 80(a1) \n\t" "and t3, t3, t2 \n\t" "or s11, s11, t3 \n\t"
+        "ld    t3, 88(a1) \n\t" "and t3, t3, t2 \n\t" "or a7, a7, t3 \n\t"
+        "addi  a1, a1, 96 \n\t"
+        "addi  t0, t0, 1 \n\t"
+        "bne   t0, t5, 1b \n\t"
+        /* Conditional swap yp <-> ym when neg == 1 and store to niels_out[0..7] */
+        "sub   t2, zero, t4 \n\t"
+        "xor   t3, s1, s5 \n\t" "and t3, t3, t2 \n\t" "xor s1, s1, t3 \n\t" "xor s5, s5, t3 \n\t" "sd s1, 0(a0) \n\t" "sd s5, 32(a0) \n\t"
+        "xor   t3, s2, s6 \n\t" "and t3, t3, t2 \n\t" "xor s2, s2, t3 \n\t" "xor s6, s6, t3 \n\t" "sd s2, 8(a0) \n\t" "sd s6, 40(a0) \n\t"
+        "xor   t3, s3, s7 \n\t" "and t3, t3, t2 \n\t" "xor s3, s3, t3 \n\t" "xor s7, s7, t3 \n\t" "sd s3, 16(a0) \n\t" "sd s7, 48(a0) \n\t"
+        "xor   t3, s4, s8 \n\t" "and t3, t3, t2 \n\t" "xor s4, s4, t3 \n\t" "xor s8, s8, t3 \n\t" "sd s4, 24(a0) \n\t" "sd s8, 56(a0) \n\t"
+        /* Conditional negate d2xy mod (2^256 - 38) and store to niels_out[8..11] */
+        "sltu  t1, zero, s9 \n\t" "sub a3, zero, s9 \n\t"
+        "sltu  t0, zero, s10 \n\t" "sub a4, zero, s10 \n\t" "sltu t3, a4, t1 \n\t" "sub a4, a4, t1 \n\t" "or t1, t0, t3 \n\t"
+        "sltu  t0, zero, s11 \n\t" "sub a5, zero, s11 \n\t" "sltu t3, a5, t1 \n\t" "sub a5, a5, t1 \n\t" "or t1, t0, t3 \n\t"
+        "sltu  t0, zero, a7 \n\t" "sub a6, zero, a7 \n\t" "sltu t3, a6, t1 \n\t" "sub a6, a6, t1 \n\t" "or t1, t0, t3 \n\t"
+        "sub   t1, zero, t1 \n\t" "andi t1, t1, 38 \n\t"
+        "sltu  t0, a3, t1 \n\t" "sub a3, a3, t1 \n\t"
+        "sltu  t1, a4, t0 \n\t" "sub a4, a4, t0 \n\t"
+        "sltu  t0, a5, t1 \n\t" "sub a5, a5, t1 \n\t"
+        "sltu  t1, a6, t0 \n\t" "sub a6, a6, t0 \n\t"
+        "sub   t1, zero, t1 \n\t" "andi t1, t1, 38 \n\t"
+        "sub   a3, a3, t1 \n\t"
+        "xor   t3, s9, a3 \n\t" "and t3, t3, t2 \n\t" "xor s9, s9, t3 \n\t" "sd s9, 64(a0) \n\t"
+        "xor   t3, s10, a4 \n\t" "and t3, t3, t2 \n\t" "xor s10, s10, t3 \n\t" "sd s10, 72(a0) \n\t"
+        "xor   t3, s11, a5 \n\t" "and t3, t3, t2 \n\t" "xor s11, s11, t3 \n\t" "sd s11, 80(a0) \n\t"
+        "xor   t3, a7, a6 \n\t" "and t3, t3, t2 \n\t" "xor a7, a7, t3 \n\t" "sd a7, 88(a0) \n\t"
+        : "+r" (a0), "+r" (a1), "+r" (a2), "+r" (a3), "+r" (a4)
+        :
+        : "a5", "a6", "a7",
+          "t0", "t1", "t2", "t3", "t4", "t5",
+          "s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8", "s9", "s10", "s11",
+          "memory"
+    );
+}
+#define asm_fe25519_comb_select 1
+#endif /* uECC_X25519_COMB && uECC_ASM_384_OPT */
 
 #endif /* RV32 / RV64 dispatch */
 

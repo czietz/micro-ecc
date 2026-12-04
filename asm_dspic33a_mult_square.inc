@@ -402,8 +402,8 @@ static void vli_modSub_5(uint32_t *result, const uint32_t *left, const uint32_t 
 #endif
 #endif
 
-#if uECC_SUPPORTS_192 || (uECC_SUPPORTS_384 && uECC_SQUARE_FUNC)
-#if uECC_SUPPORTS_192
+#if uECC_SUPPORTS_192 || (uECC_SUPPORTS_384 && (uECC_SQUARE_FUNC || uECC_ASM_384_OPT))
+#if uECC_SUPPORTS_192 || (uECC_SUPPORTS_384 && uECC_ASM_384_OPT)
 /* result = left * right, 6 words (result must not overlap left or right). */
 __attribute__((noinline))
 static void vli_mult_6(uint32_t *result, const uint32_t *left, const uint32_t *right) {

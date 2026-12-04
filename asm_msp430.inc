@@ -339,7 +339,7 @@ uECC_VLI_API uECC_word_t uECC_vli_isZero(const uECC_word_t *vli, wordcount_t num
    the uECC_ENABLE_VLI_API functions use, e.g. 11 words for the secp160r1 order). */
 
 #define uECC_MSP430_DO_MULT_UNROLL \
-    (uECC_ASM_MULT_UNROLL && !(uECC_ONLY_384 && (uECC_MSP430_HWMULT == 32) && !uECC_SQUARE_FUNC))
+    (uECC_ASM_MULT_UNROLL && !(uECC_ONLY_384 && (uECC_MSP430_HWMULT == 32) && !uECC_SQUARE_FUNC && !uECC_ASM_384_OPT))
 
 #if uECC_MSP430_DO_MULT_UNROLL
     #define uECC_MSP430_LOOPED(name) static void vli_##name##_loop
@@ -355,7 +355,7 @@ uECC_VLI_API uECC_word_t uECC_vli_isZero(const uECC_word_t *vli, wordcount_t num
 #if uECC_MSP430_DO_MULT_UNROLL
     #define uECC_MSP430_LOOPED_MULT \
         (uECC_ENABLE_VLI_API || \
-         (uECC_SUPPORTS_384 && (uECC_MSP430_HWMULT == 32)) || \
+         (uECC_SUPPORTS_384 && (uECC_MSP430_HWMULT == 32) && !uECC_ASM_384_OPT) || \
          (uECC_MSP430_MODN_ODD && (uECC_MSP430_HWMULT != 32)))
     #define uECC_MSP430_LOOPED_MULT_NAME static void vli_mult_loop
 #else
@@ -1675,7 +1675,7 @@ static void vli_square_##N(uECC_word_t *result, const uECC_word_t *left) { \
 #if uECC_SUPPORTS_160
 uECC_MSP430_MULT_FN(10)
 #endif
-#if uECC_SUPPORTS_192 || (uECC_SUPPORTS_384 && (uECC_MSP430_HWMULT != 32))
+#if uECC_SUPPORTS_192 || (uECC_SUPPORTS_384 && ((uECC_MSP430_HWMULT != 32) || uECC_ASM_384_OPT))
 uECC_MSP430_MULT_FN(12)
 #endif
 #if uECC_SUPPORTS_224
@@ -1684,7 +1684,7 @@ uECC_MSP430_MULT_FN(14)
 #if uECC_SUPPORTS_256
 uECC_MSP430_MULT_FN(16)
 #endif
-#if uECC_SUPPORTS_384 && (uECC_MSP430_HWMULT != 32)
+#if uECC_SUPPORTS_384 && ((uECC_MSP430_HWMULT != 32) || uECC_ASM_384_OPT)
 static void vli_mult_192(uECC_word_t *result,
                          const uECC_word_t *left,
                          const uECC_word_t *right) {
@@ -1694,12 +1694,118 @@ static void vli_mult_192(uECC_word_t *result,
 static void vli_mult_karatsuba_384(uECC_word_t *result, const uECC_word_t *left, const uECC_word_t *right);
 #endif
 
+#if uECC_SUPPORTS_384 && uECC_ASM_384_OPT
+/* Fast constant-time MSP430 helpers for additive Karatsuba-384 (small and -mlarge safe):
+   - vli_prop_carry_half384: 12-word hardware carry propagation (48 B, 48 cycles).
+   - vli_add_masked_half384: dst[0..11] += (src[0..11] & mask), returns carry in {0, 1}.
+   - vli_sub_sum_full384: dst[0..23] -= (a[0..23] + b[0..23]), returns borrow in {0, 1, 2}. */
+static void vli_prop_carry_half384(uECC_word_t *dst, uECC_word_t carry) {
+    register uECC_word_t *r12 __asm__("r12") = dst;
+    register uint16_t r13 __asm__("r13") = carry;
+    __asm__ volatile (
+        "add r13, 0(r12) \n\t"
+        "adc 2(r12) \n\t"
+        "adc 4(r12) \n\t"
+        "adc 6(r12) \n\t"
+        "adc 8(r12) \n\t"
+        "adc 10(r12) \n\t"
+        "adc 12(r12) \n\t"
+        "adc 14(r12) \n\t"
+        "adc 16(r12) \n\t"
+        "adc 18(r12) \n\t"
+        "adc 20(r12) \n\t"
+        "adc 22(r12) \n\t"
+        : "+r" (r12), "+r" (r13)
+        :
+        : "cc", "memory"
+    );
+}
+#define asm_prop_carry_half384 1
+
+__attribute__((noinline))
+static uECC_word_t vli_add_masked_half384(uECC_word_t *dst,
+                                          const uECC_word_t *src,
+                                          uECC_word_t mask) {
+    register uECC_word_t *r12 __asm__("r12") = dst;
+    register const uECC_word_t *r13 __asm__("r13") = src;
+    register uint16_t r14 __asm__("r14") = mask;
+    register uint16_t r15 __asm__("r15") = 0;
+    __asm__ volatile (
+        "mov #3, r10 \n\t"
+        "1: \n\t"
+        "mov @r13+, r6 \n\t"
+        "mov @r13+, r7 \n\t"
+        "mov @r13+, r8 \n\t"
+        "mov @r13+, r9 \n\t"
+        "and r14, r6 \n\t"
+        "and r14, r7 \n\t"
+        "and r14, r8 \n\t"
+        "and r14, r9 \n\t"
+        "rra r15 \n\t"
+        "addc r6, 0(r12) \n\t"
+        "addc r7, 2(r12) \n\t"
+        "addc r8, 4(r12) \n\t"
+        "addc r9, 6(r12) \n\t"
+        "adc r15 \n\t"
+        uECC_MSP430_ADDA " #8, r12 \n\t"
+        "dec r10 \n\t"
+        "jnz 1b \n\t"
+        : "+r" (r12), "+r" (r13), "+r" (r14), "+r" (r15)
+        :
+        : "r6", "r7", "r8", "r9", "r10", "cc", "memory"
+    );
+    return r15;
+}
+#define asm_add_masked_half384 1
+
+__attribute__((noinline))
+static uECC_word_t vli_sub_sum_full384(uECC_word_t *dst,
+                                       const uECC_word_t *a,
+                                       const uECC_word_t *b) {
+    register uECC_word_t *r12 __asm__("r12") = dst;
+    register const uECC_word_t *r13 __asm__("r13") = a;
+    register const uECC_word_t *r15 __asm__("r15") = b;
+    register uint16_t r14 __asm__("r14") = 0;
+    __asm__ volatile (
+        "mov #1, r11 \n\t"
+        "mov #6, r10 \n\t"
+        "1: \n\t"
+        "mov @r13+, r6 \n\t"
+        "mov @r13+, r7 \n\t"
+        "mov @r13+, r8 \n\t"
+        "mov @r13+, r9 \n\t"
+        "rra r14 \n\t"
+        "addc @r15+, r6 \n\t"
+        "addc @r15+, r7 \n\t"
+        "addc @r15+, r8 \n\t"
+        "addc @r15+, r9 \n\t"
+        "adc r14 \n\t"
+        "rra r11 \n\t"
+        "subc r6, 0(r12) \n\t"
+        "subc r7, 2(r12) \n\t"
+        "subc r8, 4(r12) \n\t"
+        "subc r9, 6(r12) \n\t"
+        "adc r11 \n\t"
+        uECC_MSP430_ADDA " #8, r12 \n\t"
+        "dec r10 \n\t"
+        "jnz 1b \n\t"
+        "inc r14 \n\t"
+        "sub r11, r14 \n\t"
+        : "+r" (r12), "+r" (r13), "+r" (r14), "+r" (r15)
+        :
+        : "r6", "r7", "r8", "r9", "r10", "r11", "cc", "memory"
+    );
+    return r14;
+}
+#define asm_sub_sum_full384 1
+#endif /* uECC_SUPPORTS_384 && uECC_ASM_384_OPT */
+
 /* Computes result = left * right, with the fixed-size code for num_words. */
 uECC_VLI_API void uECC_vli_mult(uECC_word_t *result,
                                 const uECC_word_t *left,
                                 const uECC_word_t *right,
                                 wordcount_t num_words) {
-#if uECC_SUPPORTS_384 && (uECC_MSP430_HWMULT != 32)
+#if uECC_SUPPORTS_384 && ((uECC_MSP430_HWMULT != 32) || uECC_ASM_384_OPT)
     if (num_words == 24) {
         vli_mult_karatsuba_384(result, left, right);
         return;

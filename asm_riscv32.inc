@@ -654,6 +654,98 @@ uECC_VLI_MAYBE_UNUSED uECC_VLI_API void uECC_vli_mult(uECC_word_t *result,
 
 #if uECC_SQUARE_FUNC
 #if uECC_RV32_SQUARE_8
+#define uECC_RV32_SQR8_BODY \
+        "lw    s1, 0(a1) \n\t" \
+        "lw    s2, 4(a1) \n\t" \
+        "lw    s3, 8(a1) \n\t" \
+        "lw    s4, 12(a1) \n\t" \
+        "lw    s5, 16(a1) \n\t" \
+        "lw    s6, 20(a1) \n\t" \
+        "lw    s7, 24(a1) \n\t" \
+        "lw    s8, 28(a1) \n\t" \
+        /* Row 0: a0 * a[1..7] -> res[1..2], live a3..a7, s9 (cols 3..8) */ \
+        "mul   t2, s1, s2 \n\t" \
+        "mulhu t1, s1, s2 \n\t" \
+        "sw    t2, 4(a0) \n\t" \
+        uECC_RV32_MUL0("a2", "s1", "s3") \
+        "sw    a2, 8(a0) \n\t" \
+        uECC_RV32_MUL0("a3", "s1", "s4") \
+        uECC_RV32_MUL0("a4", "s1", "s5") \
+        uECC_RV32_MUL0("a5", "s1", "s6") \
+        uECC_RV32_MUL0("a6", "s1", "s7") \
+        uECC_RV32_MUL0("a7", "s1", "s8") \
+        "mv    s9, t1 \n\t" \
+        /* Row 1: a1 * a[2..7] -> res[3..4], live a5..a7, s9..s10 (cols 5..9) */ \
+        uECC_RV32_MAC0("t2", "s2", "s3", "a3") \
+        "sw    t2, 12(a0) \n\t" \
+        uECC_RV32_MAC("a4", "t1", "s2", "s4", "a4") \
+        "sw    a4, 16(a0) \n\t" \
+        uECC_RV32_MAC("a5", "t1", "s2", "s5", "a5") \
+        uECC_RV32_MAC("a6", "t1", "s2", "s6", "a6") \
+        uECC_RV32_MAC("a7", "t1", "s2", "s7", "a7") \
+        uECC_RV32_MAC("s9", "s10", "s2", "s8", "s9") \
+        /* Row 2: a2 * a[3..7] -> res[5..6], live a7, s9..s11 (cols 7..10) */ \
+        uECC_RV32_MAC0("t2", "s3", "s4", "a5") \
+        "sw    t2, 20(a0) \n\t" \
+        uECC_RV32_MAC("a6", "t1", "s3", "s5", "a6") \
+        "sw    a6, 24(a0) \n\t" \
+        uECC_RV32_MAC("a7", "t1", "s3", "s6", "a7") \
+        uECC_RV32_MAC("s9", "t1", "s3", "s7", "s9") \
+        uECC_RV32_MAC("s10", "s11", "s3", "s8", "s10") \
+        /* Row 3: a3 * a[4..7] -> res[7..8], live s10..s11, a2 (cols 9..11) */ \
+        uECC_RV32_MAC0("t2", "s4", "s5", "a7") \
+        "sw    t2, 28(a0) \n\t" \
+        uECC_RV32_MAC("s9", "t1", "s4", "s6", "s9") \
+        "sw    s9, 32(a0) \n\t" \
+        uECC_RV32_MAC("s10", "t1", "s4", "s7", "s10") \
+        uECC_RV32_MAC("s11", "a2", "s4", "s8", "s11") \
+        /* Row 4: a4 * a[5..7] -> res[9..10], live a2..a3 (cols 11..12) */ \
+        uECC_RV32_MAC0("t2", "s5", "s6", "s10") \
+        "sw    t2, 36(a0) \n\t" \
+        uECC_RV32_MAC("s11", "t1", "s5", "s7", "s11") \
+        "sw    s11, 40(a0) \n\t" \
+        uECC_RV32_MAC("a2", "a3", "s5", "s8", "a2") \
+        /* Row 5: a5 * a[6..7] -> res[11..12], live a4 (col 13) */ \
+        uECC_RV32_MAC0("t2", "s6", "s7", "a2") \
+        "sw    t2, 44(a0) \n\t" \
+        uECC_RV32_MAC("a3", "a4", "s6", "s8", "a3") \
+        "sw    a3, 48(a0) \n\t" \
+        /* Row 6: a6 * a7 -> res[13..14] */ \
+        uECC_RV32_MAC0("t2", "s7", "s8", "a4") \
+        "sw    t2, 52(a0) \n\t" \
+        "sw    t1, 56(a0) \n\t" \
+        /* Final pass: double res[1..14] and add diagonal a[0..7]^2 */ \
+        "sw    zero, 0(a0) \n\t" \
+        "sw    zero, 60(a0) \n\t" \
+        "addi  a5, a1, 32 \n\t" \
+        "li    a6, 0 \n\t"      /* dbl_c */ \
+        "li    a7, 0 \n\t"      /* add_c */ \
+        "1: \n\t" \
+        "lw    t0, 0(a1) \n\t" \
+        "addi  a1, a1, 4 \n\t" \
+        "lw    t2, 0(a0) \n\t" \
+        "lw    t3, 4(a0) \n\t" \
+        uECC_RV32_SH1ADD("a2", "t2", "a6") \
+        "srli  a6, t2, 31 \n\t" \
+        uECC_RV32_SH1ADD("a3", "t3", "a6") \
+        "srli  a6, t3, 31 \n\t" \
+        "mul   t2, t0, t0 \n\t" \
+        "mulhu t3, t0, t0 \n\t" \
+        "add   a2, a2, a7 \n\t" \
+        "sltu  a7, a2, a7 \n\t" \
+        "add   a2, a2, t2 \n\t" \
+        "sltu  t4, a2, t2 \n\t" \
+        "or    a7, a7, t4 \n\t" \
+        "add   a3, a3, a7 \n\t" \
+        "sltu  a7, a3, a7 \n\t" \
+        "add   a3, a3, t3 \n\t" \
+        "sltu  t4, a3, t3 \n\t" \
+        "or    a7, a7, t4 \n\t" \
+        "sw    a2, 0(a0) \n\t" \
+        "sw    a3, 4(a0) \n\t" \
+        "addi  a0, a0, 8 \n\t" \
+        "bne   a1, a5, 1b \n\t"
+
 /* Register-resident 8-word (256-bit) squaring: 28 upper-triangle cross products +
    doubling & 8 diagonal squares (36 multiplies total vs 64 for vli_mult_8). */
 uECC_NOINLINE
@@ -661,96 +753,7 @@ static void vli_square_8(uECC_word_t *result, const uECC_word_t *left) {
     register uECC_word_t *a0 __asm__("a0") = result;
     register const uECC_word_t *a1 __asm__("a1") = left;
     __asm__ volatile (
-        "lw    s1, 0(a1) \n\t"
-        "lw    s2, 4(a1) \n\t"
-        "lw    s3, 8(a1) \n\t"
-        "lw    s4, 12(a1) \n\t"
-        "lw    s5, 16(a1) \n\t"
-        "lw    s6, 20(a1) \n\t"
-        "lw    s7, 24(a1) \n\t"
-        "lw    s8, 28(a1) \n\t"
-        /* Row 0: a0 * a[1..7] -> res[1..2], live a3..a7, s9 (cols 3..8) */
-        "mul   t2, s1, s2 \n\t"
-        "mulhu t1, s1, s2 \n\t"
-        "sw    t2, 4(a0) \n\t"
-        uECC_RV32_MUL0("a2", "s1", "s3")
-        "sw    a2, 8(a0) \n\t"
-        uECC_RV32_MUL0("a3", "s1", "s4")
-        uECC_RV32_MUL0("a4", "s1", "s5")
-        uECC_RV32_MUL0("a5", "s1", "s6")
-        uECC_RV32_MUL0("a6", "s1", "s7")
-        uECC_RV32_MUL0("a7", "s1", "s8")
-        "mv    s9, t1 \n\t"
-        /* Row 1: a1 * a[2..7] -> res[3..4], live a5..a7, s9..s10 (cols 5..9) */
-        uECC_RV32_MAC0("t2", "s2", "s3", "a3")
-        "sw    t2, 12(a0) \n\t"
-        uECC_RV32_MAC("a4", "t1", "s2", "s4", "a4")
-        "sw    a4, 16(a0) \n\t"
-        uECC_RV32_MAC("a5", "t1", "s2", "s5", "a5")
-        uECC_RV32_MAC("a6", "t1", "s2", "s6", "a6")
-        uECC_RV32_MAC("a7", "t1", "s2", "s7", "a7")
-        uECC_RV32_MAC("s9", "s10", "s2", "s8", "s9")
-        /* Row 2: a2 * a[3..7] -> res[5..6], live a7, s9..s11 (cols 7..10) */
-        uECC_RV32_MAC0("t2", "s3", "s4", "a5")
-        "sw    t2, 20(a0) \n\t"
-        uECC_RV32_MAC("a6", "t1", "s3", "s5", "a6")
-        "sw    a6, 24(a0) \n\t"
-        uECC_RV32_MAC("a7", "t1", "s3", "s6", "a7")
-        uECC_RV32_MAC("s9", "t1", "s3", "s7", "s9")
-        uECC_RV32_MAC("s10", "s11", "s3", "s8", "s10")
-        /* Row 3: a3 * a[4..7] -> res[7..8], live s10..s11, a2 (cols 9..11) */
-        uECC_RV32_MAC0("t2", "s4", "s5", "a7")
-        "sw    t2, 28(a0) \n\t"
-        uECC_RV32_MAC("s9", "t1", "s4", "s6", "s9")
-        "sw    s9, 32(a0) \n\t"
-        uECC_RV32_MAC("s10", "t1", "s4", "s7", "s10")
-        uECC_RV32_MAC("s11", "a2", "s4", "s8", "s11")
-        /* Row 4: a4 * a[5..7] -> res[9..10], live a2..a3 (cols 11..12) */
-        uECC_RV32_MAC0("t2", "s5", "s6", "s10")
-        "sw    t2, 36(a0) \n\t"
-        uECC_RV32_MAC("s11", "t1", "s5", "s7", "s11")
-        "sw    s11, 40(a0) \n\t"
-        uECC_RV32_MAC("a2", "a3", "s5", "s8", "a2")
-        /* Row 5: a5 * a[6..7] -> res[11..12], live a4 (col 13) */
-        uECC_RV32_MAC0("t2", "s6", "s7", "a2")
-        "sw    t2, 44(a0) \n\t"
-        uECC_RV32_MAC("a3", "a4", "s6", "s8", "a3")
-        "sw    a3, 48(a0) \n\t"
-        /* Row 6: a6 * a7 -> res[13..14] */
-        uECC_RV32_MAC0("t2", "s7", "s8", "a4")
-        "sw    t2, 52(a0) \n\t"
-        "sw    t1, 56(a0) \n\t"
-        /* Final pass: double res[1..14] and add diagonal a[0..7]^2 */
-        "sw    zero, 0(a0) \n\t"
-        "sw    zero, 60(a0) \n\t"
-        "addi  a5, a1, 32 \n\t"
-        "li    a6, 0 \n\t"      /* dbl_c */
-        "li    a7, 0 \n\t"      /* add_c */
-        "1: \n\t"
-        "lw    t0, 0(a1) \n\t"
-        "addi  a1, a1, 4 \n\t"
-        "lw    t2, 0(a0) \n\t"
-        "lw    t3, 4(a0) \n\t"
-        uECC_RV32_SH1ADD("a2", "t2", "a6")
-        "srli  a6, t2, 31 \n\t"
-        uECC_RV32_SH1ADD("a3", "t3", "a6")
-        "srli  a6, t3, 31 \n\t"
-        "mul   t2, t0, t0 \n\t"
-        "mulhu t3, t0, t0 \n\t"
-        "add   a2, a2, a7 \n\t"
-        "sltu  a7, a2, a7 \n\t"
-        "add   a2, a2, t2 \n\t"
-        "sltu  t4, a2, t2 \n\t"
-        "or    a7, a7, t4 \n\t"
-        "add   a3, a3, a7 \n\t"
-        "sltu  a7, a3, a7 \n\t"
-        "add   a3, a3, t3 \n\t"
-        "sltu  t4, a3, t3 \n\t"
-        "or    a7, a7, t4 \n\t"
-        "sw    a2, 0(a0) \n\t"
-        "sw    a3, 4(a0) \n\t"
-        "addi  a0, a0, 8 \n\t"
-        "bne   a1, a5, 1b \n\t"
+        uECC_RV32_SQR8_BODY
         : "+r" (a0), "+r" (a1)
         :
         : "a2", "a3", "a4", "a5", "a6", "a7",
@@ -978,102 +981,105 @@ uECC_VLI_MAYBE_UNUSED uECC_VLI_API void uECC_vli_square(uECC_word_t *result,
 
 /* Computes result = product * 2^-256 mod p (secp256r1), zero multiplies, constant time. */
 uECC_NOINLINE
+#define uECC_RV32_P256_MMOD_BODY \
+        /* m0..m2 = t[0..2] */ \
+        "lw   s1, 0(a1) \n\t" \
+        "lw   s2, 4(a1) \n\t" \
+        "lw   s3, 8(a1) \n\t" \
+        /* (t0, m5, m4, m3) = t[3..5] + m[0..2] */ \
+        "lw   t2, 12(a1) \n\t" \
+        "add  s4, t2, s1 \n\t" \
+        "sltu t0, s4, s1 \n\t" \
+        "lw   t2, 16(a1) \n\t" \
+        "add  s5, t2, t0 \n\t" \
+        "sltu t0, s5, t0 \n\t" \
+        "add  s5, s5, s2 \n\t" \
+        "sltu t3, s5, s2 \n\t" \
+        "or   t0, t0, t3 \n\t" \
+        "lw   t2, 20(a1) \n\t" \
+        "add  s6, t2, t0 \n\t" \
+        "sltu t0, s6, t0 \n\t" \
+        "add  s6, s6, s3 \n\t" \
+        "sltu t3, s6, s3 \n\t" \
+        "or   t0, t0, t3 \n\t" \
+        /* (t1:t0) = (0:u), then s6 = t[6] + u + m0 + m3 */ \
+        "li   t1, 0 \n\t" \
+        "lw   t2, 24(a1) \n\t" \
+        uECC_RV32_ACC_ADD("t2") \
+        uECC_RV32_ACC_ADD("s1") \
+        uECC_RV32_ACC_ADD("s4") \
+        uECC_RV32_ACC_SHIFT("s7")   /* m6 = s7 */ \
+        /* s7 = t[7] + c1 + m1 + m4 - m0 */ \
+        "lw   t2, 28(a1) \n\t" \
+        uECC_RV32_ACC_ADD("t2") \
+        uECC_RV32_ACC_ADD("s2") \
+        uECC_RV32_ACC_ADD("s5") \
+        uECC_RV32_ACC_SUB("s1") \
+        uECC_RV32_ACC_SHIFT("s8")   /* m7 = s8 */ \
+        /* r0 = t[8] + c2 + m0 + m2 + m5 - m1 */ \
+        "lw   t2, 32(a1) \n\t" \
+        uECC_RV32_ACC_ADD("t2") \
+        uECC_RV32_ACC_ADD("s1") \
+        uECC_RV32_ACC_ADD("s3") \
+        uECC_RV32_ACC_ADD("s6") \
+        uECC_RV32_ACC_SUB("s2") \
+        uECC_RV32_ACC_SHIFT("a3")   /* r0 = a3 */ \
+        /* r1 = t[9] + c + m1 + m3 + m6 - m2 */ \
+        "lw   t2, 36(a1) \n\t" \
+        uECC_RV32_ACC_ADD("t2") \
+        uECC_RV32_ACC_ADD("s2") \
+        uECC_RV32_ACC_ADD("s4") \
+        uECC_RV32_ACC_ADD("s7") \
+        uECC_RV32_ACC_SUB("s3") \
+        uECC_RV32_ACC_SHIFT("a4")   /* r1 = a4 */ \
+        /* r2 = t[10] + c + m2 + m4 + m7 - m3 */ \
+        "lw   t2, 40(a1) \n\t" \
+        uECC_RV32_ACC_ADD("t2") \
+        uECC_RV32_ACC_ADD("s3") \
+        uECC_RV32_ACC_ADD("s5") \
+        uECC_RV32_ACC_ADD("s8") \
+        uECC_RV32_ACC_SUB("s4") \
+        uECC_RV32_ACC_SHIFT("a5")   /* r2 = a5 */ \
+        /* r3 = t[11] + c + m3 + m5 - m4 */ \
+        "lw   t2, 44(a1) \n\t" \
+        uECC_RV32_ACC_ADD("t2") \
+        uECC_RV32_ACC_ADD("s4") \
+        uECC_RV32_ACC_ADD("s6") \
+        uECC_RV32_ACC_SUB("s5") \
+        uECC_RV32_ACC_SHIFT("a6")   /* r3 = a6 */ \
+        /* r4 = t[12] + c + m4 + m6 - m5 */ \
+        "lw   t2, 48(a1) \n\t" \
+        uECC_RV32_ACC_ADD("t2") \
+        uECC_RV32_ACC_ADD("s5") \
+        uECC_RV32_ACC_ADD("s7") \
+        uECC_RV32_ACC_SUB("s6") \
+        uECC_RV32_ACC_SHIFT("a7")   /* r4 = a7 */ \
+        /* r5 = t[13] + c + m5 + m7 - m6 */ \
+        "lw   t2, 52(a1) \n\t" \
+        uECC_RV32_ACC_ADD("t2") \
+        uECC_RV32_ACC_ADD("s6") \
+        uECC_RV32_ACC_ADD("s8") \
+        uECC_RV32_ACC_SUB("s7") \
+        uECC_RV32_ACC_SHIFT("s9")   /* r5 = s9 */ \
+        /* r6 = t[14] + c + m6 - m7 */ \
+        "lw   t2, 56(a1) \n\t" \
+        uECC_RV32_ACC_ADD("t2") \
+        uECC_RV32_ACC_ADD("s7") \
+        uECC_RV32_ACC_SUB("s8") \
+        uECC_RV32_ACC_SHIFT("s10")  /* r6 = s10 */ \
+        /* r7 = t[15] + c + m7; top = t1 (0 or 1) */ \
+        "lw   t2, 60(a1) \n\t" \
+        uECC_RV32_ACC_ADD("t2") \
+        uECC_RV32_ACC_ADD("s8") \
+        "mv   s11, t0 \n\t"         /* r7 = s11 */ \
+        "mv   t0, t1 \n\t"          /* top = t0 */ \
+        uECC_RV32_P256_SUB_SEL_STORE("t0")
+
 static void vli_mmod_fast_secp256r1(uECC_word_t *result, uECC_word_t *product) {
     register uECC_word_t *a0 __asm__("a0") = result;
     register uECC_word_t *a1 __asm__("a1") = product;
     __asm__ volatile (
-        /* m0..m2 = t[0..2] */
-        "lw   s1, 0(a1) \n\t"
-        "lw   s2, 4(a1) \n\t"
-        "lw   s3, 8(a1) \n\t"
-        /* (t0, m5, m4, m3) = t[3..5] + m[0..2] */
-        "lw   t2, 12(a1) \n\t"
-        "add  s4, t2, s1 \n\t"
-        "sltu t0, s4, s1 \n\t"
-        "lw   t2, 16(a1) \n\t"
-        "add  s5, t2, t0 \n\t"
-        "sltu t0, s5, t0 \n\t"
-        "add  s5, s5, s2 \n\t"
-        "sltu t3, s5, s2 \n\t"
-        "or   t0, t0, t3 \n\t"
-        "lw   t2, 20(a1) \n\t"
-        "add  s6, t2, t0 \n\t"
-        "sltu t0, s6, t0 \n\t"
-        "add  s6, s6, s3 \n\t"
-        "sltu t3, s6, s3 \n\t"
-        "or   t0, t0, t3 \n\t"
-        /* (t1:t0) = (0:u), then s6 = t[6] + u + m0 + m3 */
-        "li   t1, 0 \n\t"
-        "lw   t2, 24(a1) \n\t"
-        uECC_RV32_ACC_ADD("t2")
-        uECC_RV32_ACC_ADD("s1")
-        uECC_RV32_ACC_ADD("s4")
-        uECC_RV32_ACC_SHIFT("s7")   /* m6 = s7 */
-        /* s7 = t[7] + c1 + m1 + m4 - m0 */
-        "lw   t2, 28(a1) \n\t"
-        uECC_RV32_ACC_ADD("t2")
-        uECC_RV32_ACC_ADD("s2")
-        uECC_RV32_ACC_ADD("s5")
-        uECC_RV32_ACC_SUB("s1")
-        uECC_RV32_ACC_SHIFT("s8")   /* m7 = s8 */
-        /* r0 = t[8] + c2 + m0 + m2 + m5 - m1 */
-        "lw   t2, 32(a1) \n\t"
-        uECC_RV32_ACC_ADD("t2")
-        uECC_RV32_ACC_ADD("s1")
-        uECC_RV32_ACC_ADD("s3")
-        uECC_RV32_ACC_ADD("s6")
-        uECC_RV32_ACC_SUB("s2")
-        uECC_RV32_ACC_SHIFT("a3")   /* r0 = a3 */
-        /* r1 = t[9] + c + m1 + m3 + m6 - m2 */
-        "lw   t2, 36(a1) \n\t"
-        uECC_RV32_ACC_ADD("t2")
-        uECC_RV32_ACC_ADD("s2")
-        uECC_RV32_ACC_ADD("s4")
-        uECC_RV32_ACC_ADD("s7")
-        uECC_RV32_ACC_SUB("s3")
-        uECC_RV32_ACC_SHIFT("a4")   /* r1 = a4 */
-        /* r2 = t[10] + c + m2 + m4 + m7 - m3 */
-        "lw   t2, 40(a1) \n\t"
-        uECC_RV32_ACC_ADD("t2")
-        uECC_RV32_ACC_ADD("s3")
-        uECC_RV32_ACC_ADD("s5")
-        uECC_RV32_ACC_ADD("s8")
-        uECC_RV32_ACC_SUB("s4")
-        uECC_RV32_ACC_SHIFT("a5")   /* r2 = a5 */
-        /* r3 = t[11] + c + m3 + m5 - m4 */
-        "lw   t2, 44(a1) \n\t"
-        uECC_RV32_ACC_ADD("t2")
-        uECC_RV32_ACC_ADD("s4")
-        uECC_RV32_ACC_ADD("s6")
-        uECC_RV32_ACC_SUB("s5")
-        uECC_RV32_ACC_SHIFT("a6")   /* r3 = a6 */
-        /* r4 = t[12] + c + m4 + m6 - m5 */
-        "lw   t2, 48(a1) \n\t"
-        uECC_RV32_ACC_ADD("t2")
-        uECC_RV32_ACC_ADD("s5")
-        uECC_RV32_ACC_ADD("s7")
-        uECC_RV32_ACC_SUB("s6")
-        uECC_RV32_ACC_SHIFT("a7")   /* r4 = a7 */
-        /* r5 = t[13] + c + m5 + m7 - m6 */
-        "lw   t2, 52(a1) \n\t"
-        uECC_RV32_ACC_ADD("t2")
-        uECC_RV32_ACC_ADD("s6")
-        uECC_RV32_ACC_ADD("s8")
-        uECC_RV32_ACC_SUB("s7")
-        uECC_RV32_ACC_SHIFT("s9")   /* r5 = s9 */
-        /* r6 = t[14] + c + m6 - m7 */
-        "lw   t2, 56(a1) \n\t"
-        uECC_RV32_ACC_ADD("t2")
-        uECC_RV32_ACC_ADD("s7")
-        uECC_RV32_ACC_SUB("s8")
-        uECC_RV32_ACC_SHIFT("s10")  /* r6 = s10 */
-        /* r7 = t[15] + c + m7; top = t1 (0 or 1) */
-        "lw   t2, 60(a1) \n\t"
-        uECC_RV32_ACC_ADD("t2")
-        uECC_RV32_ACC_ADD("s8")
-        "mv   s11, t0 \n\t"         /* r7 = s11 */
-        "mv   t0, t1 \n\t"          /* top = t0 */
-        uECC_RV32_P256_SUB_SEL_STORE("t0")
+        uECC_RV32_P256_MMOD_BODY
         : "+r" (a0), "+r" (a1)
         :
         : "a3", "a4", "a5", "a6", "a7",
@@ -1171,8 +1177,38 @@ static void vli_field_mult_secp256r1(uECC_word_t *result,
     );
 }
 #define asm_field_mult_secp256r1 1
+
+#if uECC_SQUARE_FUNC && uECC_RV32_SQUARE_8 && uECC_ASM_384_OPT
+/* Fused RV32IM secp256r1 Montgomery square: symmetric 8-word squaring (36 muls) followed
+   immediately by zero-mul Montgomery reduction in a single inline-asm frame (eliminates second
+   call + 22 callee-saved register spills/reloads). Alias-safe for result == left. */
+uECC_NOINLINE
+static void vli_field_square_secp256r1(uECC_word_t *result, const uECC_word_t *left) {
+    uECC_word_t prod[16];
+    register uECC_word_t *a0 __asm__("a0") = result;
+    register const uECC_word_t *a1 __asm__("a1") = left;
+    register uECC_word_t *a2 __asm__("a2") = prod;
+    __asm__ volatile (
+        "mv    t5, a0 \n\t"
+        "mv    t6, a2 \n\t"
+        "mv    a0, a2 \n\t"
+        uECC_RV32_SQR8_BODY
+        "mv    a0, t5 \n\t"
+        "mv    a1, t6 \n\t"
+        uECC_RV32_P256_MMOD_BODY
+        : "+r" (a0), "+r" (a1), "+r" (a2)
+        :
+        : "a3", "a4", "a5", "a6", "a7",
+          "t0", "t1", "t2", "t3", "t4", "t5", "t6",
+          "s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8", "s9", "s10", "s11",
+          "memory"
+    );
+}
+#define asm_field_square_secp256r1 1
+#endif /* uECC_SQUARE_FUNC && uECC_RV32_SQUARE_8 && uECC_ASM_384_OPT */
 #undef uECC_RV32_CIOS_P256_RED
 #endif /* uECC_RV32_P256_FUSED && uECC_RV32_MULT_8 */
+#undef uECC_RV32_P256_MMOD_BODY
 
 #undef uECC_RV32_ACC_ADD
 #undef uECC_RV32_ACC_SUB
@@ -1182,11 +1218,7 @@ static void vli_field_mult_secp256r1(uECC_word_t *result,
 #undef uECC_RV32_P256_SUB_SEL_STORE
 #endif /* uECC_SUPPORTS_secp256r1 && uECC_USE_P256_MONT && uECC_ASM_MMOD */
 
-#if uECC_RV32_HAS_FAST_MULT
-#undef uECC_RV32_MUL0
-#undef uECC_RV32_MAC0
-#undef uECC_RV32_MAC
-#endif
+/* MUL0/MAC0/MAC macros kept alive for fused secp256k1 below */
 
 /* ============================================================================
    secp256k1 Crandall fast reduction (p = 2^256 - 2^32 - 977, constant-time)
@@ -1208,6 +1240,86 @@ static void vli_field_mult_secp256r1(uECC_word_t *result,
     "sltu  t6, " dst ", t0 \n\t" \
     "add   t1, t5, t6 \n\t" \
     "mv    t0, t3 \n\t"
+
+#define uECC_RV32_K256_FOLD_STORE \
+        /* 33-bit carry (t2, t1) = t1 + hi[7](t0); fold (t2*2^32 + t1) * (2^32 + 977) */ \
+        "add   t1, t1, t0 \n\t" \
+        "sltu  t2, t1, t0 \n\t" \
+        "mul   t3, t1, s1 \n\t" \
+        "mulhu t4, t1, s1 \n\t" \
+        "add   t4, t4, t1 \n\t" \
+        "sltu  t5, t4, t1 \n\t" \
+        "sub   t6, zero, t2 \n\t" \
+        "and   t6, t6, s1 \n\t" \
+        "add   t4, t4, t6 \n\t" \
+        "sltu  t6, t4, t6 \n\t" \
+        "add   t5, t5, t2 \n\t" \
+        "add   t5, t5, t6 \n\t" \
+        /* Pass 2: r += (t5, t4, t3) -> top carry in t0 (0 or 1) */ \
+        "add   a3, a3, t3 \n\t" \
+        "sltu  t1, a3, t3 \n\t" \
+        "add   a4, a4, t1 \n\t" \
+        "sltu  t1, a4, t1 \n\t" \
+        "add   a4, a4, t4 \n\t" \
+        "sltu  t6, a4, t4 \n\t" \
+        "or    t1, t1, t6 \n\t" \
+        "add   a5, a5, t1 \n\t" \
+        "sltu  t1, a5, t1 \n\t" \
+        "add   a5, a5, t5 \n\t" \
+        "sltu  t6, a5, t5 \n\t" \
+        "or    t1, t1, t6 \n\t" \
+        "add   a6, a6, t1 \n\t" \
+        "sltu  t1, a6, t1 \n\t" \
+        "add   a7, a7, t1 \n\t" \
+        "sltu  t1, a7, t1 \n\t" \
+        "add   s9, s9, t1 \n\t" \
+        "sltu  t1, s9, t1 \n\t" \
+        "add   s10, s10, t1 \n\t" \
+        "sltu  t1, s10, t1 \n\t" \
+        "add   s11, s11, t1 \n\t" \
+        "sltu  t0, s11, t1 \n\t" \
+        /* Pass 3: test r >= p via carry out of r + (2^32 + 977) */ \
+        "addi  t2, a3, 977 \n\t" \
+        "sltiu t1, t2, 977 \n\t" \
+        "addi  t1, t1, 1 \n\t" \
+        "add   t2, a4, t1 \n\t" \
+        "sltu  t1, t2, t1 \n\t" \
+        "and   t2, a5, a6 \n\t" \
+        "and   t2, t2, a7 \n\t" \
+        "and   t2, t2, s9 \n\t" \
+        "and   t2, t2, s10 \n\t" \
+        "and   t2, t2, s11 \n\t" \
+        "addi  t2, t2, 1 \n\t" \
+        "sltiu t2, t2, 1 \n\t" \
+        "and   t1, t1, t2 \n\t" \
+        /* take = t0 | t1 (0 or 1); conditionally add take * (2^32 + 977) and store */ \
+        "or    t0, t0, t1 \n\t" \
+        "sub   t1, zero, t0 \n\t" \
+        "andi  t2, t1, 977 \n\t" \
+        "add   a3, a3, t2 \n\t" \
+        "sltu  t1, a3, t2 \n\t" \
+        "sw    a3, 0(a0) \n\t" \
+        "add   t1, t1, t0 \n\t" \
+        "add   a4, a4, t1 \n\t" \
+        "sltu  t1, a4, t1 \n\t" \
+        "sw    a4, 4(a0) \n\t" \
+        "add   a5, a5, t1 \n\t" \
+        "sltu  t1, a5, t1 \n\t" \
+        "sw    a5, 8(a0) \n\t" \
+        "add   a6, a6, t1 \n\t" \
+        "sltu  t1, a6, t1 \n\t" \
+        "sw    a6, 12(a0) \n\t" \
+        "add   a7, a7, t1 \n\t" \
+        "sltu  t1, a7, t1 \n\t" \
+        "sw    a7, 16(a0) \n\t" \
+        "add   s9, s9, t1 \n\t" \
+        "sltu  t1, s9, t1 \n\t" \
+        "sw    s9, 20(a0) \n\t" \
+        "add   s10, s10, t1 \n\t" \
+        "sltu  t1, s10, t1 \n\t" \
+        "sw    s10, 24(a0) \n\t" \
+        "add   s11, s11, t1 \n\t" \
+        "sw    s11, 28(a0) \n\t"
 
 /* Computes result = product mod p (secp256k1) in registers using only 4 callee-saved regs
    (s1, s9..s11). Alias-safe for result == product. */
@@ -1232,84 +1344,7 @@ static void vli_mmod_fast_secp256k1(uECC_word_t *result, uECC_word_t *product) {
         uECC_RV32_K256_COL("s9", 20, 52)
         uECC_RV32_K256_COL("s10", 24, 56)
         uECC_RV32_K256_COL("s11", 28, 60)
-        /* 33-bit carry (t2, t1) = t1 + hi[7](t0); fold (t2*2^32 + t1) * (2^32 + 977) */
-        "add   t1, t1, t0 \n\t"
-        "sltu  t2, t1, t0 \n\t"
-        "mul   t3, t1, s1 \n\t"
-        "mulhu t4, t1, s1 \n\t"
-        "add   t4, t4, t1 \n\t"
-        "sltu  t5, t4, t1 \n\t"
-        "sub   t6, zero, t2 \n\t"
-        "and   t6, t6, s1 \n\t"
-        "add   t4, t4, t6 \n\t"
-        "sltu  t6, t4, t6 \n\t"
-        "add   t5, t5, t2 \n\t"
-        "add   t5, t5, t6 \n\t"
-        /* Pass 2: r += (t5, t4, t3) -> top carry in t0 (0 or 1) */
-        "add   a3, a3, t3 \n\t"
-        "sltu  t1, a3, t3 \n\t"
-        "add   a4, a4, t1 \n\t"
-        "sltu  t1, a4, t1 \n\t"
-        "add   a4, a4, t4 \n\t"
-        "sltu  t6, a4, t4 \n\t"
-        "or    t1, t1, t6 \n\t"
-        "add   a5, a5, t1 \n\t"
-        "sltu  t1, a5, t1 \n\t"
-        "add   a5, a5, t5 \n\t"
-        "sltu  t6, a5, t5 \n\t"
-        "or    t1, t1, t6 \n\t"
-        "add   a6, a6, t1 \n\t"
-        "sltu  t1, a6, t1 \n\t"
-        "add   a7, a7, t1 \n\t"
-        "sltu  t1, a7, t1 \n\t"
-        "add   s9, s9, t1 \n\t"
-        "sltu  t1, s9, t1 \n\t"
-        "add   s10, s10, t1 \n\t"
-        "sltu  t1, s10, t1 \n\t"
-        "add   s11, s11, t1 \n\t"
-        "sltu  t0, s11, t1 \n\t"
-        /* Pass 3: test r >= p via carry out of r + (2^32 + 977) */
-        "addi  t2, a3, 977 \n\t"
-        "sltiu t1, t2, 977 \n\t"
-        "addi  t1, t1, 1 \n\t"
-        "add   t2, a4, t1 \n\t"
-        "sltu  t1, t2, t1 \n\t"
-        "and   t2, a5, a6 \n\t"
-        "and   t2, t2, a7 \n\t"
-        "and   t2, t2, s9 \n\t"
-        "and   t2, t2, s10 \n\t"
-        "and   t2, t2, s11 \n\t"
-        "addi  t2, t2, 1 \n\t"
-        "sltiu t2, t2, 1 \n\t"
-        "and   t1, t1, t2 \n\t"
-        /* take = t0 | t1 (0 or 1); conditionally add take * (2^32 + 977) and store */
-        "or    t0, t0, t1 \n\t"
-        "sub   t1, zero, t0 \n\t"
-        "andi  t2, t1, 977 \n\t"
-        "add   a3, a3, t2 \n\t"
-        "sltu  t1, a3, t2 \n\t"
-        "sw    a3, 0(a0) \n\t"
-        "add   t1, t1, t0 \n\t"
-        "add   a4, a4, t1 \n\t"
-        "sltu  t1, a4, t1 \n\t"
-        "sw    a4, 4(a0) \n\t"
-        "add   a5, a5, t1 \n\t"
-        "sltu  t1, a5, t1 \n\t"
-        "sw    a5, 8(a0) \n\t"
-        "add   a6, a6, t1 \n\t"
-        "sltu  t1, a6, t1 \n\t"
-        "sw    a6, 12(a0) \n\t"
-        "add   a7, a7, t1 \n\t"
-        "sltu  t1, a7, t1 \n\t"
-        "sw    a7, 16(a0) \n\t"
-        "add   s9, s9, t1 \n\t"
-        "sltu  t1, s9, t1 \n\t"
-        "sw    s9, 20(a0) \n\t"
-        "add   s10, s10, t1 \n\t"
-        "sltu  t1, s10, t1 \n\t"
-        "sw    s10, 24(a0) \n\t"
-        "add   s11, s11, t1 \n\t"
-        "sw    s11, 28(a0) \n\t"
+        uECC_RV32_K256_FOLD_STORE
         : "+r" (a0), "+r" (a1)
         :
         : "a3", "a4", "a5", "a6", "a7",
@@ -1319,8 +1354,647 @@ static void vli_mmod_fast_secp256k1(uECC_word_t *result, uECC_word_t *product) {
     );
 }
 #define asm_mmod_fast_secp256k1 1
+
+#if uECC_RV32_MULT_8 && uECC_ASM_384_OPT && (uECC_ONLY_SECP256K1 || (uECC_OPTIMIZATION_LEVEL >= 3))
+/* Fused RV32IM secp256k1 multiply: 8x8 multiply streaming lo[0..7] to 32 B stack while keeping
+   hi[0..7] in a3..a7, s9..s11, followed immediately by inline Crandall reduction. Alias-safe. */
+#define uECC_RV32_K256_INL_COL(reg, off_lo) \
+    "lw    t2, " #off_lo "(t5) \n\t" \
+    "mv    t3, " reg " \n\t" \
+    "mul   t4, t3, s1 \n\t" \
+    "mulhu t6, t3, s1 \n\t" \
+    "add   t4, t4, t1 \n\t" \
+    "sltu  a1, t4, t1 \n\t" \
+    "add   t6, t6, a1 \n\t" \
+    "add   t4, t4, t2 \n\t" \
+    "sltu  a1, t4, t2 \n\t" \
+    "add   t6, t6, a1 \n\t" \
+    "add   " reg ", t4, t0 \n\t" \
+    "sltu  a1, " reg ", t0 \n\t" \
+    "add   t1, t6, a1 \n\t" \
+    "mv    t0, t3 \n\t"
+
+uECC_NOINLINE
+static void vli_field_mult_secp256k1(uECC_word_t *result,
+                                     const uECC_word_t *left,
+                                     const uECC_word_t *right) {
+    uECC_word_t lo[8];
+    register uECC_word_t *a0 __asm__("a0") = result;
+    register const uECC_word_t *a1 __asm__("a1") = left;
+    register const uECC_word_t *a2 __asm__("a2") = right;
+    register uECC_word_t *a3 __asm__("a3") = lo;
+    __asm__ volatile (
+        "lw    s1, 0(a2) \n\t"
+        "lw    s2, 4(a2) \n\t"
+        "lw    s3, 8(a2) \n\t"
+        "lw    s4, 12(a2) \n\t"
+        "lw    s5, 16(a2) \n\t"
+        "lw    s6, 20(a2) \n\t"
+        "lw    s7, 24(a2) \n\t"
+        "lw    s8, 28(a2) \n\t"
+        "mv    t5, a3 \n\t"
+        "mv    a2, a3 \n\t"
+        "addi  t6, a1, 32 \n\t"
+        /* Row 0 */
+        "lw    t0, 0(a1) \n\t"
+        "addi  a1, a1, 4 \n\t"
+        "mul   t2, t0, s1 \n\t"
+        "mulhu t1, t0, s1 \n\t"
+        "sw    t2, 0(a2) \n\t"
+        "addi  a2, a2, 4 \n\t"
+        uECC_RV32_MUL0("a3", "t0", "s2")
+        uECC_RV32_MUL0("a4", "t0", "s3")
+        uECC_RV32_MUL0("a5", "t0", "s4")
+        uECC_RV32_MUL0("a6", "t0", "s5")
+        uECC_RV32_MUL0("a7", "t0", "s6")
+        uECC_RV32_MUL0("s9", "t0", "s7")
+        uECC_RV32_MUL0("s10", "t0", "s8")
+        "mv    s11, t1 \n\t"
+        /* Rows 1..7 */
+        "1: \n\t"
+        "lw    t0, 0(a1) \n\t"
+        "addi  a1, a1, 4 \n\t"
+        uECC_RV32_MAC0("t2", "t0", "s1", "a3")
+        "sw    t2, 0(a2) \n\t"
+        "addi  a2, a2, 4 \n\t"
+        uECC_RV32_MAC("a3", "t1", "t0", "s2", "a4")
+        uECC_RV32_MAC("a4", "t1", "t0", "s3", "a5")
+        uECC_RV32_MAC("a5", "t1", "t0", "s4", "a6")
+        uECC_RV32_MAC("a6", "t1", "t0", "s5", "a7")
+        uECC_RV32_MAC("a7", "t1", "t0", "s6", "s9")
+        uECC_RV32_MAC("s9", "t1", "t0", "s7", "s10")
+        uECC_RV32_MAC("s10", "s11", "t0", "s8", "s11")
+        "bne   a1, t6, 1b \n\t"
+        /* Inline Crandall Pass 1: hi[0..7] in a3..a7, s9..s11; lo[0..7] at 0..28(t5). */
+        "li    s1, 977 \n\t"
+        "lw    t2, 0(t5) \n\t"
+        "mv    t0, a3 \n\t"
+        "mul   t4, t0, s1 \n\t"
+        "mulhu t1, t0, s1 \n\t"
+        "add   a3, t4, t2 \n\t"
+        "sltu  t6, a3, t2 \n\t"
+        "add   t1, t1, t6 \n\t"
+        uECC_RV32_K256_INL_COL("a4",  4)
+        uECC_RV32_K256_INL_COL("a5",  8)
+        uECC_RV32_K256_INL_COL("a6", 12)
+        uECC_RV32_K256_INL_COL("a7", 16)
+        uECC_RV32_K256_INL_COL("s9", 20)
+        uECC_RV32_K256_INL_COL("s10", 24)
+        uECC_RV32_K256_INL_COL("s11", 28)
+        uECC_RV32_K256_FOLD_STORE
+        : "+r" (a0), "+r" (a1), "+r" (a2), "+r" (a3)
+        :
+        : "a4", "a5", "a6", "a7",
+          "t0", "t1", "t2", "t3", "t4", "t5", "t6",
+          "s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8", "s9", "s10", "s11",
+          "memory"
+    );
+}
+#define asm_field_mult_secp256k1 1
+#undef uECC_RV32_K256_INL_COL
+
+#if uECC_SQUARE_FUNC && uECC_RV32_SQUARE_8
+/* Fused RV32IM secp256k1 square: 36-mul symmetric square + inline Crandall reduction in one frame. */
+uECC_NOINLINE
+static void vli_field_square_secp256k1(uECC_word_t *result, const uECC_word_t *left) {
+    uECC_word_t prod[16];
+    register uECC_word_t *a0 __asm__("a0") = result;
+    register const uECC_word_t *a1 __asm__("a1") = left;
+    register uECC_word_t *a2 __asm__("a2") = prod;
+    __asm__ volatile (
+        "mv    t5, a0 \n\t"
+        "mv    t6, a2 \n\t"
+        "mv    a0, a2 \n\t"
+        uECC_RV32_SQR8_BODY
+        "mv    a0, t5 \n\t"
+        "mv    a1, t6 \n\t"
+        "li    s1, 977 \n\t"
+        "lw    t2, 0(a1) \n\t"
+        "lw    t0, 32(a1) \n\t"
+        "mul   t4, t0, s1 \n\t"
+        "mulhu t1, t0, s1 \n\t"
+        "add   a3, t4, t2 \n\t"
+        "sltu  t6, a3, t2 \n\t"
+        "add   t1, t1, t6 \n\t"
+        uECC_RV32_K256_COL("a4",  4, 36)
+        uECC_RV32_K256_COL("a5",  8, 40)
+        uECC_RV32_K256_COL("a6", 12, 44)
+        uECC_RV32_K256_COL("a7", 16, 48)
+        uECC_RV32_K256_COL("s9", 20, 52)
+        uECC_RV32_K256_COL("s10", 24, 56)
+        uECC_RV32_K256_COL("s11", 28, 60)
+        uECC_RV32_K256_FOLD_STORE
+        : "+r" (a0), "+r" (a1), "+r" (a2)
+        :
+        : "a3", "a4", "a5", "a6", "a7",
+          "t0", "t1", "t2", "t3", "t4", "t5", "t6",
+          "s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8", "s9", "s10", "s11",
+          "memory"
+    );
+}
+#define asm_field_square_secp256k1 1
+#endif /* uECC_SQUARE_FUNC && uECC_RV32_SQUARE_8 */
+#endif /* uECC_RV32_MULT_8 && uECC_ASM_384_OPT && ... */
+
 #undef uECC_RV32_K256_COL
+#undef uECC_RV32_K256_FOLD_STORE
 #endif /* uECC_SUPPORTS_secp256k1 && uECC_ASM_MMOD */
+
+#if uECC_RV32_HAS_FAST_MULT
+#undef uECC_RV32_MUL0
+#undef uECC_RV32_MAC0
+#undef uECC_RV32_MAC
+#endif
+#if uECC_RV32_SQUARE_8
+#undef uECC_RV32_SQR8_BODY
+#endif
+
+/* ============================================================================
+   secp384r1 native 32-bit register-resident Solinas fast reduction (CT, zero stack)
+   p384 = 2^384 - 2^128 - 2^96 + 2^32 - 1
+   ============================================================================ */
+
+#if uECC_SUPPORTS_secp384r1 && uECC_WEIER_ASM_MMOD && uECC_ASM_384_OPT
+uECC_NOINLINE
+static void vli_mmod_fast_secp384r1(uECC_word_t *result, uECC_word_t *product) {
+    register uECC_word_t *a0 __asm__("a0") = result;
+    register uECC_word_t *a1 __asm__("a1") = product;
+    __asm__ volatile (
+        /* Load H[0..11] = product[12..23] once into s1..s11, a7. */
+        "lw    s1, 48(a1) \n\t"
+        "lw    s2, 52(a1) \n\t"
+        "lw    s3, 56(a1) \n\t"
+        "lw    s4, 60(a1) \n\t"
+        "lw    s5, 64(a1) \n\t"
+        "lw    s6, 68(a1) \n\t"
+        "lw    s7, 72(a1) \n\t"
+        "lw    s8, 76(a1) \n\t"
+        "lw    s9, 80(a1) \n\t"
+        "lw    s10, 84(a1) \n\t"
+        "lw    s11, 88(a1) \n\t"
+        "lw    a7, 92(a1) \n\t"
+        /* Stage 1: single-pass column-wise NIST P-384 reduction; alias-safe for result == product. */
+        "lw    t0, 0(a1) \n\t"
+        "li    t1, 0 \n\t"
+        "add   t0, t0, s1 \n\t"
+        "sltu  t2, t0, s1 \n\t"
+        "add   t1, t1, t2 \n\t"
+        "add   t0, t0, s9 \n\t"
+        "sltu  t2, t0, s9 \n\t"
+        "add   t1, t1, t2 \n\t"
+        "add   t0, t0, s10 \n\t"
+        "sltu  t2, t0, s10 \n\t"
+        "add   t1, t1, t2 \n\t"
+        "sltu  t2, t0, a7 \n\t"
+        "sub   t0, t0, a7 \n\t"
+        "sub   t1, t1, t2 \n\t"
+        "sw    t0, 0(a0) \n\t"
+        "lw    t0, 4(a1) \n\t"
+        "srai  t3, t1, 31 \n\t"
+        "add   t0, t0, t1 \n\t"
+        "sltu  t2, t0, t1 \n\t"
+        "add   t1, t2, t3 \n\t"
+        "sltu  t2, t0, s1 \n\t"
+        "sub   t0, t0, s1 \n\t"
+        "sub   t1, t1, t2 \n\t"
+        "add   t0, t0, s2 \n\t"
+        "sltu  t2, t0, s2 \n\t"
+        "add   t1, t1, t2 \n\t"
+        "sltu  t2, t0, s9 \n\t"
+        "sub   t0, t0, s9 \n\t"
+        "sub   t1, t1, t2 \n\t"
+        "add   t0, t0, s11 \n\t"
+        "sltu  t2, t0, s11 \n\t"
+        "add   t1, t1, t2 \n\t"
+        "add   t0, t0, a7 \n\t"
+        "sltu  t2, t0, a7 \n\t"
+        "add   t1, t1, t2 \n\t"
+        "sw    t0, 4(a0) \n\t"
+        "lw    t0, 8(a1) \n\t"
+        "srai  t3, t1, 31 \n\t"
+        "add   t0, t0, t1 \n\t"
+        "sltu  t2, t0, t1 \n\t"
+        "add   t1, t2, t3 \n\t"
+        "sltu  t2, t0, s2 \n\t"
+        "sub   t0, t0, s2 \n\t"
+        "sub   t1, t1, t2 \n\t"
+        "add   t0, t0, s3 \n\t"
+        "sltu  t2, t0, s3 \n\t"
+        "add   t1, t1, t2 \n\t"
+        "sltu  t2, t0, s10 \n\t"
+        "sub   t0, t0, s10 \n\t"
+        "sub   t1, t1, t2 \n\t"
+        "add   t0, t0, a7 \n\t"
+        "sltu  t2, t0, a7 \n\t"
+        "add   t1, t1, t2 \n\t"
+        "sw    t0, 8(a0) \n\t"
+        "lw    t0, 12(a1) \n\t"
+        "srai  t3, t1, 31 \n\t"
+        "add   t0, t0, t1 \n\t"
+        "sltu  t2, t0, t1 \n\t"
+        "add   t1, t2, t3 \n\t"
+        "add   t0, t0, s1 \n\t"
+        "sltu  t2, t0, s1 \n\t"
+        "add   t1, t1, t2 \n\t"
+        "sltu  t2, t0, s3 \n\t"
+        "sub   t0, t0, s3 \n\t"
+        "sub   t1, t1, t2 \n\t"
+        "add   t0, t0, s4 \n\t"
+        "sltu  t2, t0, s4 \n\t"
+        "add   t1, t1, t2 \n\t"
+        "add   t0, t0, s9 \n\t"
+        "sltu  t2, t0, s9 \n\t"
+        "add   t1, t1, t2 \n\t"
+        "add   t0, t0, s10 \n\t"
+        "sltu  t2, t0, s10 \n\t"
+        "add   t1, t1, t2 \n\t"
+        "sltu  t2, t0, s11 \n\t"
+        "sub   t0, t0, s11 \n\t"
+        "sub   t1, t1, t2 \n\t"
+        "sltu  t2, t0, a7 \n\t"
+        "sub   t0, t0, a7 \n\t"
+        "sub   t1, t1, t2 \n\t"
+        "sw    t0, 12(a0) \n\t"
+        "lw    t0, 16(a1) \n\t"
+        "srai  t3, t1, 31 \n\t"
+        "add   t0, t0, t1 \n\t"
+        "sltu  t2, t0, t1 \n\t"
+        "add   t1, t2, t3 \n\t"
+        "add   t0, t0, s1 \n\t"
+        "sltu  t2, t0, s1 \n\t"
+        "add   t1, t1, t2 \n\t"
+        "add   t0, t0, s2 \n\t"
+        "sltu  t2, t0, s2 \n\t"
+        "add   t1, t1, t2 \n\t"
+        "sltu  t2, t0, s4 \n\t"
+        "sub   t0, t0, s4 \n\t"
+        "sub   t1, t1, t2 \n\t"
+        "add   t0, t0, s5 \n\t"
+        "sltu  t2, t0, s5 \n\t"
+        "add   t1, t1, t2 \n\t"
+        "add   t0, t0, s9 \n\t"
+        "sltu  t2, t0, s9 \n\t"
+        "add   t1, t1, t2 \n\t"
+        "add   t0, t0, s10 \n\t"
+        "sltu  t2, t0, s10 \n\t"
+        "add   t1, t1, t2 \n\t"
+        "add   t0, t0, s10 \n\t"
+        "sltu  t2, t0, s10 \n\t"
+        "add   t1, t1, t2 \n\t"
+        "add   t0, t0, s11 \n\t"
+        "sltu  t2, t0, s11 \n\t"
+        "add   t1, t1, t2 \n\t"
+        "sltu  t2, t0, a7 \n\t"
+        "sub   t0, t0, a7 \n\t"
+        "sub   t1, t1, t2 \n\t"
+        "sltu  t2, t0, a7 \n\t"
+        "sub   t0, t0, a7 \n\t"
+        "sub   t1, t1, t2 \n\t"
+        "sw    t0, 16(a0) \n\t"
+        "lw    t0, 20(a1) \n\t"
+        "srai  t3, t1, 31 \n\t"
+        "add   t0, t0, t1 \n\t"
+        "sltu  t2, t0, t1 \n\t"
+        "add   t1, t2, t3 \n\t"
+        "add   t0, t0, s2 \n\t"
+        "sltu  t2, t0, s2 \n\t"
+        "add   t1, t1, t2 \n\t"
+        "add   t0, t0, s3 \n\t"
+        "sltu  t2, t0, s3 \n\t"
+        "add   t1, t1, t2 \n\t"
+        "sltu  t2, t0, s5 \n\t"
+        "sub   t0, t0, s5 \n\t"
+        "sub   t1, t1, t2 \n\t"
+        "add   t0, t0, s6 \n\t"
+        "sltu  t2, t0, s6 \n\t"
+        "add   t1, t1, t2 \n\t"
+        "add   t0, t0, s10 \n\t"
+        "sltu  t2, t0, s10 \n\t"
+        "add   t1, t1, t2 \n\t"
+        "add   t0, t0, s11 \n\t"
+        "sltu  t2, t0, s11 \n\t"
+        "add   t1, t1, t2 \n\t"
+        "add   t0, t0, s11 \n\t"
+        "sltu  t2, t0, s11 \n\t"
+        "add   t1, t1, t2 \n\t"
+        "add   t0, t0, a7 \n\t"
+        "sltu  t2, t0, a7 \n\t"
+        "add   t1, t1, t2 \n\t"
+        "sw    t0, 20(a0) \n\t"
+        "lw    t0, 24(a1) \n\t"
+        "srai  t3, t1, 31 \n\t"
+        "add   t0, t0, t1 \n\t"
+        "sltu  t2, t0, t1 \n\t"
+        "add   t1, t2, t3 \n\t"
+        "add   t0, t0, s3 \n\t"
+        "sltu  t2, t0, s3 \n\t"
+        "add   t1, t1, t2 \n\t"
+        "add   t0, t0, s4 \n\t"
+        "sltu  t2, t0, s4 \n\t"
+        "add   t1, t1, t2 \n\t"
+        "sltu  t2, t0, s6 \n\t"
+        "sub   t0, t0, s6 \n\t"
+        "sub   t1, t1, t2 \n\t"
+        "add   t0, t0, s7 \n\t"
+        "sltu  t2, t0, s7 \n\t"
+        "add   t1, t1, t2 \n\t"
+        "add   t0, t0, s11 \n\t"
+        "sltu  t2, t0, s11 \n\t"
+        "add   t1, t1, t2 \n\t"
+        "add   t0, t0, a7 \n\t"
+        "sltu  t2, t0, a7 \n\t"
+        "add   t1, t1, t2 \n\t"
+        "add   t0, t0, a7 \n\t"
+        "sltu  t2, t0, a7 \n\t"
+        "add   t1, t1, t2 \n\t"
+        "sw    t0, 24(a0) \n\t"
+        "lw    t0, 28(a1) \n\t"
+        "srai  t3, t1, 31 \n\t"
+        "add   t0, t0, t1 \n\t"
+        "sltu  t2, t0, t1 \n\t"
+        "add   t1, t2, t3 \n\t"
+        "add   t0, t0, s4 \n\t"
+        "sltu  t2, t0, s4 \n\t"
+        "add   t1, t1, t2 \n\t"
+        "add   t0, t0, s5 \n\t"
+        "sltu  t2, t0, s5 \n\t"
+        "add   t1, t1, t2 \n\t"
+        "sltu  t2, t0, s7 \n\t"
+        "sub   t0, t0, s7 \n\t"
+        "sub   t1, t1, t2 \n\t"
+        "add   t0, t0, s8 \n\t"
+        "sltu  t2, t0, s8 \n\t"
+        "add   t1, t1, t2 \n\t"
+        "add   t0, t0, a7 \n\t"
+        "sltu  t2, t0, a7 \n\t"
+        "add   t1, t1, t2 \n\t"
+        "sw    t0, 28(a0) \n\t"
+        "lw    t0, 32(a1) \n\t"
+        "srai  t3, t1, 31 \n\t"
+        "add   t0, t0, t1 \n\t"
+        "sltu  t2, t0, t1 \n\t"
+        "add   t1, t2, t3 \n\t"
+        "add   t0, t0, s5 \n\t"
+        "sltu  t2, t0, s5 \n\t"
+        "add   t1, t1, t2 \n\t"
+        "add   t0, t0, s6 \n\t"
+        "sltu  t2, t0, s6 \n\t"
+        "add   t1, t1, t2 \n\t"
+        "sltu  t2, t0, s8 \n\t"
+        "sub   t0, t0, s8 \n\t"
+        "sub   t1, t1, t2 \n\t"
+        "add   t0, t0, s9 \n\t"
+        "sltu  t2, t0, s9 \n\t"
+        "add   t1, t1, t2 \n\t"
+        "sw    t0, 32(a0) \n\t"
+        "lw    t0, 36(a1) \n\t"
+        "srai  t3, t1, 31 \n\t"
+        "add   t0, t0, t1 \n\t"
+        "sltu  t2, t0, t1 \n\t"
+        "add   t1, t2, t3 \n\t"
+        "add   t0, t0, s6 \n\t"
+        "sltu  t2, t0, s6 \n\t"
+        "add   t1, t1, t2 \n\t"
+        "add   t0, t0, s7 \n\t"
+        "sltu  t2, t0, s7 \n\t"
+        "add   t1, t1, t2 \n\t"
+        "sltu  t2, t0, s9 \n\t"
+        "sub   t0, t0, s9 \n\t"
+        "sub   t1, t1, t2 \n\t"
+        "add   t0, t0, s10 \n\t"
+        "sltu  t2, t0, s10 \n\t"
+        "add   t1, t1, t2 \n\t"
+        "sw    t0, 36(a0) \n\t"
+        "lw    t0, 40(a1) \n\t"
+        "srai  t3, t1, 31 \n\t"
+        "add   t0, t0, t1 \n\t"
+        "sltu  t2, t0, t1 \n\t"
+        "add   t1, t2, t3 \n\t"
+        "add   t0, t0, s7 \n\t"
+        "sltu  t2, t0, s7 \n\t"
+        "add   t1, t1, t2 \n\t"
+        "add   t0, t0, s8 \n\t"
+        "sltu  t2, t0, s8 \n\t"
+        "add   t1, t1, t2 \n\t"
+        "sltu  t2, t0, s10 \n\t"
+        "sub   t0, t0, s10 \n\t"
+        "sub   t1, t1, t2 \n\t"
+        "add   t0, t0, s11 \n\t"
+        "sltu  t2, t0, s11 \n\t"
+        "add   t1, t1, t2 \n\t"
+        "sw    t0, 40(a0) \n\t"
+        "lw    t0, 44(a1) \n\t"
+        "srai  t3, t1, 31 \n\t"
+        "add   t0, t0, t1 \n\t"
+        "sltu  t2, t0, t1 \n\t"
+        "add   t1, t2, t3 \n\t"
+        "add   t0, t0, s8 \n\t"
+        "sltu  t2, t0, s8 \n\t"
+        "add   t1, t1, t2 \n\t"
+        "add   t0, t0, s9 \n\t"
+        "sltu  t2, t0, s9 \n\t"
+        "add   t1, t1, t2 \n\t"
+        "sltu  t2, t0, s11 \n\t"
+        "sub   t0, t0, s11 \n\t"
+        "sub   t1, t1, t2 \n\t"
+        "add   t0, t0, a7 \n\t"
+        "sltu  t2, t0, a7 \n\t"
+        "add   t1, t1, t2 \n\t"
+        "sw    t0, 44(a0) \n\t"
+        /* Reload R[0..11] into s1..s11, a7 for register-resident Stage 2a + 2b + 3. */
+        "lw    s1, 0(a0) \n\t"
+        "lw    s2, 4(a0) \n\t"
+        "lw    s3, 8(a0) \n\t"
+        "lw    s4, 12(a0) \n\t"
+        "lw    s5, 16(a0) \n\t"
+        "lw    s6, 20(a0) \n\t"
+        "lw    s7, 24(a0) \n\t"
+        "lw    s8, 28(a0) \n\t"
+        "lw    s9, 32(a0) \n\t"
+        "lw    s10, 36(a0) \n\t"
+        "lw    s11, 40(a0) \n\t"
+        "lw    a7, 44(a0) \n\t"
+        /* Stage 2a: fold signed c in [-2, +4] -> top in {-1, 0, +1}. */
+        "add   s1, s1, t1 \n\t"
+        "sltu  t2, s1, t1 \n\t"
+        "srai  t3, t1, 31 \n\t"
+        "add   t4, t2, t3 \n\t"
+        "sub   t0, t4, t1 \n\t"
+        "add   s2, s2, t0 \n\t"
+        "sltu  t2, s2, t0 \n\t"
+        "srai  t3, t0, 31 \n\t"
+        "add   t4, t2, t3 \n\t"
+        "add   s3, s3, t4 \n\t"
+        "sltu  t2, s3, t4 \n\t"
+        "srai  t3, t4, 31 \n\t"
+        "add   t4, t2, t3 \n\t"
+        "add   t0, t4, t1 \n\t"
+        "add   s4, s4, t0 \n\t"
+        "sltu  t2, s4, t0 \n\t"
+        "srai  t3, t0, 31 \n\t"
+        "add   t4, t2, t3 \n\t"
+        "add   t0, t4, t1 \n\t"
+        "add   s5, s5, t0 \n\t"
+        "sltu  t2, s5, t0 \n\t"
+        "srai  t3, t0, 31 \n\t"
+        "add   t4, t2, t3 \n\t"
+        "add   s6, s6, t4 \n\t"
+        "sltu  t2, s6, t4 \n\t"
+        "srai  t3, t4, 31 \n\t"
+        "add   t4, t2, t3 \n\t"
+        "add   s7, s7, t4 \n\t"
+        "sltu  t2, s7, t4 \n\t"
+        "srai  t3, t4, 31 \n\t"
+        "add   t4, t2, t3 \n\t"
+        "add   s8, s8, t4 \n\t"
+        "sltu  t2, s8, t4 \n\t"
+        "srai  t3, t4, 31 \n\t"
+        "add   t4, t2, t3 \n\t"
+        "add   s9, s9, t4 \n\t"
+        "sltu  t2, s9, t4 \n\t"
+        "srai  t3, t4, 31 \n\t"
+        "add   t4, t2, t3 \n\t"
+        "add   s10, s10, t4 \n\t"
+        "sltu  t2, s10, t4 \n\t"
+        "srai  t3, t4, 31 \n\t"
+        "add   t4, t2, t3 \n\t"
+        "add   s11, s11, t4 \n\t"
+        "sltu  t2, s11, t4 \n\t"
+        "srai  t3, t4, 31 \n\t"
+        "add   t4, t2, t3 \n\t"
+        "add   a7, a7, t4 \n\t"
+        "sltu  t2, a7, t4 \n\t"
+        "srai  t3, t4, 31 \n\t"
+        "add   t4, t2, t3 \n\t"
+        "mv    t1, t4 \n\t"
+        /* Stage 2b: fold signed top in {-1, 0, +1} -> guaranteed in [0, 2^384 - 1], top2 == 0. */
+        "add   s1, s1, t1 \n\t"
+        "sltu  t2, s1, t1 \n\t"
+        "srai  t3, t1, 31 \n\t"
+        "add   t4, t2, t3 \n\t"
+        "sub   t0, t4, t1 \n\t"
+        "add   s2, s2, t0 \n\t"
+        "sltu  t2, s2, t0 \n\t"
+        "srai  t3, t0, 31 \n\t"
+        "add   t4, t2, t3 \n\t"
+        "add   s3, s3, t4 \n\t"
+        "sltu  t2, s3, t4 \n\t"
+        "srai  t3, t4, 31 \n\t"
+        "add   t4, t2, t3 \n\t"
+        "add   t0, t4, t1 \n\t"
+        "add   s4, s4, t0 \n\t"
+        "sltu  t2, s4, t0 \n\t"
+        "srai  t3, t0, 31 \n\t"
+        "add   t4, t2, t3 \n\t"
+        "add   t0, t4, t1 \n\t"
+        "add   s5, s5, t0 \n\t"
+        "sltu  t2, s5, t0 \n\t"
+        "srai  t3, t0, 31 \n\t"
+        "add   t4, t2, t3 \n\t"
+        "add   s6, s6, t4 \n\t"
+        "sltu  t2, s6, t4 \n\t"
+        "srai  t3, t4, 31 \n\t"
+        "add   t4, t2, t3 \n\t"
+        "add   s7, s7, t4 \n\t"
+        "sltu  t2, s7, t4 \n\t"
+        "srai  t3, t4, 31 \n\t"
+        "add   t4, t2, t3 \n\t"
+        "add   s8, s8, t4 \n\t"
+        "sltu  t2, s8, t4 \n\t"
+        "srai  t3, t4, 31 \n\t"
+        "add   t4, t2, t3 \n\t"
+        "add   s9, s9, t4 \n\t"
+        "sltu  t2, s9, t4 \n\t"
+        "srai  t3, t4, 31 \n\t"
+        "add   t4, t2, t3 \n\t"
+        "add   s10, s10, t4 \n\t"
+        "sltu  t2, s10, t4 \n\t"
+        "srai  t3, t4, 31 \n\t"
+        "add   t4, t2, t3 \n\t"
+        "add   s11, s11, t4 \n\t"
+        "sltu  t2, s11, t4 \n\t"
+        "srai  t3, t4, 31 \n\t"
+        "add   t4, t2, t3 \n\t"
+        "add   a7, a7, t4 \n\t"
+        /* Stage 3: constant-time conditional subtract p384 (R >= p384 => R += delta mod 2^384). */
+        "and   t0, s6, s7 \n\t"
+        "and   t0, t0, s8 \n\t"
+        "and   t0, t0, s9 \n\t"
+        "and   t0, t0, s10 \n\t"
+        "and   t0, t0, s11 \n\t"
+        "and   t0, t0, a7 \n\t"
+        "not   t0, t0 \n\t"
+        "seqz  t0, t0 \n\t"
+        "not   t2, s1 \n\t"
+        "seqz  t2, t2 \n\t"
+        "or    t3, s2, s3 \n\t"
+        "snez  t3, t3 \n\t"
+        "or    t2, t2, t3 \n\t"
+        "not   t3, s4 \n\t"
+        "seqz  t3, t3 \n\t"
+        "and   t2, t2, t3 \n\t"
+        "not   t3, s5 \n\t"
+        "seqz  t4, t3 \n\t"
+        "xori  t3, t3, 1 \n\t"
+        "seqz  t3, t3 \n\t"
+        "and   t3, t3, t2 \n\t"
+        "or    t3, t3, t4 \n\t"
+        "and   t1, t0, t3 \n\t"
+        "add   s1, s1, t1 \n\t"
+        "sltu  t4, s1, t1 \n\t"
+        "sub   t0, t4, t1 \n\t"
+        "add   s2, s2, t0 \n\t"
+        "sltu  t2, s2, t0 \n\t"
+        "srai  t3, t0, 31 \n\t"
+        "add   t4, t2, t3 \n\t"
+        "add   s3, s3, t4 \n\t"
+        "sltu  t2, s3, t4 \n\t"
+        "srai  t3, t4, 31 \n\t"
+        "add   t4, t2, t3 \n\t"
+        "add   t0, t4, t1 \n\t"
+        "add   s4, s4, t0 \n\t"
+        "sltu  t2, s4, t0 \n\t"
+        "srai  t3, t0, 31 \n\t"
+        "add   t4, t2, t3 \n\t"
+        "add   t0, t4, t1 \n\t"
+        "add   s5, s5, t0 \n\t"
+        "sltu  t2, s5, t0 \n\t"
+        "srai  t3, t0, 31 \n\t"
+        "add   t4, t2, t3 \n\t"
+        "add   s6, s6, t4 \n\t"
+        "sltu  t4, s6, t4 \n\t"
+        "add   s7, s7, t4 \n\t"
+        "sltu  t4, s7, t4 \n\t"
+        "add   s8, s8, t4 \n\t"
+        "sltu  t4, s8, t4 \n\t"
+        "add   s9, s9, t4 \n\t"
+        "sltu  t4, s9, t4 \n\t"
+        "add   s10, s10, t4 \n\t"
+        "sltu  t4, s10, t4 \n\t"
+        "add   s11, s11, t4 \n\t"
+        "sltu  t4, s11, t4 \n\t"
+        "add   a7, a7, t4 \n\t"
+        "sw    s1, 0(a0) \n\t"
+        "sw    s2, 4(a0) \n\t"
+        "sw    s3, 8(a0) \n\t"
+        "sw    s4, 12(a0) \n\t"
+        "sw    s5, 16(a0) \n\t"
+        "sw    s6, 20(a0) \n\t"
+        "sw    s7, 24(a0) \n\t"
+        "sw    s8, 28(a0) \n\t"
+        "sw    s9, 32(a0) \n\t"
+        "sw    s10, 36(a0) \n\t"
+        "sw    s11, 40(a0) \n\t"
+        "sw    a7, 44(a0) \n\t"
+        : "+r" (a0), "+r" (a1)
+        :
+        : "a7", "t0", "t1", "t2", "t3", "t4",
+          "s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8", "s9", "s10", "s11",
+          "memory"
+    );
+}
+#define asm_mmod_fast_secp384r1 1
+#endif /* uECC_SUPPORTS_secp384r1 && uECC_WEIER_ASM_MMOD && uECC_ASM_384_OPT */
 
 /* ============================================================================
    Constant-time comb table selection (when uECC_COMB_SELECT_FAST >= 2)
@@ -1415,12 +2089,1051 @@ static void ct_select_comb_point(uECC_word_t *out,
    ============================================================================ */
 
 #if uECC_USE_MONT_REDC
+#if uECC_ASM_384_OPT
+#define uECC_RV32_MONT_NEED_8 (uECC_SUPPORTS_256 || uECC_ENABLE_VLI_API)
+#define uECC_RV32_MONT_NEED_12 (uECC_SUPPORTS_384 || uECC_ENABLE_VLI_API)
+#define uECC_RV32_MONT_NEED_GENERIC \
+    (uECC_SUPPORTS_160 || uECC_SUPPORTS_192 || uECC_SUPPORTS_224 || uECC_ENABLE_VLI_API)
+
+#if uECC_RV32_MONT_NEED_8
+/* Zero-stack register-resident 8-word (256-bit) CIOS Montgomery multiply on RV32IM. */
+uECC_MAYBE_UNUSED uECC_NOINLINE
+static void rv32_mont_mult_8(uECC_word_t *result,
+                             const uECC_word_t *left,
+                             const uECC_word_t *right,
+                             const uECC_word_t *mod,
+                             uint32_t m0inv) {
+    register uECC_word_t *a0 __asm__("a0") = result;
+    register const uECC_word_t *a1 __asm__("a1") = left;
+    register const uECC_word_t *a2 __asm__("a2") = right;
+    register const uECC_word_t *a3 __asm__("a3") = mod;
+    register uint32_t a4 __asm__("a4") = m0inv;
+    __asm__ volatile (
+        "li    s1, 0 \n\t" "li s2, 0 \n\t" "li s3, 0 \n\t" "li s4, 0 \n\t"
+        "li    s5, 0 \n\t" "li s6, 0 \n\t" "li s7, 0 \n\t" "li s8, 0 \n\t"
+        "li    s9, 0 \n\t"
+        "li    t6, 8 \n\t"
+        "1: \n\t"
+        "lw    t0, 0(a1) \n\t"
+        "addi  a1, a1, 4 \n\t"
+        "li    t1, 0 \n\t"
+        "lw    t5, 0(a2) \n\t"
+        "mul   t2, t0, t5 \n\t"
+        "mulhu t3, t0, t5 \n\t"
+        "add   t2, t2, t1 \n\t"
+        "sltu  t4, t2, t1 \n\t"
+        "add   t3, t3, t4 \n\t"
+        "add   s1, s1, t2 \n\t"
+        "sltu  t4, s1, t2 \n\t"
+        "add   t1, t3, t4 \n\t"
+        "lw    t5, 4(a2) \n\t"
+        "mul   t2, t0, t5 \n\t"
+        "mulhu t3, t0, t5 \n\t"
+        "add   t2, t2, t1 \n\t"
+        "sltu  t4, t2, t1 \n\t"
+        "add   t3, t3, t4 \n\t"
+        "add   s2, s2, t2 \n\t"
+        "sltu  t4, s2, t2 \n\t"
+        "add   t1, t3, t4 \n\t"
+        "lw    t5, 8(a2) \n\t"
+        "mul   t2, t0, t5 \n\t"
+        "mulhu t3, t0, t5 \n\t"
+        "add   t2, t2, t1 \n\t"
+        "sltu  t4, t2, t1 \n\t"
+        "add   t3, t3, t4 \n\t"
+        "add   s3, s3, t2 \n\t"
+        "sltu  t4, s3, t2 \n\t"
+        "add   t1, t3, t4 \n\t"
+        "lw    t5, 12(a2) \n\t"
+        "mul   t2, t0, t5 \n\t"
+        "mulhu t3, t0, t5 \n\t"
+        "add   t2, t2, t1 \n\t"
+        "sltu  t4, t2, t1 \n\t"
+        "add   t3, t3, t4 \n\t"
+        "add   s4, s4, t2 \n\t"
+        "sltu  t4, s4, t2 \n\t"
+        "add   t1, t3, t4 \n\t"
+        "lw    t5, 16(a2) \n\t"
+        "mul   t2, t0, t5 \n\t"
+        "mulhu t3, t0, t5 \n\t"
+        "add   t2, t2, t1 \n\t"
+        "sltu  t4, t2, t1 \n\t"
+        "add   t3, t3, t4 \n\t"
+        "add   s5, s5, t2 \n\t"
+        "sltu  t4, s5, t2 \n\t"
+        "add   t1, t3, t4 \n\t"
+        "lw    t5, 20(a2) \n\t"
+        "mul   t2, t0, t5 \n\t"
+        "mulhu t3, t0, t5 \n\t"
+        "add   t2, t2, t1 \n\t"
+        "sltu  t4, t2, t1 \n\t"
+        "add   t3, t3, t4 \n\t"
+        "add   s6, s6, t2 \n\t"
+        "sltu  t4, s6, t2 \n\t"
+        "add   t1, t3, t4 \n\t"
+        "lw    t5, 24(a2) \n\t"
+        "mul   t2, t0, t5 \n\t"
+        "mulhu t3, t0, t5 \n\t"
+        "add   t2, t2, t1 \n\t"
+        "sltu  t4, t2, t1 \n\t"
+        "add   t3, t3, t4 \n\t"
+        "add   s7, s7, t2 \n\t"
+        "sltu  t4, s7, t2 \n\t"
+        "add   t1, t3, t4 \n\t"
+        "lw    t5, 28(a2) \n\t"
+        "mul   t2, t0, t5 \n\t"
+        "mulhu t3, t0, t5 \n\t"
+        "add   t2, t2, t1 \n\t"
+        "sltu  t4, t2, t1 \n\t"
+        "add   t3, t3, t4 \n\t"
+        "add   s8, s8, t2 \n\t"
+        "sltu  t4, s8, t2 \n\t"
+        "add   t1, t3, t4 \n\t"
+        "add   s9, s9, t1 \n\t"
+        "sltu  s10, s9, t1 \n\t"
+        "mul   t0, s1, a4 \n\t"
+        "lw    t5, 0(a3) \n\t"
+        "mul   t2, t0, t5 \n\t"
+        "mulhu t3, t0, t5 \n\t"
+        "add   t2, t2, s1 \n\t"
+        "sltu  t4, t2, s1 \n\t"
+        "add   t1, t3, t4 \n\t"
+        "lw    t5, 4(a3) \n\t"
+        "mul   t2, t0, t5 \n\t"
+        "mulhu t3, t0, t5 \n\t"
+        "add   t2, t2, t1 \n\t"
+        "sltu  t4, t2, t1 \n\t"
+        "add   t3, t3, t4 \n\t"
+        "add   s1, s2, t2 \n\t"
+        "sltu  t4, s1, t2 \n\t"
+        "add   t1, t3, t4 \n\t"
+        "lw    t5, 8(a3) \n\t"
+        "mul   t2, t0, t5 \n\t"
+        "mulhu t3, t0, t5 \n\t"
+        "add   t2, t2, t1 \n\t"
+        "sltu  t4, t2, t1 \n\t"
+        "add   t3, t3, t4 \n\t"
+        "add   s2, s3, t2 \n\t"
+        "sltu  t4, s2, t2 \n\t"
+        "add   t1, t3, t4 \n\t"
+        "lw    t5, 12(a3) \n\t"
+        "mul   t2, t0, t5 \n\t"
+        "mulhu t3, t0, t5 \n\t"
+        "add   t2, t2, t1 \n\t"
+        "sltu  t4, t2, t1 \n\t"
+        "add   t3, t3, t4 \n\t"
+        "add   s3, s4, t2 \n\t"
+        "sltu  t4, s3, t2 \n\t"
+        "add   t1, t3, t4 \n\t"
+        "lw    t5, 16(a3) \n\t"
+        "mul   t2, t0, t5 \n\t"
+        "mulhu t3, t0, t5 \n\t"
+        "add   t2, t2, t1 \n\t"
+        "sltu  t4, t2, t1 \n\t"
+        "add   t3, t3, t4 \n\t"
+        "add   s4, s5, t2 \n\t"
+        "sltu  t4, s4, t2 \n\t"
+        "add   t1, t3, t4 \n\t"
+        "lw    t5, 20(a3) \n\t"
+        "mul   t2, t0, t5 \n\t"
+        "mulhu t3, t0, t5 \n\t"
+        "add   t2, t2, t1 \n\t"
+        "sltu  t4, t2, t1 \n\t"
+        "add   t3, t3, t4 \n\t"
+        "add   s5, s6, t2 \n\t"
+        "sltu  t4, s5, t2 \n\t"
+        "add   t1, t3, t4 \n\t"
+        "lw    t5, 24(a3) \n\t"
+        "mul   t2, t0, t5 \n\t"
+        "mulhu t3, t0, t5 \n\t"
+        "add   t2, t2, t1 \n\t"
+        "sltu  t4, t2, t1 \n\t"
+        "add   t3, t3, t4 \n\t"
+        "add   s6, s7, t2 \n\t"
+        "sltu  t4, s6, t2 \n\t"
+        "add   t1, t3, t4 \n\t"
+        "lw    t5, 28(a3) \n\t"
+        "mul   t2, t0, t5 \n\t"
+        "mulhu t3, t0, t5 \n\t"
+        "add   t2, t2, t1 \n\t"
+        "sltu  t4, t2, t1 \n\t"
+        "add   t3, t3, t4 \n\t"
+        "add   s7, s8, t2 \n\t"
+        "sltu  t4, s7, t2 \n\t"
+        "add   t1, t3, t4 \n\t"
+        "add   s8, s9, t1 \n\t"
+        "sltu  t4, s8, t1 \n\t"
+        "add   s9, s10, t4 \n\t"
+        "addi  t6, t6, -1 \n\t"
+        "bnez  t6, 1b \n\t"
+        "lw    t5, 0(a3) \n\t"
+        "sltu  t0, s1, t5 \n\t"
+        "lw    t5, 4(a3) \n\t"
+        "sltu  t3, s2, t5 \n\t"
+        "sub   t4, s2, t5 \n\t"
+        "sltu  t4, t4, t0 \n\t"
+        "or    t0, t3, t4 \n\t"
+        "lw    t5, 8(a3) \n\t"
+        "sltu  t3, s3, t5 \n\t"
+        "sub   t4, s3, t5 \n\t"
+        "sltu  t4, t4, t0 \n\t"
+        "or    t0, t3, t4 \n\t"
+        "lw    t5, 12(a3) \n\t"
+        "sltu  t3, s4, t5 \n\t"
+        "sub   t4, s4, t5 \n\t"
+        "sltu  t4, t4, t0 \n\t"
+        "or    t0, t3, t4 \n\t"
+        "lw    t5, 16(a3) \n\t"
+        "sltu  t3, s5, t5 \n\t"
+        "sub   t4, s5, t5 \n\t"
+        "sltu  t4, t4, t0 \n\t"
+        "or    t0, t3, t4 \n\t"
+        "lw    t5, 20(a3) \n\t"
+        "sltu  t3, s6, t5 \n\t"
+        "sub   t4, s6, t5 \n\t"
+        "sltu  t4, t4, t0 \n\t"
+        "or    t0, t3, t4 \n\t"
+        "lw    t5, 24(a3) \n\t"
+        "sltu  t3, s7, t5 \n\t"
+        "sub   t4, s7, t5 \n\t"
+        "sltu  t4, t4, t0 \n\t"
+        "or    t0, t3, t4 \n\t"
+        "lw    t5, 28(a3) \n\t"
+        "sltu  t3, s8, t5 \n\t"
+        "sub   t4, s8, t5 \n\t"
+        "sltu  t4, t4, t0 \n\t"
+        "or    t0, t3, t4 \n\t"
+        "xori  t0, t0, 1 \n\t" "or t0, t0, s9 \n\t" "sub t2, zero, t0 \n\t"
+        "lw    t5, 0(a3) \n\t" "and t5, t5, t2 \n\t" "sltu t0, s1, t5 \n\t" "sub s1, s1, t5 \n\t" "sw s1, 0(a0) \n\t"
+        "lw    t5, 4(a3) \n\t" "and t5, t5, t2 \n\t"
+        "sltu  t3, s2, t5 \n\t" "sub s2, s2, t5 \n\t"
+        "sltu  t4, s2, t0 \n\t" "sub s2, s2, t0 \n\t"
+        "or    t0, t3, t4 \n\t" "sw s2, 4(a0) \n\t"
+        "lw    t5, 8(a3) \n\t" "and t5, t5, t2 \n\t"
+        "sltu  t3, s3, t5 \n\t" "sub s3, s3, t5 \n\t"
+        "sltu  t4, s3, t0 \n\t" "sub s3, s3, t0 \n\t"
+        "or    t0, t3, t4 \n\t" "sw s3, 8(a0) \n\t"
+        "lw    t5, 12(a3) \n\t" "and t5, t5, t2 \n\t"
+        "sltu  t3, s4, t5 \n\t" "sub s4, s4, t5 \n\t"
+        "sltu  t4, s4, t0 \n\t" "sub s4, s4, t0 \n\t"
+        "or    t0, t3, t4 \n\t" "sw s4, 12(a0) \n\t"
+        "lw    t5, 16(a3) \n\t" "and t5, t5, t2 \n\t"
+        "sltu  t3, s5, t5 \n\t" "sub s5, s5, t5 \n\t"
+        "sltu  t4, s5, t0 \n\t" "sub s5, s5, t0 \n\t"
+        "or    t0, t3, t4 \n\t" "sw s5, 16(a0) \n\t"
+        "lw    t5, 20(a3) \n\t" "and t5, t5, t2 \n\t"
+        "sltu  t3, s6, t5 \n\t" "sub s6, s6, t5 \n\t"
+        "sltu  t4, s6, t0 \n\t" "sub s6, s6, t0 \n\t"
+        "or    t0, t3, t4 \n\t" "sw s6, 20(a0) \n\t"
+        "lw    t5, 24(a3) \n\t" "and t5, t5, t2 \n\t"
+        "sltu  t3, s7, t5 \n\t" "sub s7, s7, t5 \n\t"
+        "sltu  t4, s7, t0 \n\t" "sub s7, s7, t0 \n\t"
+        "or    t0, t3, t4 \n\t" "sw s7, 24(a0) \n\t"
+        "lw    t5, 28(a3) \n\t" "and t5, t5, t2 \n\t"
+        "sub   s8, s8, t5 \n\t" "sub s8, s8, t0 \n\t"
+        "sw    s8, 28(a0) \n\t"
+        : "+r" (a0), "+r" (a1), "+r" (a2), "+r" (a3), "+r" (a4)
+        :
+        : "t0", "t1", "t2", "t3", "t4", "t5", "t6",
+          "s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8", "s9", "s10",
+          "memory"
+    );
+}
+
+/* Zero-stack register-resident 8-word (256-bit) Montgomery reduction on RV32IM. */
+uECC_MAYBE_UNUSED uECC_NOINLINE
+static void rv32_mont_redc_8(uECC_word_t *result,
+                             uECC_word_t *product,
+                             const uECC_word_t *mod,
+                             uint32_t m0inv) {
+    register uECC_word_t *a0 __asm__("a0") = result;
+    register uECC_word_t *a1 __asm__("a1") = product;
+    register const uECC_word_t *a2 __asm__("a2") = mod;
+    register uint32_t a3 __asm__("a3") = m0inv;
+    __asm__ volatile (
+        "mv    a4, a3 \n\t"
+        "mv    a3, a2 \n\t"
+        "lw    s1, 0(a1) \n\t"  "lw s2, 4(a1) \n\t"  "lw s3, 8(a1) \n\t"  "lw s4, 12(a1) \n\t"
+        "lw    s5, 16(a1) \n\t" "lw s6, 20(a1) \n\t" "lw s7, 24(a1) \n\t" "lw s8, 28(a1) \n\t"
+        "li    s9, 0 \n\t"
+        "addi  a5, a1, 32 \n\t"
+        "li    t6, 8 \n\t"
+        "1: \n\t"
+        "mul   t0, s1, a4 \n\t"
+        "lw    t5, 0(a3) \n\t"
+        "mul   t2, t0, t5 \n\t"
+        "mulhu t3, t0, t5 \n\t"
+        "add   t2, t2, s1 \n\t"
+        "sltu  t4, t2, s1 \n\t"
+        "add   t1, t3, t4 \n\t"
+        "lw    t5, 4(a3) \n\t"
+        "mul   t2, t0, t5 \n\t"
+        "mulhu t3, t0, t5 \n\t"
+        "add   t2, t2, t1 \n\t"
+        "sltu  t4, t2, t1 \n\t"
+        "add   t3, t3, t4 \n\t"
+        "add   s1, s2, t2 \n\t"
+        "sltu  t4, s1, t2 \n\t"
+        "add   t1, t3, t4 \n\t"
+        "lw    t5, 8(a3) \n\t"
+        "mul   t2, t0, t5 \n\t"
+        "mulhu t3, t0, t5 \n\t"
+        "add   t2, t2, t1 \n\t"
+        "sltu  t4, t2, t1 \n\t"
+        "add   t3, t3, t4 \n\t"
+        "add   s2, s3, t2 \n\t"
+        "sltu  t4, s2, t2 \n\t"
+        "add   t1, t3, t4 \n\t"
+        "lw    t5, 12(a3) \n\t"
+        "mul   t2, t0, t5 \n\t"
+        "mulhu t3, t0, t5 \n\t"
+        "add   t2, t2, t1 \n\t"
+        "sltu  t4, t2, t1 \n\t"
+        "add   t3, t3, t4 \n\t"
+        "add   s3, s4, t2 \n\t"
+        "sltu  t4, s3, t2 \n\t"
+        "add   t1, t3, t4 \n\t"
+        "lw    t5, 16(a3) \n\t"
+        "mul   t2, t0, t5 \n\t"
+        "mulhu t3, t0, t5 \n\t"
+        "add   t2, t2, t1 \n\t"
+        "sltu  t4, t2, t1 \n\t"
+        "add   t3, t3, t4 \n\t"
+        "add   s4, s5, t2 \n\t"
+        "sltu  t4, s4, t2 \n\t"
+        "add   t1, t3, t4 \n\t"
+        "lw    t5, 20(a3) \n\t"
+        "mul   t2, t0, t5 \n\t"
+        "mulhu t3, t0, t5 \n\t"
+        "add   t2, t2, t1 \n\t"
+        "sltu  t4, t2, t1 \n\t"
+        "add   t3, t3, t4 \n\t"
+        "add   s5, s6, t2 \n\t"
+        "sltu  t4, s5, t2 \n\t"
+        "add   t1, t3, t4 \n\t"
+        "lw    t5, 24(a3) \n\t"
+        "mul   t2, t0, t5 \n\t"
+        "mulhu t3, t0, t5 \n\t"
+        "add   t2, t2, t1 \n\t"
+        "sltu  t4, t2, t1 \n\t"
+        "add   t3, t3, t4 \n\t"
+        "add   s6, s7, t2 \n\t"
+        "sltu  t4, s6, t2 \n\t"
+        "add   t1, t3, t4 \n\t"
+        "lw    t5, 28(a3) \n\t"
+        "mul   t2, t0, t5 \n\t"
+        "mulhu t3, t0, t5 \n\t"
+        "add   t2, t2, t1 \n\t"
+        "sltu  t4, t2, t1 \n\t"
+        "add   t3, t3, t4 \n\t"
+        "add   s7, s8, t2 \n\t"
+        "sltu  t4, s7, t2 \n\t"
+        "add   t1, t3, t4 \n\t"
+        "lw    t5, 0(a5) \n\t"
+        "addi  a5, a5, 4 \n\t"
+        "add   s8, t5, t1 \n\t"
+        "sltu  t4, s8, t1 \n\t"
+        "add   s8, s8, s9 \n\t"
+        "sltu  s9, s8, s9 \n\t"
+        "add   s9, s9, t4 \n\t"
+        "addi  t6, t6, -1 \n\t"
+        "bnez  t6, 1b \n\t"
+        "lw    t5, 0(a3) \n\t"
+        "sltu  t0, s1, t5 \n\t"
+        "lw    t5, 4(a3) \n\t"
+        "sltu  t3, s2, t5 \n\t"
+        "sub   t4, s2, t5 \n\t"
+        "sltu  t4, t4, t0 \n\t"
+        "or    t0, t3, t4 \n\t"
+        "lw    t5, 8(a3) \n\t"
+        "sltu  t3, s3, t5 \n\t"
+        "sub   t4, s3, t5 \n\t"
+        "sltu  t4, t4, t0 \n\t"
+        "or    t0, t3, t4 \n\t"
+        "lw    t5, 12(a3) \n\t"
+        "sltu  t3, s4, t5 \n\t"
+        "sub   t4, s4, t5 \n\t"
+        "sltu  t4, t4, t0 \n\t"
+        "or    t0, t3, t4 \n\t"
+        "lw    t5, 16(a3) \n\t"
+        "sltu  t3, s5, t5 \n\t"
+        "sub   t4, s5, t5 \n\t"
+        "sltu  t4, t4, t0 \n\t"
+        "or    t0, t3, t4 \n\t"
+        "lw    t5, 20(a3) \n\t"
+        "sltu  t3, s6, t5 \n\t"
+        "sub   t4, s6, t5 \n\t"
+        "sltu  t4, t4, t0 \n\t"
+        "or    t0, t3, t4 \n\t"
+        "lw    t5, 24(a3) \n\t"
+        "sltu  t3, s7, t5 \n\t"
+        "sub   t4, s7, t5 \n\t"
+        "sltu  t4, t4, t0 \n\t"
+        "or    t0, t3, t4 \n\t"
+        "lw    t5, 28(a3) \n\t"
+        "sltu  t3, s8, t5 \n\t"
+        "sub   t4, s8, t5 \n\t"
+        "sltu  t4, t4, t0 \n\t"
+        "or    t0, t3, t4 \n\t"
+        "xori  t0, t0, 1 \n\t" "or t0, t0, s9 \n\t" "sub t2, zero, t0 \n\t"
+        "lw    t5, 0(a3) \n\t" "and t5, t5, t2 \n\t" "sltu t0, s1, t5 \n\t" "sub s1, s1, t5 \n\t" "sw s1, 0(a0) \n\t"
+        "lw    t5, 4(a3) \n\t" "and t5, t5, t2 \n\t"
+        "sltu  t3, s2, t5 \n\t" "sub s2, s2, t5 \n\t"
+        "sltu  t4, s2, t0 \n\t" "sub s2, s2, t0 \n\t"
+        "or    t0, t3, t4 \n\t" "sw s2, 4(a0) \n\t"
+        "lw    t5, 8(a3) \n\t" "and t5, t5, t2 \n\t"
+        "sltu  t3, s3, t5 \n\t" "sub s3, s3, t5 \n\t"
+        "sltu  t4, s3, t0 \n\t" "sub s3, s3, t0 \n\t"
+        "or    t0, t3, t4 \n\t" "sw s3, 8(a0) \n\t"
+        "lw    t5, 12(a3) \n\t" "and t5, t5, t2 \n\t"
+        "sltu  t3, s4, t5 \n\t" "sub s4, s4, t5 \n\t"
+        "sltu  t4, s4, t0 \n\t" "sub s4, s4, t0 \n\t"
+        "or    t0, t3, t4 \n\t" "sw s4, 12(a0) \n\t"
+        "lw    t5, 16(a3) \n\t" "and t5, t5, t2 \n\t"
+        "sltu  t3, s5, t5 \n\t" "sub s5, s5, t5 \n\t"
+        "sltu  t4, s5, t0 \n\t" "sub s5, s5, t0 \n\t"
+        "or    t0, t3, t4 \n\t" "sw s5, 16(a0) \n\t"
+        "lw    t5, 20(a3) \n\t" "and t5, t5, t2 \n\t"
+        "sltu  t3, s6, t5 \n\t" "sub s6, s6, t5 \n\t"
+        "sltu  t4, s6, t0 \n\t" "sub s6, s6, t0 \n\t"
+        "or    t0, t3, t4 \n\t" "sw s6, 20(a0) \n\t"
+        "lw    t5, 24(a3) \n\t" "and t5, t5, t2 \n\t"
+        "sltu  t3, s7, t5 \n\t" "sub s7, s7, t5 \n\t"
+        "sltu  t4, s7, t0 \n\t" "sub s7, s7, t0 \n\t"
+        "or    t0, t3, t4 \n\t" "sw s7, 24(a0) \n\t"
+        "lw    t5, 28(a3) \n\t" "and t5, t5, t2 \n\t"
+        "sub   s8, s8, t5 \n\t" "sub s8, s8, t0 \n\t"
+        "sw    s8, 28(a0) \n\t"
+        : "+r" (a0), "+r" (a1), "+r" (a2), "+r" (a3)
+        :
+        : "a4", "a5",
+          "t0", "t1", "t2", "t3", "t4", "t5", "t6",
+          "s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8", "s9",
+          "memory"
+    );
+}
+#endif /* uECC_RV32_MONT_NEED_8 */
+
+#if uECC_RV32_MONT_NEED_12
+/* Zero-stack register-resident 12-word (384-bit) CIOS Montgomery multiply on RV32IM.
+   Holds all 12 accumulator words in s1..s11, a7 (plus a6=acc[12], a5=top). */
+uECC_MAYBE_UNUSED uECC_NOINLINE
+static void rv32_mont_mult_12(uECC_word_t *result,
+                              const uECC_word_t *left,
+                              const uECC_word_t *right,
+                              const uECC_word_t *mod,
+                              uint32_t m0inv) {
+    register uECC_word_t *a0 __asm__("a0") = result;
+    register const uECC_word_t *a1 __asm__("a1") = left;
+    register const uECC_word_t *a2 __asm__("a2") = right;
+    register const uECC_word_t *a3 __asm__("a3") = mod;
+    register uint32_t a4 __asm__("a4") = m0inv;
+    __asm__ volatile (
+        "li    s1, 0 \n\t" "li s2, 0 \n\t" "li s3, 0 \n\t" "li s4, 0 \n\t"
+        "li    s5, 0 \n\t" "li s6, 0 \n\t" "li s7, 0 \n\t" "li s8, 0 \n\t"
+        "li    s9, 0 \n\t" "li s10, 0 \n\t" "li s11, 0 \n\t" "li a7, 0 \n\t"
+        "li    a6, 0 \n\t"
+        "li    t6, 12 \n\t"
+        "1: \n\t"
+        "lw    t0, 0(a1) \n\t"
+        "addi  a1, a1, 4 \n\t"
+        "li    t1, 0 \n\t"
+        "lw    t5, 0(a2) \n\t"
+        "mul   t2, t0, t5 \n\t"
+        "mulhu t3, t0, t5 \n\t"
+        "add   t2, t2, t1 \n\t"
+        "sltu  t4, t2, t1 \n\t"
+        "add   t3, t3, t4 \n\t"
+        "add   s1, s1, t2 \n\t"
+        "sltu  t4, s1, t2 \n\t"
+        "add   t1, t3, t4 \n\t"
+        "lw    t5, 4(a2) \n\t"
+        "mul   t2, t0, t5 \n\t"
+        "mulhu t3, t0, t5 \n\t"
+        "add   t2, t2, t1 \n\t"
+        "sltu  t4, t2, t1 \n\t"
+        "add   t3, t3, t4 \n\t"
+        "add   s2, s2, t2 \n\t"
+        "sltu  t4, s2, t2 \n\t"
+        "add   t1, t3, t4 \n\t"
+        "lw    t5, 8(a2) \n\t"
+        "mul   t2, t0, t5 \n\t"
+        "mulhu t3, t0, t5 \n\t"
+        "add   t2, t2, t1 \n\t"
+        "sltu  t4, t2, t1 \n\t"
+        "add   t3, t3, t4 \n\t"
+        "add   s3, s3, t2 \n\t"
+        "sltu  t4, s3, t2 \n\t"
+        "add   t1, t3, t4 \n\t"
+        "lw    t5, 12(a2) \n\t"
+        "mul   t2, t0, t5 \n\t"
+        "mulhu t3, t0, t5 \n\t"
+        "add   t2, t2, t1 \n\t"
+        "sltu  t4, t2, t1 \n\t"
+        "add   t3, t3, t4 \n\t"
+        "add   s4, s4, t2 \n\t"
+        "sltu  t4, s4, t2 \n\t"
+        "add   t1, t3, t4 \n\t"
+        "lw    t5, 16(a2) \n\t"
+        "mul   t2, t0, t5 \n\t"
+        "mulhu t3, t0, t5 \n\t"
+        "add   t2, t2, t1 \n\t"
+        "sltu  t4, t2, t1 \n\t"
+        "add   t3, t3, t4 \n\t"
+        "add   s5, s5, t2 \n\t"
+        "sltu  t4, s5, t2 \n\t"
+        "add   t1, t3, t4 \n\t"
+        "lw    t5, 20(a2) \n\t"
+        "mul   t2, t0, t5 \n\t"
+        "mulhu t3, t0, t5 \n\t"
+        "add   t2, t2, t1 \n\t"
+        "sltu  t4, t2, t1 \n\t"
+        "add   t3, t3, t4 \n\t"
+        "add   s6, s6, t2 \n\t"
+        "sltu  t4, s6, t2 \n\t"
+        "add   t1, t3, t4 \n\t"
+        "lw    t5, 24(a2) \n\t"
+        "mul   t2, t0, t5 \n\t"
+        "mulhu t3, t0, t5 \n\t"
+        "add   t2, t2, t1 \n\t"
+        "sltu  t4, t2, t1 \n\t"
+        "add   t3, t3, t4 \n\t"
+        "add   s7, s7, t2 \n\t"
+        "sltu  t4, s7, t2 \n\t"
+        "add   t1, t3, t4 \n\t"
+        "lw    t5, 28(a2) \n\t"
+        "mul   t2, t0, t5 \n\t"
+        "mulhu t3, t0, t5 \n\t"
+        "add   t2, t2, t1 \n\t"
+        "sltu  t4, t2, t1 \n\t"
+        "add   t3, t3, t4 \n\t"
+        "add   s8, s8, t2 \n\t"
+        "sltu  t4, s8, t2 \n\t"
+        "add   t1, t3, t4 \n\t"
+        "lw    t5, 32(a2) \n\t"
+        "mul   t2, t0, t5 \n\t"
+        "mulhu t3, t0, t5 \n\t"
+        "add   t2, t2, t1 \n\t"
+        "sltu  t4, t2, t1 \n\t"
+        "add   t3, t3, t4 \n\t"
+        "add   s9, s9, t2 \n\t"
+        "sltu  t4, s9, t2 \n\t"
+        "add   t1, t3, t4 \n\t"
+        "lw    t5, 36(a2) \n\t"
+        "mul   t2, t0, t5 \n\t"
+        "mulhu t3, t0, t5 \n\t"
+        "add   t2, t2, t1 \n\t"
+        "sltu  t4, t2, t1 \n\t"
+        "add   t3, t3, t4 \n\t"
+        "add   s10, s10, t2 \n\t"
+        "sltu  t4, s10, t2 \n\t"
+        "add   t1, t3, t4 \n\t"
+        "lw    t5, 40(a2) \n\t"
+        "mul   t2, t0, t5 \n\t"
+        "mulhu t3, t0, t5 \n\t"
+        "add   t2, t2, t1 \n\t"
+        "sltu  t4, t2, t1 \n\t"
+        "add   t3, t3, t4 \n\t"
+        "add   s11, s11, t2 \n\t"
+        "sltu  t4, s11, t2 \n\t"
+        "add   t1, t3, t4 \n\t"
+        "lw    t5, 44(a2) \n\t"
+        "mul   t2, t0, t5 \n\t"
+        "mulhu t3, t0, t5 \n\t"
+        "add   t2, t2, t1 \n\t"
+        "sltu  t4, t2, t1 \n\t"
+        "add   t3, t3, t4 \n\t"
+        "add   a7, a7, t2 \n\t"
+        "sltu  t4, a7, t2 \n\t"
+        "add   t1, t3, t4 \n\t"
+        "add   a6, a6, t1 \n\t"
+        "sltu  a5, a6, t1 \n\t"
+        "mul   t0, s1, a4 \n\t"
+        "lw    t5, 0(a3) \n\t"
+        "mul   t2, t0, t5 \n\t"
+        "mulhu t3, t0, t5 \n\t"
+        "add   t2, t2, s1 \n\t"
+        "sltu  t4, t2, s1 \n\t"
+        "add   t1, t3, t4 \n\t"
+        "lw    t5, 4(a3) \n\t"
+        "mul   t2, t0, t5 \n\t"
+        "mulhu t3, t0, t5 \n\t"
+        "add   t2, t2, t1 \n\t"
+        "sltu  t4, t2, t1 \n\t"
+        "add   t3, t3, t4 \n\t"
+        "add   s1, s2, t2 \n\t"
+        "sltu  t4, s1, t2 \n\t"
+        "add   t1, t3, t4 \n\t"
+        "lw    t5, 8(a3) \n\t"
+        "mul   t2, t0, t5 \n\t"
+        "mulhu t3, t0, t5 \n\t"
+        "add   t2, t2, t1 \n\t"
+        "sltu  t4, t2, t1 \n\t"
+        "add   t3, t3, t4 \n\t"
+        "add   s2, s3, t2 \n\t"
+        "sltu  t4, s2, t2 \n\t"
+        "add   t1, t3, t4 \n\t"
+        "lw    t5, 12(a3) \n\t"
+        "mul   t2, t0, t5 \n\t"
+        "mulhu t3, t0, t5 \n\t"
+        "add   t2, t2, t1 \n\t"
+        "sltu  t4, t2, t1 \n\t"
+        "add   t3, t3, t4 \n\t"
+        "add   s3, s4, t2 \n\t"
+        "sltu  t4, s3, t2 \n\t"
+        "add   t1, t3, t4 \n\t"
+        "lw    t5, 16(a3) \n\t"
+        "mul   t2, t0, t5 \n\t"
+        "mulhu t3, t0, t5 \n\t"
+        "add   t2, t2, t1 \n\t"
+        "sltu  t4, t2, t1 \n\t"
+        "add   t3, t3, t4 \n\t"
+        "add   s4, s5, t2 \n\t"
+        "sltu  t4, s4, t2 \n\t"
+        "add   t1, t3, t4 \n\t"
+        "lw    t5, 20(a3) \n\t"
+        "mul   t2, t0, t5 \n\t"
+        "mulhu t3, t0, t5 \n\t"
+        "add   t2, t2, t1 \n\t"
+        "sltu  t4, t2, t1 \n\t"
+        "add   t3, t3, t4 \n\t"
+        "add   s5, s6, t2 \n\t"
+        "sltu  t4, s5, t2 \n\t"
+        "add   t1, t3, t4 \n\t"
+        "lw    t5, 24(a3) \n\t"
+        "mul   t2, t0, t5 \n\t"
+        "mulhu t3, t0, t5 \n\t"
+        "add   t2, t2, t1 \n\t"
+        "sltu  t4, t2, t1 \n\t"
+        "add   t3, t3, t4 \n\t"
+        "add   s6, s7, t2 \n\t"
+        "sltu  t4, s6, t2 \n\t"
+        "add   t1, t3, t4 \n\t"
+        "lw    t5, 28(a3) \n\t"
+        "mul   t2, t0, t5 \n\t"
+        "mulhu t3, t0, t5 \n\t"
+        "add   t2, t2, t1 \n\t"
+        "sltu  t4, t2, t1 \n\t"
+        "add   t3, t3, t4 \n\t"
+        "add   s7, s8, t2 \n\t"
+        "sltu  t4, s7, t2 \n\t"
+        "add   t1, t3, t4 \n\t"
+        "lw    t5, 32(a3) \n\t"
+        "mul   t2, t0, t5 \n\t"
+        "mulhu t3, t0, t5 \n\t"
+        "add   t2, t2, t1 \n\t"
+        "sltu  t4, t2, t1 \n\t"
+        "add   t3, t3, t4 \n\t"
+        "add   s8, s9, t2 \n\t"
+        "sltu  t4, s8, t2 \n\t"
+        "add   t1, t3, t4 \n\t"
+        "lw    t5, 36(a3) \n\t"
+        "mul   t2, t0, t5 \n\t"
+        "mulhu t3, t0, t5 \n\t"
+        "add   t2, t2, t1 \n\t"
+        "sltu  t4, t2, t1 \n\t"
+        "add   t3, t3, t4 \n\t"
+        "add   s9, s10, t2 \n\t"
+        "sltu  t4, s9, t2 \n\t"
+        "add   t1, t3, t4 \n\t"
+        "lw    t5, 40(a3) \n\t"
+        "mul   t2, t0, t5 \n\t"
+        "mulhu t3, t0, t5 \n\t"
+        "add   t2, t2, t1 \n\t"
+        "sltu  t4, t2, t1 \n\t"
+        "add   t3, t3, t4 \n\t"
+        "add   s10, s11, t2 \n\t"
+        "sltu  t4, s10, t2 \n\t"
+        "add   t1, t3, t4 \n\t"
+        "lw    t5, 44(a3) \n\t"
+        "mul   t2, t0, t5 \n\t"
+        "mulhu t3, t0, t5 \n\t"
+        "add   t2, t2, t1 \n\t"
+        "sltu  t4, t2, t1 \n\t"
+        "add   t3, t3, t4 \n\t"
+        "add   s11, a7, t2 \n\t"
+        "sltu  t4, s11, t2 \n\t"
+        "add   t1, t3, t4 \n\t"
+        "add   a7, a6, t1 \n\t"
+        "sltu  t4, a7, t1 \n\t"
+        "add   a6, a5, t4 \n\t"
+        "addi  t6, t6, -1 \n\t"
+        "bnez  t6, 1b \n\t"
+        "lw    t5, 0(a3) \n\t"
+        "sltu  t0, s1, t5 \n\t"
+        "lw    t5, 4(a3) \n\t"
+        "sltu  t3, s2, t5 \n\t"
+        "sub   t4, s2, t5 \n\t"
+        "sltu  t4, t4, t0 \n\t"
+        "or    t0, t3, t4 \n\t"
+        "lw    t5, 8(a3) \n\t"
+        "sltu  t3, s3, t5 \n\t"
+        "sub   t4, s3, t5 \n\t"
+        "sltu  t4, t4, t0 \n\t"
+        "or    t0, t3, t4 \n\t"
+        "lw    t5, 12(a3) \n\t"
+        "sltu  t3, s4, t5 \n\t"
+        "sub   t4, s4, t5 \n\t"
+        "sltu  t4, t4, t0 \n\t"
+        "or    t0, t3, t4 \n\t"
+        "lw    t5, 16(a3) \n\t"
+        "sltu  t3, s5, t5 \n\t"
+        "sub   t4, s5, t5 \n\t"
+        "sltu  t4, t4, t0 \n\t"
+        "or    t0, t3, t4 \n\t"
+        "lw    t5, 20(a3) \n\t"
+        "sltu  t3, s6, t5 \n\t"
+        "sub   t4, s6, t5 \n\t"
+        "sltu  t4, t4, t0 \n\t"
+        "or    t0, t3, t4 \n\t"
+        "lw    t5, 24(a3) \n\t"
+        "sltu  t3, s7, t5 \n\t"
+        "sub   t4, s7, t5 \n\t"
+        "sltu  t4, t4, t0 \n\t"
+        "or    t0, t3, t4 \n\t"
+        "lw    t5, 28(a3) \n\t"
+        "sltu  t3, s8, t5 \n\t"
+        "sub   t4, s8, t5 \n\t"
+        "sltu  t4, t4, t0 \n\t"
+        "or    t0, t3, t4 \n\t"
+        "lw    t5, 32(a3) \n\t"
+        "sltu  t3, s9, t5 \n\t"
+        "sub   t4, s9, t5 \n\t"
+        "sltu  t4, t4, t0 \n\t"
+        "or    t0, t3, t4 \n\t"
+        "lw    t5, 36(a3) \n\t"
+        "sltu  t3, s10, t5 \n\t"
+        "sub   t4, s10, t5 \n\t"
+        "sltu  t4, t4, t0 \n\t"
+        "or    t0, t3, t4 \n\t"
+        "lw    t5, 40(a3) \n\t"
+        "sltu  t3, s11, t5 \n\t"
+        "sub   t4, s11, t5 \n\t"
+        "sltu  t4, t4, t0 \n\t"
+        "or    t0, t3, t4 \n\t"
+        "lw    t5, 44(a3) \n\t"
+        "sltu  t3, a7, t5 \n\t"
+        "sub   t4, a7, t5 \n\t"
+        "sltu  t4, t4, t0 \n\t"
+        "or    t0, t3, t4 \n\t"
+        "xori  t0, t0, 1 \n\t" "or t0, t0, a6 \n\t" "sub t2, zero, t0 \n\t"
+        "lw    t5, 0(a3) \n\t" "and t5, t5, t2 \n\t" "sltu t0, s1, t5 \n\t" "sub s1, s1, t5 \n\t" "sw s1, 0(a0) \n\t"
+        "lw    t5, 4(a3) \n\t" "and t5, t5, t2 \n\t"
+        "sltu  t3, s2, t5 \n\t" "sub s2, s2, t5 \n\t"
+        "sltu  t4, s2, t0 \n\t" "sub s2, s2, t0 \n\t"
+        "or    t0, t3, t4 \n\t" "sw s2, 4(a0) \n\t"
+        "lw    t5, 8(a3) \n\t" "and t5, t5, t2 \n\t"
+        "sltu  t3, s3, t5 \n\t" "sub s3, s3, t5 \n\t"
+        "sltu  t4, s3, t0 \n\t" "sub s3, s3, t0 \n\t"
+        "or    t0, t3, t4 \n\t" "sw s3, 8(a0) \n\t"
+        "lw    t5, 12(a3) \n\t" "and t5, t5, t2 \n\t"
+        "sltu  t3, s4, t5 \n\t" "sub s4, s4, t5 \n\t"
+        "sltu  t4, s4, t0 \n\t" "sub s4, s4, t0 \n\t"
+        "or    t0, t3, t4 \n\t" "sw s4, 12(a0) \n\t"
+        "lw    t5, 16(a3) \n\t" "and t5, t5, t2 \n\t"
+        "sltu  t3, s5, t5 \n\t" "sub s5, s5, t5 \n\t"
+        "sltu  t4, s5, t0 \n\t" "sub s5, s5, t0 \n\t"
+        "or    t0, t3, t4 \n\t" "sw s5, 16(a0) \n\t"
+        "lw    t5, 20(a3) \n\t" "and t5, t5, t2 \n\t"
+        "sltu  t3, s6, t5 \n\t" "sub s6, s6, t5 \n\t"
+        "sltu  t4, s6, t0 \n\t" "sub s6, s6, t0 \n\t"
+        "or    t0, t3, t4 \n\t" "sw s6, 20(a0) \n\t"
+        "lw    t5, 24(a3) \n\t" "and t5, t5, t2 \n\t"
+        "sltu  t3, s7, t5 \n\t" "sub s7, s7, t5 \n\t"
+        "sltu  t4, s7, t0 \n\t" "sub s7, s7, t0 \n\t"
+        "or    t0, t3, t4 \n\t" "sw s7, 24(a0) \n\t"
+        "lw    t5, 28(a3) \n\t" "and t5, t5, t2 \n\t"
+        "sltu  t3, s8, t5 \n\t" "sub s8, s8, t5 \n\t"
+        "sltu  t4, s8, t0 \n\t" "sub s8, s8, t0 \n\t"
+        "or    t0, t3, t4 \n\t" "sw s8, 28(a0) \n\t"
+        "lw    t5, 32(a3) \n\t" "and t5, t5, t2 \n\t"
+        "sltu  t3, s9, t5 \n\t" "sub s9, s9, t5 \n\t"
+        "sltu  t4, s9, t0 \n\t" "sub s9, s9, t0 \n\t"
+        "or    t0, t3, t4 \n\t" "sw s9, 32(a0) \n\t"
+        "lw    t5, 36(a3) \n\t" "and t5, t5, t2 \n\t"
+        "sltu  t3, s10, t5 \n\t" "sub s10, s10, t5 \n\t"
+        "sltu  t4, s10, t0 \n\t" "sub s10, s10, t0 \n\t"
+        "or    t0, t3, t4 \n\t" "sw s10, 36(a0) \n\t"
+        "lw    t5, 40(a3) \n\t" "and t5, t5, t2 \n\t"
+        "sltu  t3, s11, t5 \n\t" "sub s11, s11, t5 \n\t"
+        "sltu  t4, s11, t0 \n\t" "sub s11, s11, t0 \n\t"
+        "or    t0, t3, t4 \n\t" "sw s11, 40(a0) \n\t"
+        "lw    t5, 44(a3) \n\t" "and t5, t5, t2 \n\t"
+        "sub   a7, a7, t5 \n\t" "sub a7, a7, t0 \n\t"
+        "sw    a7, 44(a0) \n\t"
+        : "+r" (a0), "+r" (a1), "+r" (a2), "+r" (a3), "+r" (a4)
+        :
+        : "a5", "a6", "a7",
+          "t0", "t1", "t2", "t3", "t4", "t5", "t6",
+          "s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8", "s9", "s10", "s11",
+          "memory"
+    );
+}
+
+/* Zero-stack register-resident 12-word (384-bit) Montgomery reduction on RV32IM. */
+uECC_MAYBE_UNUSED uECC_NOINLINE
+static void rv32_mont_redc_12(uECC_word_t *result,
+                              uECC_word_t *product,
+                              const uECC_word_t *mod,
+                              uint32_t m0inv) {
+    register uECC_word_t *a0 __asm__("a0") = result;
+    register uECC_word_t *a1 __asm__("a1") = product;
+    register const uECC_word_t *a2 __asm__("a2") = mod;
+    register uint32_t a3 __asm__("a3") = m0inv;
+    __asm__ volatile (
+        "mv    a4, a3 \n\t"
+        "mv    a3, a2 \n\t"
+        "lw    s1, 0(a1) \n\t"  "lw s2, 4(a1) \n\t"  "lw s3, 8(a1) \n\t"  "lw s4, 12(a1) \n\t"
+        "lw    s5, 16(a1) \n\t" "lw s6, 20(a1) \n\t" "lw s7, 24(a1) \n\t" "lw s8, 28(a1) \n\t"
+        "lw    s9, 32(a1) \n\t" "lw s10, 36(a1) \n\t" "lw s11, 40(a1) \n\t" "lw a7, 44(a1) \n\t"
+        "li    a6, 0 \n\t"
+        "addi  a5, a1, 48 \n\t"
+        "li    t6, 12 \n\t"
+        "1: \n\t"
+        "mul   t0, s1, a4 \n\t"
+        "lw    t5, 0(a3) \n\t"
+        "mul   t2, t0, t5 \n\t"
+        "mulhu t3, t0, t5 \n\t"
+        "add   t2, t2, s1 \n\t"
+        "sltu  t4, t2, s1 \n\t"
+        "add   t1, t3, t4 \n\t"
+        "lw    t5, 4(a3) \n\t"
+        "mul   t2, t0, t5 \n\t"
+        "mulhu t3, t0, t5 \n\t"
+        "add   t2, t2, t1 \n\t"
+        "sltu  t4, t2, t1 \n\t"
+        "add   t3, t3, t4 \n\t"
+        "add   s1, s2, t2 \n\t"
+        "sltu  t4, s1, t2 \n\t"
+        "add   t1, t3, t4 \n\t"
+        "lw    t5, 8(a3) \n\t"
+        "mul   t2, t0, t5 \n\t"
+        "mulhu t3, t0, t5 \n\t"
+        "add   t2, t2, t1 \n\t"
+        "sltu  t4, t2, t1 \n\t"
+        "add   t3, t3, t4 \n\t"
+        "add   s2, s3, t2 \n\t"
+        "sltu  t4, s2, t2 \n\t"
+        "add   t1, t3, t4 \n\t"
+        "lw    t5, 12(a3) \n\t"
+        "mul   t2, t0, t5 \n\t"
+        "mulhu t3, t0, t5 \n\t"
+        "add   t2, t2, t1 \n\t"
+        "sltu  t4, t2, t1 \n\t"
+        "add   t3, t3, t4 \n\t"
+        "add   s3, s4, t2 \n\t"
+        "sltu  t4, s3, t2 \n\t"
+        "add   t1, t3, t4 \n\t"
+        "lw    t5, 16(a3) \n\t"
+        "mul   t2, t0, t5 \n\t"
+        "mulhu t3, t0, t5 \n\t"
+        "add   t2, t2, t1 \n\t"
+        "sltu  t4, t2, t1 \n\t"
+        "add   t3, t3, t4 \n\t"
+        "add   s4, s5, t2 \n\t"
+        "sltu  t4, s4, t2 \n\t"
+        "add   t1, t3, t4 \n\t"
+        "lw    t5, 20(a3) \n\t"
+        "mul   t2, t0, t5 \n\t"
+        "mulhu t3, t0, t5 \n\t"
+        "add   t2, t2, t1 \n\t"
+        "sltu  t4, t2, t1 \n\t"
+        "add   t3, t3, t4 \n\t"
+        "add   s5, s6, t2 \n\t"
+        "sltu  t4, s5, t2 \n\t"
+        "add   t1, t3, t4 \n\t"
+        "lw    t5, 24(a3) \n\t"
+        "mul   t2, t0, t5 \n\t"
+        "mulhu t3, t0, t5 \n\t"
+        "add   t2, t2, t1 \n\t"
+        "sltu  t4, t2, t1 \n\t"
+        "add   t3, t3, t4 \n\t"
+        "add   s6, s7, t2 \n\t"
+        "sltu  t4, s6, t2 \n\t"
+        "add   t1, t3, t4 \n\t"
+        "lw    t5, 28(a3) \n\t"
+        "mul   t2, t0, t5 \n\t"
+        "mulhu t3, t0, t5 \n\t"
+        "add   t2, t2, t1 \n\t"
+        "sltu  t4, t2, t1 \n\t"
+        "add   t3, t3, t4 \n\t"
+        "add   s7, s8, t2 \n\t"
+        "sltu  t4, s7, t2 \n\t"
+        "add   t1, t3, t4 \n\t"
+        "lw    t5, 32(a3) \n\t"
+        "mul   t2, t0, t5 \n\t"
+        "mulhu t3, t0, t5 \n\t"
+        "add   t2, t2, t1 \n\t"
+        "sltu  t4, t2, t1 \n\t"
+        "add   t3, t3, t4 \n\t"
+        "add   s8, s9, t2 \n\t"
+        "sltu  t4, s8, t2 \n\t"
+        "add   t1, t3, t4 \n\t"
+        "lw    t5, 36(a3) \n\t"
+        "mul   t2, t0, t5 \n\t"
+        "mulhu t3, t0, t5 \n\t"
+        "add   t2, t2, t1 \n\t"
+        "sltu  t4, t2, t1 \n\t"
+        "add   t3, t3, t4 \n\t"
+        "add   s9, s10, t2 \n\t"
+        "sltu  t4, s9, t2 \n\t"
+        "add   t1, t3, t4 \n\t"
+        "lw    t5, 40(a3) \n\t"
+        "mul   t2, t0, t5 \n\t"
+        "mulhu t3, t0, t5 \n\t"
+        "add   t2, t2, t1 \n\t"
+        "sltu  t4, t2, t1 \n\t"
+        "add   t3, t3, t4 \n\t"
+        "add   s10, s11, t2 \n\t"
+        "sltu  t4, s10, t2 \n\t"
+        "add   t1, t3, t4 \n\t"
+        "lw    t5, 44(a3) \n\t"
+        "mul   t2, t0, t5 \n\t"
+        "mulhu t3, t0, t5 \n\t"
+        "add   t2, t2, t1 \n\t"
+        "sltu  t4, t2, t1 \n\t"
+        "add   t3, t3, t4 \n\t"
+        "add   s11, a7, t2 \n\t"
+        "sltu  t4, s11, t2 \n\t"
+        "add   t1, t3, t4 \n\t"
+        "lw    t5, 0(a5) \n\t"
+        "addi  a5, a5, 4 \n\t"
+        "add   a7, t5, t1 \n\t"
+        "sltu  t4, a7, t1 \n\t"
+        "add   a7, a7, a6 \n\t"
+        "sltu  a6, a7, a6 \n\t"
+        "add   a6, a6, t4 \n\t"
+        "addi  t6, t6, -1 \n\t"
+        "bnez  t6, 1b \n\t"
+        "lw    t5, 0(a3) \n\t"
+        "sltu  t0, s1, t5 \n\t"
+        "lw    t5, 4(a3) \n\t"
+        "sltu  t3, s2, t5 \n\t"
+        "sub   t4, s2, t5 \n\t"
+        "sltu  t4, t4, t0 \n\t"
+        "or    t0, t3, t4 \n\t"
+        "lw    t5, 8(a3) \n\t"
+        "sltu  t3, s3, t5 \n\t"
+        "sub   t4, s3, t5 \n\t"
+        "sltu  t4, t4, t0 \n\t"
+        "or    t0, t3, t4 \n\t"
+        "lw    t5, 12(a3) \n\t"
+        "sltu  t3, s4, t5 \n\t"
+        "sub   t4, s4, t5 \n\t"
+        "sltu  t4, t4, t0 \n\t"
+        "or    t0, t3, t4 \n\t"
+        "lw    t5, 16(a3) \n\t"
+        "sltu  t3, s5, t5 \n\t"
+        "sub   t4, s5, t5 \n\t"
+        "sltu  t4, t4, t0 \n\t"
+        "or    t0, t3, t4 \n\t"
+        "lw    t5, 20(a3) \n\t"
+        "sltu  t3, s6, t5 \n\t"
+        "sub   t4, s6, t5 \n\t"
+        "sltu  t4, t4, t0 \n\t"
+        "or    t0, t3, t4 \n\t"
+        "lw    t5, 24(a3) \n\t"
+        "sltu  t3, s7, t5 \n\t"
+        "sub   t4, s7, t5 \n\t"
+        "sltu  t4, t4, t0 \n\t"
+        "or    t0, t3, t4 \n\t"
+        "lw    t5, 28(a3) \n\t"
+        "sltu  t3, s8, t5 \n\t"
+        "sub   t4, s8, t5 \n\t"
+        "sltu  t4, t4, t0 \n\t"
+        "or    t0, t3, t4 \n\t"
+        "lw    t5, 32(a3) \n\t"
+        "sltu  t3, s9, t5 \n\t"
+        "sub   t4, s9, t5 \n\t"
+        "sltu  t4, t4, t0 \n\t"
+        "or    t0, t3, t4 \n\t"
+        "lw    t5, 36(a3) \n\t"
+        "sltu  t3, s10, t5 \n\t"
+        "sub   t4, s10, t5 \n\t"
+        "sltu  t4, t4, t0 \n\t"
+        "or    t0, t3, t4 \n\t"
+        "lw    t5, 40(a3) \n\t"
+        "sltu  t3, s11, t5 \n\t"
+        "sub   t4, s11, t5 \n\t"
+        "sltu  t4, t4, t0 \n\t"
+        "or    t0, t3, t4 \n\t"
+        "lw    t5, 44(a3) \n\t"
+        "sltu  t3, a7, t5 \n\t"
+        "sub   t4, a7, t5 \n\t"
+        "sltu  t4, t4, t0 \n\t"
+        "or    t0, t3, t4 \n\t"
+        "xori  t0, t0, 1 \n\t" "or t0, t0, a6 \n\t" "sub t2, zero, t0 \n\t"
+        "lw    t5, 0(a3) \n\t" "and t5, t5, t2 \n\t" "sltu t0, s1, t5 \n\t" "sub s1, s1, t5 \n\t" "sw s1, 0(a0) \n\t"
+        "lw    t5, 4(a3) \n\t" "and t5, t5, t2 \n\t"
+        "sltu  t3, s2, t5 \n\t" "sub s2, s2, t5 \n\t"
+        "sltu  t4, s2, t0 \n\t" "sub s2, s2, t0 \n\t"
+        "or    t0, t3, t4 \n\t" "sw s2, 4(a0) \n\t"
+        "lw    t5, 8(a3) \n\t" "and t5, t5, t2 \n\t"
+        "sltu  t3, s3, t5 \n\t" "sub s3, s3, t5 \n\t"
+        "sltu  t4, s3, t0 \n\t" "sub s3, s3, t0 \n\t"
+        "or    t0, t3, t4 \n\t" "sw s3, 8(a0) \n\t"
+        "lw    t5, 12(a3) \n\t" "and t5, t5, t2 \n\t"
+        "sltu  t3, s4, t5 \n\t" "sub s4, s4, t5 \n\t"
+        "sltu  t4, s4, t0 \n\t" "sub s4, s4, t0 \n\t"
+        "or    t0, t3, t4 \n\t" "sw s4, 12(a0) \n\t"
+        "lw    t5, 16(a3) \n\t" "and t5, t5, t2 \n\t"
+        "sltu  t3, s5, t5 \n\t" "sub s5, s5, t5 \n\t"
+        "sltu  t4, s5, t0 \n\t" "sub s5, s5, t0 \n\t"
+        "or    t0, t3, t4 \n\t" "sw s5, 16(a0) \n\t"
+        "lw    t5, 20(a3) \n\t" "and t5, t5, t2 \n\t"
+        "sltu  t3, s6, t5 \n\t" "sub s6, s6, t5 \n\t"
+        "sltu  t4, s6, t0 \n\t" "sub s6, s6, t0 \n\t"
+        "or    t0, t3, t4 \n\t" "sw s6, 20(a0) \n\t"
+        "lw    t5, 24(a3) \n\t" "and t5, t5, t2 \n\t"
+        "sltu  t3, s7, t5 \n\t" "sub s7, s7, t5 \n\t"
+        "sltu  t4, s7, t0 \n\t" "sub s7, s7, t0 \n\t"
+        "or    t0, t3, t4 \n\t" "sw s7, 24(a0) \n\t"
+        "lw    t5, 28(a3) \n\t" "and t5, t5, t2 \n\t"
+        "sltu  t3, s8, t5 \n\t" "sub s8, s8, t5 \n\t"
+        "sltu  t4, s8, t0 \n\t" "sub s8, s8, t0 \n\t"
+        "or    t0, t3, t4 \n\t" "sw s8, 28(a0) \n\t"
+        "lw    t5, 32(a3) \n\t" "and t5, t5, t2 \n\t"
+        "sltu  t3, s9, t5 \n\t" "sub s9, s9, t5 \n\t"
+        "sltu  t4, s9, t0 \n\t" "sub s9, s9, t0 \n\t"
+        "or    t0, t3, t4 \n\t" "sw s9, 32(a0) \n\t"
+        "lw    t5, 36(a3) \n\t" "and t5, t5, t2 \n\t"
+        "sltu  t3, s10, t5 \n\t" "sub s10, s10, t5 \n\t"
+        "sltu  t4, s10, t0 \n\t" "sub s10, s10, t0 \n\t"
+        "or    t0, t3, t4 \n\t" "sw s10, 36(a0) \n\t"
+        "lw    t5, 40(a3) \n\t" "and t5, t5, t2 \n\t"
+        "sltu  t3, s11, t5 \n\t" "sub s11, s11, t5 \n\t"
+        "sltu  t4, s11, t0 \n\t" "sub s11, s11, t0 \n\t"
+        "or    t0, t3, t4 \n\t" "sw s11, 40(a0) \n\t"
+        "lw    t5, 44(a3) \n\t" "and t5, t5, t2 \n\t"
+        "sub   a7, a7, t5 \n\t" "sub a7, a7, t0 \n\t"
+        "sw    a7, 44(a0) \n\t"
+        : "+r" (a0), "+r" (a1), "+r" (a2), "+r" (a3)
+        :
+        : "a4", "a5", "a6", "a7",
+          "t0", "t1", "t2", "t3", "t4", "t5", "t6",
+          "s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8", "s9", "s10", "s11",
+          "memory"
+    );
+}
+#endif /* uECC_RV32_MONT_NEED_12 */
+#endif /* uECC_ASM_384_OPT */
+
 uECC_MAYBE_UNUSED uECC_NOINLINE
 static void uECC_vli_mont_redc(uECC_word_t *result,
                                uECC_word_t *product,
                                const uECC_word_t *mod,
                                uECC_mont_inv_t m0inv,
                                wordcount_t num_words) {
+#if uECC_ASM_384_OPT
+#if uECC_RV32_MONT_NEED_8
+    if (num_words == 8) { rv32_mont_redc_8(result, product, mod, (uint32_t)m0inv); return; }
+#endif
+#if uECC_RV32_MONT_NEED_12
+    if (num_words == 12) { rv32_mont_redc_12(result, product, mod, (uint32_t)m0inv); return; }
+#endif
+#endif /* uECC_ASM_384_OPT */
+#if !uECC_ASM_384_OPT || uECC_RV32_MONT_NEED_GENERIC
+    {
     uECC_word_t tmp[uECC_MAX_WORDS];
     uECC_word_t top_carry = 0;
     uECC_word_t borrow, mask;
@@ -1481,8 +3194,42 @@ static void uECC_vli_mont_redc(uECC_word_t *result,
         result[i] = (uECC_word_t)((product[num_words + i] & mask) |
                                   (tmp[i] & (uECC_word_t)~mask));
     }
+    }
+#else
+    (void)result; (void)product; (void)mod; (void)m0inv; (void)num_words;
+#endif
 }
 #define asm_mont_redc 1
+
+#if uECC_ASM_384_OPT
+uECC_MAYBE_UNUSED
+static void uECC_vli_mont_mult(uECC_word_t *result,
+                               const uECC_word_t *left,
+                               const uECC_word_t *right,
+                               const uECC_word_t *mod,
+                               uECC_mont_inv_t m0inv,
+                               wordcount_t num_words) {
+#if uECC_RV32_MONT_NEED_8
+    if (num_words == 8) { rv32_mont_mult_8(result, left, right, mod, (uint32_t)m0inv); return; }
+#endif
+#if uECC_RV32_MONT_NEED_12
+    if (num_words == 12) { rv32_mont_mult_12(result, left, right, mod, (uint32_t)m0inv); return; }
+#endif
+#if uECC_RV32_MONT_NEED_GENERIC
+    {
+        uECC_word_t prod[2 * uECC_MAX_WORDS];
+        uECC_vli_mult(prod, left, right, num_words);
+        uECC_vli_mont_redc(result, prod, mod, m0inv, num_words);
+    }
+#else
+    (void)result; (void)left; (void)right; (void)mod; (void)m0inv; (void)num_words;
+#endif
+}
+#define asm_mont_mult 1
+#undef uECC_RV32_MONT_NEED_8
+#undef uECC_RV32_MONT_NEED_12
+#undef uECC_RV32_MONT_NEED_GENERIC
+#endif /* uECC_ASM_384_OPT */
 #endif /* uECC_USE_MONT_REDC */
 
 #undef uECC_RV32_SH1ADD

@@ -447,11 +447,24 @@ uECC_VLI_API void uECC_vli_square(uECC_word_t *result,
     #define uECC_DSPIC33A_D5(call)
 #endif
 
+#if uECC_SUPPORTS_384 && uECC_ASM_384_OPT
+static void vli_mult_192(uECC_word_t *result,
+                         const uECC_word_t *left,
+                         const uECC_word_t *right) {
+    vli_mult_6(result, left, right);
+}
+#define asm_mult_192 1
+static void vli_mult_karatsuba_384(uECC_word_t *result, const uECC_word_t *left, const uECC_word_t *right);
+#endif
+
 /* Computes result = left * right (result must not overlap left or right). */
 uECC_VLI_API void uECC_vli_mult(uECC_word_t *result,
                                 const uECC_word_t *left,
                                 const uECC_word_t *right,
                                 wordcount_t num_words) {
+#if uECC_SUPPORTS_384 && uECC_ASM_384_OPT
+    if (num_words == 12) { vli_mult_karatsuba_384(result, left, right); return; }
+#endif
     uECC_DSPIC33A_DISPATCH(vli_mult_8(result, left, right), vli_mult_7(result, left, right),
                            vli_mult_6(result, left, right), vli_mult_5(result, left, right))
     vli_mult_loop(result, left, right, num_words);

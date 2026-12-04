@@ -543,7 +543,7 @@ uECC_VLI_API uECC_word_t uECC_vli_sub(uECC_word_t *result,
 #include "asm_arm_rshift.inc"
 
 /* Fused modAdd / modSub for Thumb-2 and ARM (uECC_ASM_MODADDSUB). */
-#if uECC_ASM_MODADDSUB && (uECC_PLATFORM != uECC_arm_thumb) && !uECC_ONLY_384
+#if uECC_ASM_MODADDSUB && (uECC_PLATFORM != uECC_arm_thumb) && (!uECC_ONLY_384 || uECC_ASM_384_OPT)
 #include "asm_arm_modaddsub.inc"
 #endif
 
@@ -658,6 +658,9 @@ uECC_ARM_MULT_UNROLL_FN(uint32_t *result,
 
 #if uECC_ARM_NEED_12
 #if uECC_ARM_USE_UMAAL
+#if uECC_ASM_384_OPT
+uECC_NOINLINE
+#endif
 static void arm_vli_mult_12(uint32_t *result,
                             const uint32_t *left,
                             const uint32_t *right) {
@@ -776,6 +779,9 @@ uECC_ARM_SQUARE_UNROLL_FN(uECC_word_t *result,
 
 #if uECC_ARM_NEED_12
 #if uECC_ARM_USE_UMAAL
+#if uECC_ASM_384_OPT
+uECC_NOINLINE
+#endif
 static void arm_vli_square_12(uECC_word_t *result, const uECC_word_t *left) {
     register uint32_t *r0 __asm__("r0") = result;
     register const uint32_t *r1 __asm__("r1") = left;

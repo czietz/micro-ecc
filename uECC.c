@@ -1183,6 +1183,7 @@ uECC_VLI_API void uECC_vli_square(uECC_word_t *result,
 #if asm_mult_192 || uECC_HAVE_MULT_192 || (uECC_SQUARE_FUNC && (asm_square_192 || uECC_HAVE_SQUARE_192))
 /* Constant-time |a - b| of length uECC_HALF_384_WORDS; returns 1 if a < b, 0 otherwise.
    alt must hold uECC_HALF_384_WORDS words. */
+#if !uECC_ASM_384_OPT
 static uECC_word_t vli_abs_diff_half384(uECC_word_t *dst,
                                         const uECC_word_t *a,
                                         const uECC_word_t *b,
@@ -1197,7 +1198,9 @@ static uECC_word_t vli_abs_diff_half384(uECC_word_t *dst,
     }
     return borrow;
 }
+#endif
 
+#if !defined(asm_prop_carry_half384)
 /* Constant-time carry propagation of carry (in 0..2) into result[3*h .. 4*h-1]. */
 static void vli_prop_carry_half384(uECC_word_t *dst, uECC_word_t carry) {
     wordcount_t i;
@@ -1208,15 +1211,60 @@ static void vli_prop_carry_half384(uECC_word_t *dst, uECC_word_t carry) {
     }
 }
 #endif
+#endif
 
 #if asm_mult_192 || uECC_HAVE_MULT_192
-/* Constant-time subtractive Karatsuba for 384-bit multiplication (2 * 192 bits). */
+/* Constant-time Karatsuba for 384-bit multiplication (2 * 192 bits). */
 uECC_NOINLINE
 static void vli_mult_karatsuba_384(uECC_word_t *result,
                                    const uECC_word_t *left,
                                    const uECC_word_t *right) {
     const wordcount_t h = uECC_HALF_384_WORDS;
     const wordcount_t n = uECC_FULL_384_WORDS;
+#if uECC_ASM_384_OPT
+    /* Low-RAM constant-time additive Karatsuba (96 B scratch vs 192 B):
+       (A0 + A1*B)(B0 + B1*B) = P0 + ((A0 + A1)(B0 + B1) - P0 - P2)*B + P2*B^2.
+       Eliminates double-subtracts, muxes, and conditional negation carry loops. */
+    uECC_word_t P1[uECC_FULL_384_WORDS];
+    uECC_word_t M[uECC_FULL_384_WORDS];
+    uECC_word_t cA, cB, maskA, maskB, p1_hi, carry;
+    wordcount_t i;
+
+    vli_mult_192(result, left, right);                  /* P0 = A0 * B0 */
+    vli_mult_192(result + n, left + h, right + h);      /* P2 = A1 * B1 */
+
+    cA = uECC_vli_add(M, left, left + h, h);            /* (cA, S_A) = A0 + A1 */
+    cB = uECC_vli_add(M + h, right, right + h, h);      /* (cB, S_B) = B0 + B1 */
+    vli_mult_192(P1, M, M + h);                         /* P1 = S_A * S_B */
+
+    maskA = (uECC_word_t)0 - cA;
+    maskB = (uECC_word_t)0 - cB;
+    uECC_BARRIER_R(maskA);
+    uECC_BARRIER_R(maskB);
+    p1_hi = (uECC_word_t)(cA & cB);
+#if defined(asm_add_masked_half384)
+    (void)i;
+    p1_hi = (uECC_word_t)(p1_hi + vli_add_masked_half384(P1 + h, M + h, maskA));
+    p1_hi = (uECC_word_t)(p1_hi + vli_add_masked_half384(P1 + h, M, maskB));
+#else
+    for (i = 0; i < h; ++i) {
+        M[h + i] &= maskA;                              /* cA ? S_B : 0 */
+        M[i] &= maskB;                                  /* cB ? S_A : 0 */
+    }
+    p1_hi = (uECC_word_t)(p1_hi + uECC_vli_add(P1 + h, P1 + h, M + h, h));
+    p1_hi = (uECC_word_t)(p1_hi + uECC_vli_add(P1 + h, P1 + h, M, h));
+#endif
+
+#if defined(asm_sub_sum_full384)
+    p1_hi = (uECC_word_t)(p1_hi - vli_sub_sum_full384(P1, result, result + n));
+#else
+    p1_hi = (uECC_word_t)(p1_hi - uECC_vli_sub(P1, P1, result, n));
+    p1_hi = (uECC_word_t)(p1_hi - uECC_vli_sub(P1, P1, result + n, n));
+#endif
+
+    carry = (uECC_word_t)(p1_hi + uECC_vli_add(result + h, result + h, P1, n));
+    vli_prop_carry_half384(result + 3 * h, carry);
+#else
     uECC_word_t dA[uECC_HALF_384_WORDS];
     uECC_word_t dB[uECC_HALF_384_WORDS];
     uECC_word_t P1[uECC_FULL_384_WORDS];
@@ -1246,6 +1294,7 @@ static void vli_mult_karatsuba_384(uECC_word_t *result,
 
     carry = (uECC_word_t)(m_hi + uECC_vli_add(result + h, result + h, M, n));
     vli_prop_carry_half384(result + 3 * h, carry);
+#endif
 }
 #endif /* asm_mult_192 || uECC_HAVE_MULT_192 */
 
@@ -1256,6 +1305,45 @@ static void vli_square_karatsuba_384(uECC_word_t *result,
                                      const uECC_word_t *left) {
     const wordcount_t h = uECC_HALF_384_WORDS;
     const wordcount_t n = uECC_FULL_384_WORDS;
+#if uECC_ASM_384_OPT
+    /* Low-RAM constant-time additive Karatsuba squaring (72 B scratch vs 120 B):
+       (A0 + A1*B)^2 = P0 + ((A0 + A1)^2 - P0 - P2)*B + P2*B^2. */
+    uECC_word_t P1[uECC_FULL_384_WORDS];
+    uECC_word_t M[uECC_HALF_384_WORDS];
+    uECC_word_t cA, maskA, p1_hi, carry;
+    wordcount_t i;
+
+    vli_square_192(result, left);                       /* P0 = A0^2 */
+    vli_square_192(result + n, left + h);               /* P2 = A1^2 */
+
+    cA = uECC_vli_add(M, left, left + h, h);            /* (cA, S_A) = A0 + A1 */
+    vli_square_192(P1, M);                              /* P1 = S_A^2 */
+
+    maskA = (uECC_word_t)0 - cA;
+    uECC_BARRIER_R(maskA);
+    p1_hi = cA;
+#if defined(asm_add_masked_half384)
+    (void)i;
+    p1_hi = (uECC_word_t)(p1_hi + vli_add_masked_half384(P1 + h, M, maskA));
+    p1_hi = (uECC_word_t)(p1_hi + vli_add_masked_half384(P1 + h, M, maskA));
+#else
+    for (i = 0; i < h; ++i) {
+        M[i] &= maskA;                                  /* cA ? S_A : 0 */
+    }
+    p1_hi = (uECC_word_t)(p1_hi + uECC_vli_add(P1 + h, P1 + h, M, h));
+    p1_hi = (uECC_word_t)(p1_hi + uECC_vli_add(P1 + h, P1 + h, M, h));
+#endif
+
+#if defined(asm_sub_sum_full384)
+    p1_hi = (uECC_word_t)(p1_hi - vli_sub_sum_full384(P1, result, result + n));
+#else
+    p1_hi = (uECC_word_t)(p1_hi - uECC_vli_sub(P1, P1, result, n));
+    p1_hi = (uECC_word_t)(p1_hi - uECC_vli_sub(P1, P1, result + n, n));
+#endif
+
+    carry = (uECC_word_t)(p1_hi + uECC_vli_add(result + h, result + h, P1, n));
+    vli_prop_carry_half384(result + 3 * h, carry);
+#else
     uECC_word_t dA[uECC_HALF_384_WORDS];
     uECC_word_t P1[uECC_FULL_384_WORDS];
     uECC_word_t M[uECC_FULL_384_WORDS];
@@ -1271,6 +1359,7 @@ static void vli_square_karatsuba_384(uECC_word_t *result,
     b_sub = uECC_vli_sub(M, M, P1, n);                  /* (c0 - b_sub, M) = 2 * A0 * A1 */
     carry = (uECC_word_t)((c0 - b_sub) + uECC_vli_add(result + h, result + h, M, n));
     vli_prop_carry_half384(result + 3 * h, carry);
+#endif
 }
 #endif /* uECC_SQUARE_FUNC && (asm_square_192 || uECC_HAVE_SQUARE_192) */
 

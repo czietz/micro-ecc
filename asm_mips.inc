@@ -107,7 +107,7 @@ int32_t uECC_mips_mac(int32_t acc, int32_t a, int32_t b) {
      ((n) == 7 && uECC_SUPPORTS_224) || \
      ((n) == 8 && uECC_SUPPORTS_256))
 #define uECC_MIPS_MULT_SIZE(n) \
-    (uECC_MIPS_CURVE_SIZE(n) || ((n) == 6 && uECC_SUPPORTS_384 && uECC_SQUARE_FUNC))
+    (uECC_MIPS_CURVE_SIZE(n) || ((n) == 6 && uECC_SUPPORTS_384 && (uECC_SQUARE_FUNC || uECC_ASM_384_OPT)))
 #define uECC_MIPS_UNROLL(n) (uECC_MIPS_DO_MULT_UNROLL && uECC_MIPS_MULT_SIZE(n))
 #define uECC_MIPS_UNROLL_L4(n) (uECC_MIPS_DO_MODADDSUB && uECC_MIPS_CURVE_SIZE(n))
 #if uECC_MIPS_DO_MODADDSUB
@@ -364,12 +364,25 @@ uECC_MIPS_MULT_LOOP(uECC_word_t *result,
 #if uECC_MIPS_DO_MULT_UNROLL
 #include "asm_mips_mult_square.inc"
 
+#if uECC_SUPPORTS_384 && uECC_ASM_384_OPT && defined(uECC_MIPS_MULT_6) && uECC_MIPS_MULT_6
+static void vli_mult_192(uECC_word_t *result,
+                         const uECC_word_t *left,
+                         const uECC_word_t *right) {
+    vli_mult_6(result, left, right);
+}
+#define asm_mult_192 1
+static void vli_mult_karatsuba_384(uECC_word_t *result, const uECC_word_t *left, const uECC_word_t *right);
+#endif
+
 /* Computes result = left * right: unrolled code for the enabled curve sizes, else the loop
    (the branches depend only on num_words). */
 uECC_VLI_API void uECC_vli_mult(uECC_word_t *result,
                                 const uECC_word_t *left,
                                 const uECC_word_t *right,
                                 wordcount_t num_words) {
+#if uECC_SUPPORTS_384 && uECC_ASM_384_OPT && defined(uECC_MIPS_MULT_6) && uECC_MIPS_MULT_6
+    if (num_words == 12) { vli_mult_karatsuba_384(result, left, right); return; }
+#endif
 #if defined(uECC_MIPS_MULT_8) && uECC_MIPS_MULT_8
     if (num_words == 8) { vli_mult_8(result, left, right); return; }
 #endif
