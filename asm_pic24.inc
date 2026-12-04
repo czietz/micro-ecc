@@ -654,7 +654,7 @@ uECC_VLI_API void uECC_vli_modSub(uECC_word_t *result,
 }
 #endif /* uECC_PIC24_DO_ADDSUB_UNROLL */
 
-#if uECC_ASM_MMOD
+#if uECC_WEIER_ASM_MMOD
     #include "asm_pic24_mmod.inc"
 #endif
 

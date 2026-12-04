@@ -1937,6 +1937,7 @@ uECC_VLI_MAYBE_UNUSED uECC_VLI_API void uECC_vli_square(uECC_word_t *result,
 
 #if uECC_X64_NEED_4
 #if uECC_X64_CAN_ADX
+#if !(uECC_USE_UNIFIED_MONT && !uECC_ASM_MULT_UNROLL)
 uECC_MAYBE_UNUSED uECC_X64_TARGET_ADX
 static void x64_mont_redc_4_adx(uint64_t *result,
                                 const uint64_t *product,
@@ -1997,6 +1998,7 @@ static void x64_mont_redc_4_adx(uint64_t *result,
 #undef X64_MR4_ADX_STEP
     result[0] = t0; result[1] = t1; result[2] = t2; result[3] = t3;
 }
+#endif /* !(uECC_USE_UNIFIED_MONT && !uECC_ASM_MULT_UNROLL) */
 
 uECC_MAYBE_UNUSED uECC_X64_TARGET_ADX
 static void x64_mont_mult_4_adx(uint64_t *result,
@@ -2085,6 +2087,7 @@ static void x64_mont_mult_4_adx(uint64_t *result,
 #endif /* uECC_X64_CAN_ADX */
 
 #if !uECC_X64_STATIC_ADX
+#if !(uECC_USE_UNIFIED_MONT && !uECC_ASM_MULT_UNROLL)
 uECC_MAYBE_UNUSED
 static void x64_mont_redc_4_base(uint64_t *result,
                                  const uint64_t *product,
@@ -2157,6 +2160,7 @@ static void x64_mont_redc_4_base(uint64_t *result,
 #undef X64_MR4_BASE_STEP
     result[0] = t0; result[1] = t1; result[2] = t2; result[3] = t3;
 }
+#endif /* !(uECC_USE_UNIFIED_MONT && !uECC_ASM_MULT_UNROLL) */
 
 uECC_MAYBE_UNUSED
 static void x64_mont_mult_4_base(uint64_t *result,
@@ -2276,7 +2280,12 @@ static void x64_mont_mult_4_base(uint64_t *result,
     result[0] = t4; result[1] = t5; result[2] = t0; result[3] = t1;
 }
 #endif /* !uECC_X64_STATIC_ADX */
+#if uECC_USE_UNIFIED_MONT && !uECC_ASM_MULT_UNROLL
+#define asm_x64_mont_mult_4_only 1
+#endif
 #endif /* uECC_X64_NEED_4 */
+
+#if !(uECC_USE_UNIFIED_MONT && !uECC_ASM_MULT_UNROLL)
 
 #if uECC_X64_NEED_6
 #if uECC_X64_CAN_ADX
@@ -2718,11 +2727,15 @@ static void uECC_vli_mont_mult(uECC_word_t *result,
 }
 #define asm_mont_mult 1
 
+#endif /* !(uECC_USE_UNIFIED_MONT && !uECC_ASM_MULT_UNROLL) */
+
 #endif /* uECC_USE_MONT_REDC */
 
 /* ============================================================================
    secp256r1 Montgomery fast reduction & fused field mult/square (ADX + baseline)
    ============================================================================ */
+
+#if !uECC_USE_UNIFIED_MONT
 
 #if uECC_USE_P256_MONT
 
@@ -3735,6 +3748,8 @@ static void vli_mmod_fast_secp384r1(uECC_word_t *result, uECC_word_t *product) {
 #define asm_mmod_fast_secp384r1 1
 #endif /* uECC_SUPPORTS_secp384r1 */
 
+#endif /* !uECC_USE_UNIFIED_MONT */
+
 #ifdef X64_MUL4_TO_REGS_ADX
     #undef X64_MUL4_TO_REGS_ADX
 #endif
@@ -3749,6 +3764,8 @@ static void vli_mmod_fast_secp384r1(uECC_word_t *result, uECC_word_t *product) {
 #endif
 
 #include "asm_x64_simd.inc"
+#if !uECC_USE_UNIFIED_MONT
 #include "asm_x64_p256.inc"
+#endif
 
 #endif /* _UECC_ASM_X64_H_ */

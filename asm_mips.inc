@@ -637,7 +637,7 @@ uECC_VLI_API void uECC_vli_modSub(uECC_word_t *result,
 #endif /* uECC_MIPS_DO_MODADDSUB */
 
 /* Assembly fast reductions (smaller and faster than C from level 1). */
-#if uECC_ASM_MMOD
+#if uECC_WEIER_ASM_MMOD
 #include "asm_mips_mmod.inc"
 #endif
 

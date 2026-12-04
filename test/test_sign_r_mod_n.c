@@ -95,7 +95,7 @@ static void make_custom_curve(struct uECC_Curve_t *dst,
     uECC_vli_clear(dst->G, (wordcount_t)(2 * uECC_MAX_WORDS));
     uECC_vli_set(dst->G, Gx, nw);
     uECC_vli_set(dst->G + nw, Gy, nw);
-#if uECC_USE_BRAINPOOL_MONT
+#if uECC_USE_BRAINPOOL_MONT && !uECC_USE_UNIFIED_MONT
     if (dst->mont_one != 0) {
         uECC_vli_set(mont_G_buf, dst->G, (wordcount_t)(2 * nw));
         vli_field_point_to_mont(mont_G_buf, dst);

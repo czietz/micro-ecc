@@ -2127,6 +2127,29 @@ static void uECC_vli_mont_redc(uECC_word_t *result,
     uECC_word_t top_carry, borrow, mask;
     wordcount_t i;
 
+#if uECC_USE_UNIFIED_MONT && uECC_SUPPORTS_secp160r1 && uECC_HAS_ECDSA
+    if ((num_words & 1) != 0) {
+        uint16_t inv16 = (uint16_t)m0inv;
+        wordcount_t j;
+        top_carry = 0;
+        for (i = 0; i < num_words; ++i) {
+            uint16_t m = (uint16_t)(product[i] * inv16);
+            uint16_t carry = 0;
+            uint32_t acc;
+            for (j = 0; j < num_words; ++j) {
+                acc = (uint32_t)m * (uint32_t)mod[j] + (uint32_t)product[i + j] + (uint32_t)carry;
+                product[i + j] = (uint16_t)acc;
+                carry = (uint16_t)(acc >> 16);
+            }
+            acc = (uint32_t)product[i + num_words] + (uint32_t)carry + (uint32_t)top_carry;
+            product[i + num_words] = (uint16_t)acc;
+            top_carry = (uint16_t)(acc >> 16);
+        }
+        for (i = 0; i < num_words; ++i) {
+            result[i] = product[num_words + i];
+        }
+    } else {
+#endif
     inv_pair[0] = (uint16_t)(m0inv & 0xFFFFu);
     inv_pair[1] = (uint16_t)(m0inv >> 16);
 
@@ -2267,6 +2290,9 @@ static void uECC_vli_mont_redc(uECC_word_t *result,
         );
         top_carry = r15;
     }
+#if uECC_USE_UNIFIED_MONT && uECC_SUPPORTS_secp160r1 && uECC_HAS_ECDSA
+    }
+#endif
 
     borrow = uECC_vli_sub(tmp, result, mod, num_words);
     mask = (uECC_word_t)0 - (uECC_word_t)(borrow & (top_carry ^ 1u));
@@ -2465,7 +2491,7 @@ static void uECC_vli_mont_redc(uECC_word_t *result,
 
 #endif /* uECC_USE_MONT_REDC */
 
-#if uECC_ASM_MMOD
+#if uECC_WEIER_ASM_MMOD
     #include "asm_msp430_mmod.inc"
 #endif
 

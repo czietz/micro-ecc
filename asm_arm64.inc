@@ -1182,6 +1182,7 @@ void uECC_vli_square(uECC_word_t *result,
 #if uECC_USE_MONT_REDC
 
 #if uECC_ARM64_NEED_4
+#if !(uECC_USE_UNIFIED_MONT && !uECC_ASM_MULT_UNROLL)
 uECC_MAYBE_UNUSED
 uECC_CT_NOINLINE static void arm64_mont_redc_4(uint64_t *result,
                               const uint64_t *product,
@@ -1241,6 +1242,7 @@ uECC_CT_NOINLINE static void arm64_mont_redc_4(uint64_t *result,
 #undef ARM64_MR4_STEP
     result[0] = t0; result[1] = t1; result[2] = t2; result[3] = t3;
 }
+#endif /* !(uECC_USE_UNIFIED_MONT && !uECC_ASM_MULT_UNROLL) */
 
 uECC_MAYBE_UNUSED
 uECC_CT_NOINLINE static void arm64_mont_mult_4(uint64_t *result,
@@ -1335,9 +1337,13 @@ uECC_CT_NOINLINE static void arm64_mont_mult_4(uint64_t *result,
 #undef ARM64_MM4_STEP
     result[0] = t4; result[1] = top; result[2] = t0; result[3] = t1;
 }
+#if uECC_USE_UNIFIED_MONT && !uECC_ASM_MULT_UNROLL
+#define asm_arm64_mont_mult_4_only 1
+#endif
 #endif /* uECC_ARM64_NEED_4 */
 
 #if uECC_ARM64_NEED_6
+#if !(uECC_USE_UNIFIED_MONT && !uECC_ASM_MULT_UNROLL)
 uECC_MAYBE_UNUSED
 uECC_CT_NOINLINE static void arm64_mont_redc_6(uint64_t *result,
                               const uint64_t *product,
@@ -1422,6 +1428,7 @@ uECC_CT_NOINLINE static void arm64_mont_redc_6(uint64_t *result,
     result[0] = t0; result[1] = t1; result[2] = t2;
     result[3] = t3; result[4] = t4; result[5] = t5;
 }
+#endif /* !(uECC_USE_UNIFIED_MONT && !uECC_ASM_MULT_UNROLL) */
 
 /* Zero-stack fused 6-word CIOS Montgomery multiply (19 GPRs). */
 uECC_MAYBE_UNUSED
@@ -1562,7 +1569,12 @@ uECC_CT_NOINLINE static void arm64_mont_mult_6(uint64_t *result,
     result[0] = t6; result[1] = t7; result[2] = t0;
     result[3] = t1; result[4] = t2; result[5] = t3;
 }
+#if uECC_USE_UNIFIED_MONT && !uECC_ASM_MULT_UNROLL
+#define asm_arm64_mont_mult_6_only 1
+#endif
 #endif /* uECC_ARM64_NEED_6 */
+
+#if !(uECC_USE_UNIFIED_MONT && !uECC_ASM_MULT_UNROLL)
 
 uECC_MAYBE_UNUSED
 static void uECC_vli_mont_redc(uECC_word_t *result,
@@ -1642,12 +1654,16 @@ static void uECC_vli_mont_mult(uECC_word_t *result,
 }
 #define asm_mont_mult 1
 
+#endif /* !(uECC_USE_UNIFIED_MONT && !uECC_ASM_MULT_UNROLL) */
+
 #endif /* uECC_USE_MONT_REDC */
 
 /* ============================================================================
    secp256r1 Montgomery fast reduction & fused field mult/square
    (zero-multiply 9-instruction P-256 Montgomery step + CIOS)
    ============================================================================ */
+
+#if !uECC_USE_UNIFIED_MONT
 
 #if uECC_USE_P256_MONT
 
@@ -2245,6 +2261,8 @@ static void vli_mmod_fast_secp384r1(uECC_word_t *result, uECC_word_t *product) {
 }
 #define asm_mmod_fast_secp384r1 1
 #endif /* uECC_SUPPORTS_secp384r1 */
+
+#endif /* !uECC_USE_UNIFIED_MONT */
 
 #undef ARM64_MUL4_ROW
 #undef ARM64_MUL4_TO_REGS

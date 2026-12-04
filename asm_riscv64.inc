@@ -909,7 +909,7 @@ uECC_VLI_MAYBE_UNUSED uECC_VLI_API void uECC_vli_square(uECC_word_t *result,
    secp256r1 64-bit Montgomery reduction & fused mult / square (CT)
    ============================================================================ */
 
-#if uECC_SUPPORTS_secp256r1 && uECC_USE_P256_MONT && uECC_ASM_MMOD
+#if uECC_SUPPORTS_secp256r1 && uECC_USE_P256_MONT && uECC_WEIER_ASM_MMOD
 
 /* Single 64-bit P-256 Montgomery reduction step on 4 words (u0..u3) + carry out (cout),
    given m = mreg, p3 = 0xFFFFFFFF00000001 in p3reg, and optional prev carry cprev in {0,1}
@@ -1105,7 +1105,7 @@ static void vli_field_square_secp256r1(uECC_word_t *result, const uECC_word_t *l
    secp256k1 64-bit Crandall reduction & fused field mult/square (p = 2^256 - C)
    ============================================================================ */
 
-#if uECC_SUPPORTS_secp256k1 && uECC_ASM_MMOD
+#if uECC_SUPPORTS_secp256k1 && uECC_WEIER_ASM_MMOD
 /* Reduces 512-bit product in (r0, r1, r2, r3, h0, h1, h2, h3) mod p = 2^256 - C
    (C = 0x1000003D1) and stores to a0[0..3]. Clobbers t0..t4, creg. */
 #define uECC_RV64_K256_REDUCE_STORE(r0, r1, r2, r3, h0, h1, h2, h3, creg) \

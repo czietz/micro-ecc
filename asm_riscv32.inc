@@ -917,7 +917,7 @@ uECC_VLI_MAYBE_UNUSED uECC_VLI_API void uECC_vli_square(uECC_word_t *result,
    secp256r1 Montgomery reduction & fused CIOS multiply (zero multiplies, CT)
    ============================================================================ */
 
-#if uECC_SUPPORTS_secp256r1 && uECC_USE_P256_MONT && uECC_ASM_MMOD
+#if uECC_SUPPORTS_secp256r1 && uECC_USE_P256_MONT && uECC_WEIER_ASM_MMOD
 /* Signed 64-bit accumulator (hi=t1, lo=t0) helpers for 32-bit unsigned addends/subtrahends. */
 #define uECC_RV32_ACC_ADD(reg) \
     "add  t0, t0, " reg " \n\t" \
@@ -1192,7 +1192,7 @@ static void vli_field_mult_secp256r1(uECC_word_t *result,
    secp256k1 Crandall fast reduction (p = 2^256 - 2^32 - 977, constant-time)
    ============================================================================ */
 
-#if uECC_SUPPORTS_secp256k1 && uECC_ASM_MMOD
+#if uECC_SUPPORTS_secp256k1 && uECC_WEIER_ASM_MMOD
 #define uECC_RV32_K256_COL(dst, off_lo, off_hi) \
     "lw    t2, " #off_lo "(a1) \n\t" \
     "lw    t3, " #off_hi "(a1) \n\t" \

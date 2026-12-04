@@ -7,7 +7,81 @@
 #ifndef _UECC_ASM_ARM_MONT_H_
 #define _UECC_ASM_ARM_MONT_H_
 
-#if (uECC_PLATFORM != uECC_arm_thumb) && uECC_ARM_USE_UMAAL
+#if (uECC_PLATFORM != uECC_arm_thumb) && uECC_USE_UNIFIED_MONT && \
+    (!uECC_ARM_USE_UMAAL || !uECC_ASM_MULT_UNROLL || uECC_ARM_NEED_5 || uECC_ARM_NEED_6 || uECC_ARM_NEED_7)
+/* Compact 1-word-per-iteration UMAAL/UMLAL Montgomery reduction for ARM/Thumb-2:
+   handles any num_words (5, 6, 7, 8, 12) in ~100 bytes of code. */
+uECC_MAYBE_UNUSED __attribute__((noinline))
+static void arm_mont_redc_generic(uECC_word_t *result,
+                                  uECC_word_t *product,
+                                  const uECC_word_t *mod,
+                                  uECC_mont_inv_t m0inv,
+                                  wordcount_t num_words) {
+    uECC_word_t tmp[uECC_MAX_WORDS];
+    uint32_t top_carry = 0;
+    uint32_t borrow, mask;
+    wordcount_t i;
+    for (i = 0; i < num_words; ++i) {
+        uint32_t q = product[i] * m0inv;
+        register uint32_t *r0 __asm__("r0") = product + i;
+        register const uint32_t *r1 __asm__("r1") = mod;
+        register uint32_t r2 __asm__("r2") = q;
+        register uint32_t r3 __asm__("r3") = (uint32_t)(uint8_t)num_words;
+        __asm__ volatile (
+            ".syntax unified \n\t"
+            "mov   r4, #0 \n\t"
+            "1: \n\t"
+            "ldr   r5, [r1], #4 \n\t"
+            "ldr   r6, [r0] \n\t"
+#if uECC_ARM_USE_UMAAL
+            "umaal r6, r4, r2, r5 \n\t"
+#else
+            "mov   r7, #0 \n\t"
+            "umlal r6, r7, r2, r5 \n\t"
+            "adds  r6, r6, r4 \n\t"
+            "adc   r4, r7, #0 \n\t"
+#endif
+            "str   r6, [r0], #4 \n\t"
+            "subs  r3, r3, #1 \n\t"
+            "bne   1b \n\t"
+            "mov   r3, r4 \n\t"
+            RESUME_SYNTAX
+            : "+r" (r0), "+r" (r1), "+r" (r2), "+r" (r3)
+            :
+            : "r4", "r5", "r6", "r7", "cc", "memory"
+        );
+        {
+            uint32_t s = product[i + num_words];
+            uint32_t c;
+            __asm__ volatile (
+                ".syntax unified \n\t"
+                "mov  %[c], #0 \n\t"
+                "adds %[s], %[s], %[k] \n\t"
+                "adc  %[c], %[c], #0 \n\t"
+                "adds %[s], %[s], %[tc] \n\t"
+                "adc  %[tc], %[c], #0 \n\t"
+                RESUME_SYNTAX
+                : [s] "+r" (s), [tc] "+r" (top_carry), [c] "=&r" (c)
+                : [k] "r" (r3)
+                : "cc"
+            );
+            product[i + num_words] = s;
+        }
+    }
+    borrow = uECC_vli_sub(tmp, product + num_words, mod, num_words);
+    mask = (uint32_t)0 - (borrow & (top_carry ^ 1u));
+    uECC_BARRIER_R(mask);
+    for (i = 0; i < num_words; ++i) {
+        result[i] = (product[num_words + i] & mask) | (tmp[i] & ~mask);
+    }
+}
+#endif
+
+#if (uECC_PLATFORM != uECC_arm_thumb) && uECC_USE_UNIFIED_MONT && \
+    (!uECC_ARM_USE_UMAAL || !uECC_ASM_MULT_UNROLL)
+#define uECC_vli_mont_redc arm_mont_redc_generic
+#define asm_mont_redc 1
+#elif (uECC_PLATFORM != uECC_arm_thumb) && uECC_ARM_USE_UMAAL
 
 #if uECC_ARM_NEED_8
 /* Zero-spill 8-word (256-bit) UMAAL Montgomery reduction: result = product * R^-1 mod mod.
@@ -878,14 +952,14 @@ static void arm_mont_redc_12(uint32_t *result, uint32_t *product,
 }
 #endif /* uECC_ARM_NEED_12 */
 
-#if uECC_ARM_NEED_8 || uECC_ARM_NEED_12
+#if uECC_ARM_NEED_8 || uECC_ARM_NEED_12 || uECC_USE_UNIFIED_MONT
 uECC_MAYBE_UNUSED static void uECC_vli_mont_redc(uECC_word_t *result,
                                                  uECC_word_t *product,
                                                  const uECC_word_t *mod,
                                                  uECC_mont_inv_t m0inv,
                                                  wordcount_t num_words) {
 #if uECC_ARM_NEED_8
-#if uECC_ARM_NEED_12
+#if uECC_ARM_NEED_12 || (uECC_USE_UNIFIED_MONT && (uECC_ARM_NEED_5 || uECC_ARM_NEED_6 || uECC_ARM_NEED_7))
     if (num_words == 8)
 #else
     (void)num_words;
@@ -896,8 +970,18 @@ uECC_MAYBE_UNUSED static void uECC_vli_mont_redc(uECC_word_t *result,
     }
 #endif
 #if uECC_ARM_NEED_12
+#if uECC_USE_UNIFIED_MONT && (uECC_ARM_NEED_5 || uECC_ARM_NEED_6 || uECC_ARM_NEED_7)
+    if (num_words == 12) {
+        arm_mont_redc_12(result, product, mod, m0inv);
+        return;
+    }
+#else
     (void)num_words;
     arm_mont_redc_12(result, product, mod, m0inv);
+#endif
+#endif
+#if uECC_USE_UNIFIED_MONT && (uECC_ARM_NEED_5 || uECC_ARM_NEED_6 || uECC_ARM_NEED_7)
+    arm_mont_redc_generic(result, product, mod, m0inv, num_words);
 #endif
 }
 #define asm_mont_redc 1
@@ -915,7 +999,7 @@ uECC_MAYBE_UNUSED static void uECC_vli_mont_mult(uECC_word_t *result,
 #define asm_mont_mult 1
 #define asm_mont_mult_8_only 1
 #endif /* uECC_ARM_NEED_8 */
-#endif /* uECC_ARM_NEED_8 || uECC_ARM_NEED_12 */
+#endif /* uECC_ARM_NEED_8 || uECC_ARM_NEED_12 || uECC_USE_UNIFIED_MONT */
 
 #elif (uECC_PLATFORM != uECC_arm_thumb)
 

@@ -62,6 +62,21 @@
 #define uECC_NUM_DBL_VARIANTS \
     (uECC_SUPPORTS_A_MINUS_3 + (uECC_SUPPORTS_secp256k1 != 0) + uECC_SUPPORTS_GENERIC_A)
 
+/* uECC_UNIFIED_MONT_L1 - Routes all enabled Weierstrass curves through a single shared generic
+   Montgomery field arithmetic engine (uECC_vli_mont_redc / uECC_vli_mont_mult) with on-the-fly
+   m0inv, R mod p, and R^2 mod p, compiling out all per-curve fast reductions (C and assembly),
+   static Montgomery ROM tables (mont_one, mont_r2, mont_G), and the separate ECDSA mod-n
+   Montgomery engine / n_inv ROM tables. Clean no-op when !uECC_HAS_WEIERSTRASS or
+   uECC_OPTIMIZATION_LEVEL == 0. Default: 0 (opt-in until L1-L6 Pareto sweep). */
+#ifndef uECC_UNIFIED_MONT_L1
+    #define uECC_UNIFIED_MONT_L1 0
+#endif
+#if (uECC_UNIFIED_MONT_L1 < 0) || (uECC_UNIFIED_MONT_L1 > 1)
+    #error "uECC_UNIFIED_MONT_L1 must be 0 or 1"
+#endif
+#define uECC_USE_UNIFIED_MONT \
+    (uECC_UNIFIED_MONT_L1 && uECC_HAS_WEIERSTRASS && (uECC_OPTIMIZATION_LEVEL > 0))
+
 #define uECC_ONLY_SECP160R1 (uECC_SUPPORTS_secp160r1 && \
     !uECC_SUPPORTS_secp192r1 && !uECC_SUPPORTS_secp224r1 && \
     !uECC_SUPPORTS_secp256r1 && !uECC_SUPPORTS_secp256k1 && \
@@ -229,11 +244,12 @@
 #if (uECC_ASM_MMOD < 0) || (uECC_ASM_MMOD > 2)
     #error "uECC_ASM_MMOD must be 0, 1, or 2"
 #endif
+#define uECC_WEIER_ASM_MMOD (uECC_ASM_MMOD && !uECC_USE_UNIFIED_MONT)
 
 /* uECC_MMOD_COMPACT - If nonzero (32-bit targets with uECC_ASM_MMOD == 0 and
    uECC_CONSTANT_TIME == 0), uses smaller, variable-time C fast reductions. */
 #ifndef uECC_MMOD_COMPACT
-    #define uECC_MMOD_COMPACT uECC_ARM_COMPACT_L1
+    #define uECC_MMOD_COMPACT (uECC_ARM_COMPACT_L1 && !uECC_USE_UNIFIED_MONT)
 #endif
 #if uECC_MMOD_COMPACT && uECC_CONSTANT_TIME
     #error "uECC_MMOD_COMPACT (variable-time reductions) cannot be used with uECC_CONSTANT_TIME"
@@ -243,7 +259,7 @@
    generic uECC_vli_modMult() (shift-and-subtract reduction) instead of Montgomery multiplication
    (smaller on some targets, but slower). Always 1 at level 0. */
 #ifndef uECC_MODN_GENERIC
-    #define uECC_MODN_GENERIC ((uECC_OPTIMIZATION_LEVEL == 0) || uECC_ARM_COMPACT_L1)
+    #define uECC_MODN_GENERIC ((uECC_OPTIMIZATION_LEVEL == 0) || (uECC_ARM_COMPACT_L1 && !uECC_USE_UNIFIED_MONT))
 #endif
 #if (uECC_OPTIMIZATION_LEVEL == 0) && !uECC_MODN_GENERIC
     #error "uECC_MODN_GENERIC=0 is not supported at optimization level 0"
@@ -980,21 +996,22 @@
 #if (uECC_MODN_MULT < 0) || (uECC_MODN_MULT > 2)
     #error "uECC_MODN_MULT must be 0, 1, or 2"
 #endif
-#define uECC_MODN_MULT_TABLE (uECC_HAS_ECDSA && (uECC_MODN_MULT == 2) && !uECC_MODN_GENERIC)
+#define uECC_MODN_MULT_TABLE (uECC_HAS_ECDSA && (uECC_MODN_MULT == 2) && !uECC_MODN_GENERIC && !uECC_USE_UNIFIED_MONT)
 
 #define uECC_USE_P256_MONT \
-    (uECC_SUPPORTS_secp256r1 && (uECC_OPTIMIZATION_LEVEL > 0) && uECC_P256_MONTGOMERY)
-#define uECC_USE_MONT (uECC_USE_P256_MONT || uECC_USE_BRAINPOOL_MONT)
-#define uECC_ALL_MONT_CURVES (uECC_USE_MONT && \
+    (uECC_SUPPORTS_secp256r1 && (uECC_OPTIMIZATION_LEVEL > 0) && uECC_P256_MONTGOMERY && !uECC_USE_UNIFIED_MONT)
+#define uECC_USE_MONT (uECC_USE_P256_MONT || uECC_USE_BRAINPOOL_MONT || uECC_USE_UNIFIED_MONT)
+#define uECC_ALL_MONT_CURVES (uECC_USE_UNIFIED_MONT || (uECC_USE_MONT && \
     !uECC_SUPPORTS_secp160r1 && !uECC_SUPPORTS_secp192r1 && !uECC_SUPPORTS_secp224r1 && \
     !uECC_SUPPORTS_secp256k1 && !uECC_SUPPORTS_secp384r1 && \
-    (!uECC_SUPPORTS_secp256r1 || uECC_USE_P256_MONT))
+    (!uECC_SUPPORTS_secp256r1 || uECC_USE_P256_MONT)))
 
 /* uECC_USE_MONT_REDC - If nonzero, enables generic Montgomery reduction
    (uECC_vli_mont_redc) and optional fused Montgomery multiplication
-   (uECC_vli_mont_mult). Enabled automatically for Brainpool curves at L >= 1. */
+   (uECC_vli_mont_mult). Enabled automatically for Brainpool curves at L >= 1
+   and whenever uECC_USE_UNIFIED_MONT is active. */
 #ifndef uECC_USE_MONT_REDC
-    #define uECC_USE_MONT_REDC uECC_USE_BRAINPOOL_MONT
+    #define uECC_USE_MONT_REDC (uECC_USE_BRAINPOOL_MONT || uECC_USE_UNIFIED_MONT)
 #endif
 
 #define uECC_USE_SECP256K1_GLV (uECC_HAS_ECDSA && uECC_SECP256K1_GLV && uECC_SUPPORTS_secp256k1)
@@ -1402,7 +1419,7 @@
 
 #define uECC_DESKTOP_TABLES (uECC_X64_DESKTOP_TABLES || uECC_ARM64_DESKTOP_TABLES)
 #define uECC_WEIER_DESKTOP_ACTIVE \
-    (uECC_HAS_WEIERSTRASS && uECC_FIXED_BASE_COMB && \
+    (uECC_HAS_WEIERSTRASS && uECC_FIXED_BASE_COMB && !uECC_USE_UNIFIED_MONT && \
      (uECC_ARM64_DESKTOP_TABLES || \
       (uECC_X64_DESKTOP_TABLES && (uECC_MULT_WINDOW || uECC_CONSTANT_TIME))))
 
@@ -1574,7 +1591,7 @@
         #warning "uECC_P256_MONTGOMERY=1 without assembly fast reduction (uECC_ASM_MMOD=0) is larger, uses more RAM, and is slower than optimization level >= 2"
     #endif
     #if uECC_ONLY_SECP256R1 && !uECC_SUPPORTS_CURVE25519 && !uECC_ENABLE_VLI_API && \
-        !uECC_P256_MONTGOMERY && (uECC_OPTIMIZATION_LEVEL >= 1) && \
+        !uECC_USE_UNIFIED_MONT && !uECC_P256_MONTGOMERY && (uECC_OPTIMIZATION_LEVEL >= 1) && \
         ((uECC_IS_ARM32_OR_THUMB2 && !uECC_ARM_USE_UMAAL && uECC_ASM_MMOD && \
           uECC_ASM_MULT_UNROLL && uECC_ARM_P256_FUSED) || \
          ((uECC_PLATFORM == uECC_dspic33a) && uECC_ASM_MMOD) || \
@@ -1599,7 +1616,7 @@
         (uECC_PLATFORM != uECC_avr)
         #warning "uECC_FIXED_BASE_COMB=1 with uECC_COMB_TEETH=5 (t5T1) is larger and slower than uECC_FIXED_BASE_COMB=2 with uECC_COMB_TEETH=4 (t4T2)"
     #endif
-    #if uECC_HAS_ECDSA && !uECC_MODN_GENERIC && (uECC_MODN_MULT == 1) && \
+    #if uECC_HAS_ECDSA && !uECC_MODN_GENERIC && !uECC_USE_UNIFIED_MONT && (uECC_MODN_MULT == 1) && \
         !uECC_MULTI_CURVE && (uECC_PLATFORM != uECC_pic18)
         #warning "uECC_MODN_MULT=1 is larger, uses more RAM, and is slower than uECC_MODN_MULT=2 in single-curve builds"
     #endif
