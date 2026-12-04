@@ -38,6 +38,8 @@
 
 #if (uECC_SAFEGCD == 1) && uECC_X64_SAFEGCD62
     #include "asm_x64_safegcd.inc"
+#elif (uECC_SAFEGCD == 1) && uECC_ARM64_SAFEGCD62
+    #include "asm_arm64_safegcd.inc"
 #elif (uECC_SAFEGCD == 1)
 
 /* Constant-time modular inversion using the "safegcd" algorithm of Bernstein and

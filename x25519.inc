@@ -161,6 +161,8 @@ uECC_NOINLINE static void fe25519_canonical(uECC_word_t *a) {
     #include "asm_x25519_riscv.inc"
 #elif uECC_X25519_X64_ASM
     #include "asm_x25519_x64.inc"
+#elif uECC_ARM64_ASM
+    #include "asm_x25519_arm64.inc"
 #endif
 #if (defined(__GNUC__) && ((__GNUC__ > 4) || (__GNUC__ == 4 && __GNUC_MINOR__ >= 6))) || defined(__clang__)
 #pragma GCC diagnostic pop
@@ -283,8 +285,8 @@ static void fe25519_cswap(uECC_word_t *a, uECC_word_t *b, uECC_word_t swap) {
    Field arithmetic modulo 2p = 2^256 - 38
    ============================================================================ */
 
-#if uECC_X25519_X64_ASM
-/* Provided by asm_x25519_x64.inc. */
+#if uECC_X25519_X64_ASM || uECC_ARM64_ASM
+/* Provided by asm_x25519_x64.inc / asm_x25519_arm64.inc. */
 #elif (uECC_WORD_SIZE == 8) && SUPPORTS_INT128 && (uECC_OPTIMIZATION_LEVEL >= 1)
 
 /* ---- Fast unrolled 4x64 uECC_dword_t kernels for 64-bit targets (ARM64 / RV64 / x86-64 C fallback) ---- */

@@ -68,7 +68,7 @@
 #include "optimization-levels.inc"
 /* On x86-64 at L2+, stack/code size is unconstrained; let the compiler inline
    hot field/point helpers freely while keeping L1 compact for monotonicity. */
-#if (uECC_PLATFORM == uECC_x86_64) && uECC_HAVE_GNU_ASM && (uECC_OPTIMIZATION_LEVEL >= 2)
+#if ((uECC_PLATFORM == uECC_x86_64) || uECC_ARM64_ASM) && uECC_HAVE_GNU_ASM && (uECC_OPTIMIZATION_LEVEL >= 2)
     #undef uECC_NOINLINE
     #define uECC_NOINLINE
 #endif
@@ -381,6 +381,10 @@ uECC_MAYBE_UNUSED static uECC_word_t ct_eq_mask(uint8_t a, uint8_t b) {
 
 #if (uECC_PLATFORM == uECC_x86_64) && uECC_HAVE_GNU_ASM && (uECC_WORD_SIZE == 8) && uECC_X64_ASM
     #include "asm_x64.inc"
+#endif
+
+#if (uECC_PLATFORM == uECC_arm64) && uECC_HAVE_GNU_ASM && (uECC_WORD_SIZE == 8) && uECC_ARM64_ASM
+    #include "asm_arm64.inc"
 #endif
 #if (defined(__GNUC__) && ((__GNUC__ > 4) || (__GNUC__ == 4 && __GNUC_MINOR__ >= 6))) || defined(__clang__)
 #pragma GCC diagnostic pop
@@ -5596,7 +5600,7 @@ static int8_t wmof_next(const uECC_word_t *k, bitcount_t *pos, uint8_t w, wordco
         uECC_word_t m = (uECC_word_t)((uECC_word_t)1 << b);
         x &= (uECC_word_t)((m << 1) - 1);
         if (x) {
-#if (uECC_PLATFORM == uECC_x86_64) && (uECC_WORD_SIZE == 8) && uECC_HAVE_GNU_ASM
+#if ((uECC_PLATFORM == uECC_x86_64) || uECC_ARM64_ASM) && (uECC_WORD_SIZE == 8) && uECC_HAVE_GNU_ASM
             b = (uint8_t)(63 - __builtin_clzll(x));
 #else
             while (!(x & m)) {

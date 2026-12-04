@@ -101,6 +101,20 @@
       ((uECC_PLATFORM == uECC_arm) || (uECC_PLATFORM == uECC_arm_thumb) || \
        (uECC_PLATFORM == uECC_arm_thumb2))))
 
+/* uECC_ARM64_ASM - Enables AArch64 (ARM64) inline assembly for shared VLI, Montgomery,
+   Weierstrass curve-specific field kernels, and F_{2^255-19} Curve25519/Ed25519 kernels.
+   Default: 0 (opt-in via -DuECC_ARM64_ASM=1 at optimization level >= 1). */
+#ifndef uECC_ARM64_ASM
+    #define uECC_ARM64_ASM 0
+#endif
+
+/* uECC_ARM64_SAFEGCD62 - Uses 62-bit signed-limb SafeGCD (asm_arm64_safegcd.inc) in place
+   of 30-bit s30 when uECC_SAFEGCD == 1 on AArch64 with GNU asm and __int128.
+   Default: 0 (opt-in via -DuECC_ARM64_SAFEGCD62=1 at optimization level >= 1). */
+#ifndef uECC_ARM64_SAFEGCD62
+    #define uECC_ARM64_SAFEGCD62 0
+#endif
+
 /* Level 1 on ARM with uECC_CONSTANT_TIME == 0 favors code size: it uses the smaller
    (variable-time) C fast reductions, the generic mod-n multiplication (uECC_vli_modMult),
    and the binary extended Euclidean inversion. Levels >= 2 (and level 1 with
@@ -495,7 +509,7 @@
     #if (uECC_OPTIMIZATION_LEVEL <= 2)
         #define uECC_COMB_SELECT_FAST 0
     #elif uECC_IS_ARM32_OR_THUMB2 || (uECC_PLATFORM == uECC_msp430) || \
-          (uECC_PLATFORM == uECC_dspic33a) || uECC_IS_RISCV_ASM
+          (uECC_PLATFORM == uECC_dspic33a) || uECC_IS_RISCV_ASM || uECC_ARM64_ASM
         #define uECC_COMB_SELECT_FAST 2
     #elif uECC_IS_ARM_THUMB || (uECC_PLATFORM == uECC_mips)
         #define uECC_COMB_SELECT_FAST ((uECC_OPTIMIZATION_LEVEL >= 5) ? 2 : 1)
@@ -990,7 +1004,7 @@
    Default: L1 on x86-64 (smaller & faster), L5 on ARM32/Thumb-2, AVR, PIC18/24/33A,
    L6 on MSP430, MIPS32, and RISC-V. */
 #ifndef uECC_X25519_ASM_ADDSUB
-    #if uECC_X25519_X64_ASM
+    #if uECC_X25519_X64_ASM || uECC_ARM64_ASM
         #define uECC_X25519_ASM_ADDSUB (uECC_OPTIMIZATION_LEVEL >= 1)
     #elif !uECC_X25519_ASM_FE
         #define uECC_X25519_ASM_ADDSUB 0
@@ -1249,6 +1263,22 @@
 #if uECC_X25519_X64_ADX && \
     (!uECC_X25519_X64_ASM || !defined(__BMI2__) || !defined(__ADX__))
     #error "uECC_X25519_X64_ADX=1 requires uECC_X25519_X64_ASM=1 and BMI2/ADX support (-mbmi2 -madx)"
+#endif
+#if (uECC_ARM64_ASM < 0) || (uECC_ARM64_ASM > 1)
+    #error "uECC_ARM64_ASM must be 0 or 1"
+#endif
+#if uECC_ARM64_ASM && \
+    ((uECC_PLATFORM != uECC_arm64) || (uECC_WORD_SIZE != 8) || \
+     !uECC_HAVE_GNU_ASM || (uECC_OPTIMIZATION_LEVEL == 0))
+    #error "uECC_ARM64_ASM=1 requires ARM64 (AArch64) with uECC_WORD_SIZE=8, GNU inline asm, and optimization level >= 1"
+#endif
+#if (uECC_ARM64_SAFEGCD62 < 0) || (uECC_ARM64_SAFEGCD62 > 1)
+    #error "uECC_ARM64_SAFEGCD62 must be 0 or 1"
+#endif
+#if uECC_ARM64_SAFEGCD62 && \
+    ((uECC_PLATFORM != uECC_arm64) || (uECC_WORD_SIZE != 8) || \
+     !uECC_HAVE_GNU_ASM || !SUPPORTS_INT128 || (uECC_OPTIMIZATION_LEVEL == 0))
+    #error "uECC_ARM64_SAFEGCD62=1 requires ARM64 (AArch64) with uECC_WORD_SIZE=8, GNU inline asm, __int128, and optimization level >= 1"
 #endif
 #if uECC_ARM_USE_UMAAL && \
     (uECC_IS_ARM_THUMB || \

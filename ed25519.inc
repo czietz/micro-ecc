@@ -91,7 +91,7 @@ static void sc25519_from_bytes(uECC_word_t *out, const uint8_t in[32]) {
 /* 256x256 -> 512-bit unsigned multiply for mod-L scalar reduction.
    Reuses uECC_vli_mult when already linked; uses a tiny schoolbook loop in standalone
    fused-fe25519 builds to avoid pulling in a large unrolled generic multiplier. */
-#if uECC_HAS_WEIERSTRASS || (!asm_fe25519_mul && !uECC_X25519_X64_ASM && !uECC_X25519_ARM_FUSED && !((uECC_WORD_SIZE == 8) && SUPPORTS_INT128 && (uECC_OPTIMIZATION_LEVEL >= 1)))
+#if uECC_HAS_WEIERSTRASS || (!asm_fe25519_mul && !uECC_X25519_X64_ASM && !uECC_ARM64_ASM && !uECC_X25519_ARM_FUSED && !((uECC_WORD_SIZE == 8) && SUPPORTS_INT128 && (uECC_OPTIMIZATION_LEVEL >= 1)))
 static void sc25519_mult256(uECC_word_t *out, const uECC_word_t *a, const uECC_word_t *b) {
     uECC_vli_mult(out, a, b, uECC_X25519_WORDS);
 }
@@ -543,7 +543,7 @@ static int8_t ed25519_wmof_next(const uint8_t k[32], int *pos, uint8_t w) {
         uint8_t m = (uint8_t)(1u << b);
         x &= (uint8_t)(((unsigned)m << 1) - 1u);
         if (x) {
-#if (uECC_PLATFORM == uECC_x86_64) && uECC_HAVE_GNU_ASM
+#if ((uECC_PLATFORM == uECC_x86_64) || uECC_ARM64_ASM) && uECC_HAVE_GNU_ASM
             b = (uint8_t)(31 - __builtin_clz((unsigned)x));
 #else
             while (!(x & m)) {
