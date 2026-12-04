@@ -74,15 +74,48 @@ uECC_NOINLINE static uint32_t sha256_sigma3(uint32_t x,
                                             uint8_t is_shr) {
     return sha256_rotshr(x, r0, 0) ^ sha256_rotshr(x, r1, 0) ^ sha256_rotshr(x, r2, is_shr);
 }
+#elif uECC_RV_HAS_ZBB
+static __inline__ __attribute__((always_inline)) uint32_t sha256_rotr(uint32_t x, unsigned n) {
+    uint32_t r;
+#if (uECC_PLATFORM == uECC_riscv64)
+    __asm__("roriw %0, %1, %2" : "=r"(r) : "r"(x), "I"(n));
+#else
+    __asm__("rori %0, %1, %2" : "=r"(r) : "r"(x), "I"(n));
+#endif
+    return r;
+}
 #else
 static uint32_t sha256_rotr(uint32_t x, unsigned n) {
     return (x >> n) | (x << (32u - n));
 }
 #endif
 
+#if uECC_RV_HAS_ZBB
+static __inline__ __attribute__((always_inline)) uint32_t sha256_ch_zbb(uint32_t e,
+                                                                        uint32_t f,
+                                                                        uint32_t g) {
+    uint32_t t;
+    __asm__("andn %0, %2, %1" : "=r"(t) : "r"(e), "r"(g));
+    return (e & f) ^ t;
+}
+#endif
+
 static uint32_t sha256_load_be32(const uint8_t *p) {
+#if uECC_RV_HAS_ZBB && (!defined(__BYTE_ORDER__) || (__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__))
+    /* block is always ctx->buf (offset 40 in 4B-aligned uECC_SHA256_State). */
+    uint32_t v;
+#if (uECC_PLATFORM == uECC_riscv64)
+    __asm__("lwu %0, 0(%1)\n\trev8 %0, %0\n\tsrli %0, %0, 32"
+            : "=&r"(v) : "r"(p), "m"(*(const uint8_t (*)[4])p));
+#else
+    __asm__("lw %0, 0(%1)\n\trev8 %0, %0"
+            : "=&r"(v) : "r"(p), "m"(*(const uint8_t (*)[4])p));
+#endif
+    return v;
+#else
     return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) |
            ((uint32_t)p[2] << 8)  |  (uint32_t)p[3];
+#endif
 }
 
 #endif /* !asm_sha256_compress || asm_sha256_need_c_fallback */
@@ -146,7 +179,11 @@ uECC_NOINLINE static void sha256_compress(uint32_t state[8], const uint8_t block
             s1 = sha256_rotr(v[4], 6u) ^ sha256_rotr(v[4], 11u) ^ sha256_rotr(v[4], 25u);
             s0 = sha256_rotr(v[0], 2u) ^ sha256_rotr(v[0], 13u) ^ sha256_rotr(v[0], 22u);
 #endif
+#if uECC_RV_HAS_ZBB
+            ch = sha256_ch_zbb(v[4], v[5], v[6]);
+#else
             ch = (v[4] & v[5]) ^ ((~v[4]) & v[6]);
+#endif
             temp1 = v[7] + s1 + ch + sha256_read_u32_rom(&sha256_K[i]) + w;
             maj = (v[0] & v[1]) ^ (v[0] & v[2]) ^ (v[1] & v[2]);
             temp2 = s0 + maj;
@@ -159,7 +196,11 @@ uECC_NOINLINE static void sha256_compress(uint32_t state[8], const uint8_t block
         }
 #else
         s1 = sha256_rotr(e, 6u) ^ sha256_rotr(e, 11u) ^ sha256_rotr(e, 25u);
+#if uECC_RV_HAS_ZBB
+        ch = sha256_ch_zbb(e, f, g);
+#else
         ch = (e & f) ^ ((~e) & g);
+#endif
         temp1 = h + s1 + ch + sha256_read_u32_rom(&sha256_K[i]) + w;
         s0 = sha256_rotr(a, 2u) ^ sha256_rotr(a, 13u) ^ sha256_rotr(a, 22u);
         maj = (a & b) ^ (a & c) ^ (b & c);
@@ -193,6 +234,8 @@ static void sha256_compress(uint32_t state[8], const uint8_t block[64]) {
     }
     sha256_compress_c(state, block);
 #endif
+#elif defined(uECC_EMBEDDED_SHA256_COMPRESS)
+    uECC_EMBEDDED_SHA256_COMPRESS(state, block, sha256_K);
 #else
     x64_sha256_compress(state, block, sha256_K);
 #endif

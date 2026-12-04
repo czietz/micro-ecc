@@ -729,7 +729,7 @@ static int8_t ed25519_wmof_next(const uint8_t k[32], int *pos, uint8_t w) {
         uint8_t m = (uint8_t)(1u << b);
         x &= (uint8_t)(((unsigned)m << 1) - 1u);
         if (x) {
-#if ((uECC_PLATFORM == uECC_x86_64) || uECC_ARM64_ASM) && uECC_HAVE_GNU_ASM
+#if (((uECC_PLATFORM == uECC_x86_64) || uECC_ARM64_ASM) && uECC_HAVE_GNU_ASM) || uECC_RV_HAS_ZBB
             b = (uint8_t)(31 - __builtin_clz((unsigned)x));
 #else
             while (!(x & m)) {

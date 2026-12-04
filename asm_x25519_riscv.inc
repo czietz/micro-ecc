@@ -654,6 +654,18 @@ uECC_NOINLINE static void fe25519_sq(uint64_t *r, const uint64_t *a) {
         "mv    a7, t1 \n\t"
         /* Double (a2..a7) */
         "srli  t5, a7, 63 \n\t"
+#if uECC_RV_HAS_ZBA
+        "srli  t4, a6, 63 \n\t"
+        "sh1add a7, a7, t4 \n\t"
+        "srli  t4, a5, 63 \n\t"
+        "sh1add a6, a6, t4 \n\t"
+        "srli  t4, a4, 63 \n\t"
+        "sh1add a5, a5, t4 \n\t"
+        "srli  t4, a3, 63 \n\t"
+        "sh1add a4, a4, t4 \n\t"
+        "srli  t4, a2, 63 \n\t"
+        "sh1add a3, a3, t4 \n\t"
+#else
         "slli  a7, a7, 1 \n\t"
         "srli  t4, a6, 63 \n\t"
         "or    a7, a7, t4 \n\t"
@@ -669,6 +681,7 @@ uECC_NOINLINE static void fe25519_sq(uint64_t *r, const uint64_t *a) {
         "slli  a3, a3, 1 \n\t"
         "srli  t4, a2, 63 \n\t"
         "or    a3, a3, t4 \n\t"
+#endif
         "slli  a2, a2, 1 \n\t"
         /* Add diagonal squares s1^2..s4^2 -> (s5..s8, a3..a6) */
         "mul   s5, s1, s1 \n\t"

@@ -286,11 +286,18 @@ uECC_CT_NOINLINE static int64_t s62_divsteps_var(int64_t eta, uint64_t f, uint64
     "add   " ch ", " ch ", t3 \n\t"
 
 /* Arithmetic right shift by 62 of signed 128-bit (ch:cl). */
+#if uECC_RV_HAS_ZBA
+#define RV64_S62_SHR62(cl, ch) \
+    "srli  " cl ", " cl ", 62 \n\t" \
+    "sh2add " cl ", " ch ", " cl " \n\t" \
+    "srai  " ch ", " ch ", 62 \n\t"
+#else
 #define RV64_S62_SHR62(cl, ch) \
     "srli  " cl ", " cl ", 62 \n\t" \
     "slli  t3, " ch ", 2 \n\t" \
     "or    " cl ", " cl ", t3 \n\t" \
     "srai  " ch ", " ch ", 62 \n\t"
+#endif
 
 /* (d, e) = t * (d, e) / 2^62 mod modulus, keeping d and e in (-2 * modulus, modulus). */
 uECC_CT_NOINLINE static void s62_update_de(int64_t *d,
@@ -313,11 +320,18 @@ uECC_CT_NOINLINE static void s62_update_de(int64_t *d,
         "ld    s4, 24(a2) \n\t"
         /* cnt = len - 1; sd = d[len-1] >> 63; se = e[len-1] >> 63. */
         "addi  a5, a5, -1 \n\t"
+#if uECC_RV_HAS_ZBA
+        "sh3add t1, a5, a0 \n\t"
+        "ld    t2, 0(t1) \n\t"
+        "srai  t2, t2, 63 \n\t"
+        "sh3add t1, a5, a1 \n\t"
+#else
         "slli  t0, a5, 3 \n\t"
         "add   t1, a0, t0 \n\t"
         "ld    t2, 0(t1) \n\t"
         "srai  t2, t2, 63 \n\t"
         "add   t1, a1, t0 \n\t"
+#endif
         "ld    t3, 0(t1) \n\t"
         "srai  t3, t3, 63 \n\t"
         /* md = (u & sd) + (v & se) -> s5; me = (q & sd) + (r & se) -> s6. */

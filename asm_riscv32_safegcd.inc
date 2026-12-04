@@ -146,11 +146,18 @@ uECC_NOINLINE static int32_t s30_divsteps_var(int32_t eta, uint32_t f, uint32_t 
     "add   " ch ", " ch ", t3 \n\t"
 
 /* Arithmetic right shift by 30 of signed 64-bit (ch:cl). */
+#if uECC_RV_HAS_ZBA
+#define RV32_S30_SHR30(cl, ch) \
+    "srli  " cl ", " cl ", 30 \n\t" \
+    "sh2add " cl ", " ch ", " cl " \n\t" \
+    "srai  " ch ", " ch ", 30 \n\t"
+#else
 #define RV32_S30_SHR30(cl, ch) \
     "srli  " cl ", " cl ", 30 \n\t" \
     "slli  t3, " ch ", 2 \n\t" \
     "or    " cl ", " cl ", t3 \n\t" \
     "srai  " ch ", " ch ", 30 \n\t"
+#endif
 
 /* (d, e) = t * (d, e) / 2^30 mod modulus (see s30_update_de in modinv.inc). */
 uECC_CT_NOINLINE static void s30_update_de_asm(int32_t *de,
@@ -169,8 +176,12 @@ uECC_CT_NOINLINE static void s30_update_de_asm(int32_t *de,
         "lw    s4, 12(a1) \n\t"
         /* cnt = len - 1; sd = d[len-1] >> 31; se = e[len-1] >> 31. */
         "addi  a3, a3, -1 \n\t"
+#if uECC_RV_HAS_ZBA
+        "sh2add t1, a3, a0 \n\t"
+#else
         "slli  t0, a3, 2 \n\t"
         "add   t1, a0, t0 \n\t"
+#endif
         "lw    t2, 0(t1) \n\t"
         "srai  t2, t2, 31 \n\t"
         "lw    t3, " RV32_S30_E0 "(t1) \n\t"

@@ -150,6 +150,34 @@
     #define uECC_ARM64_SHA_ASM 0
 #endif
 
+/* uECC_EMBEDDED_SHA_ASM - Enables embedded SHA-256 and SHA-512 assembly compression kernels
+   (asm_msp430_sha.inc, asm_pic18_sha.inc, asm_arm_sha.inc, asm_avr_sha.inc) on MSP430/MSP430X,
+   PIC18, ARM32/Thumb-2/Thumb-1, and AVR at optimization level >= 1. Clean no-op on targets
+   without an embedded SHA assembly backend or when built-in SHA is disabled.
+   Default: 0 (opt-in via -DuECC_EMBEDDED_SHA_ASM=1 until Pareto sweep). */
+#ifndef uECC_EMBEDDED_SHA_ASM
+    #define uECC_EMBEDDED_SHA_ASM 0
+#endif
+
+/* uECC_RV_BITMANIP - Enables standard RVA22/RVA23 RISC-V Zba (__riscv_zba) and Zbb
+   (__riscv_zbb) bitmanip optimizations (rori/roriw, rev8, andn, clz/ctz, sh1add/sh2add/sh3add)
+   in SHA-256/SHA-512, wMOF, SafeGCD, and RISC-V assembly kernels. Clean no-op on base
+   RV32/RV64 builds without __riscv_zba / __riscv_zbb.
+   Default: 0 (opt-in via -DuECC_RV_BITMANIP=1 on RISC-V at optimization level >= 1). */
+#ifndef uECC_RV_BITMANIP
+    #define uECC_RV_BITMANIP 0
+#endif
+#if uECC_RV_BITMANIP && defined(__riscv_zba)
+    #define uECC_RV_HAS_ZBA 1
+#else
+    #define uECC_RV_HAS_ZBA 0
+#endif
+#if uECC_RV_BITMANIP && defined(__riscv_zbb)
+    #define uECC_RV_HAS_ZBB 1
+#else
+    #define uECC_RV_HAS_ZBB 0
+#endif
+
 /* Level 1 on ARM with uECC_CONSTANT_TIME == 0 favors code size: it uses the smaller
    (variable-time) C fast reductions, the generic mod-n multiplication (uECC_vli_modMult),
    and the binary extended Euclidean inversion. Levels >= 2 (and level 1 with
@@ -1477,6 +1505,17 @@
 #endif
 #if uECC_RV_SAFEGCD_ASM && (!uECC_IS_RISCV_ASM || (uECC_OPTIMIZATION_LEVEL == 0))
     #error "uECC_RV_SAFEGCD_ASM=1 requires RISC-V with M extension (RV32IM/RV64IM), GNU inline asm, and optimization level >= 1"
+#endif
+#if (uECC_EMBEDDED_SHA_ASM < 0) || (uECC_EMBEDDED_SHA_ASM > 1)
+    #error "uECC_EMBEDDED_SHA_ASM must be 0 or 1"
+#endif
+#if (uECC_RV_BITMANIP < 0) || (uECC_RV_BITMANIP > 1)
+    #error "uECC_RV_BITMANIP must be 0 or 1"
+#endif
+#if uECC_RV_BITMANIP && \
+    (((uECC_PLATFORM != uECC_riscv32) && (uECC_PLATFORM != uECC_riscv64)) || \
+     !uECC_HAVE_GNU_ASM || (uECC_OPTIMIZATION_LEVEL == 0))
+    #error "uECC_RV_BITMANIP=1 requires RISC-V (RV32/RV64) with GNU inline asm and optimization level >= 1"
 #endif
 #if uECC_ARM_USE_UMAAL && \
     (uECC_IS_ARM_THUMB || \

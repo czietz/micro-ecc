@@ -11,6 +11,45 @@
    Fixed-register kernels avoid s0/fp, sp, ra, gp, and tp so they work safely under both
    GCC and Clang with or without -fomit-frame-pointer. */
 
+#if uECC_RV_HAS_ZBA
+    #define uECC_RV64_SH1ADD(rd, rs1, rs2) "sh1add " rd ", " rs1 ", " rs2 " \n\t"
+    #define uECC_RV64_SH3ADD(rd, rs1, rs2) "sh3add " rd ", " rs1 ", " rs2 " \n\t"
+    #define uECC_RV64_DBL6 \
+        "srli  t5, a7, 63 \n\t" \
+        "srli  t4, a6, 63 \n\t" \
+        "sh1add a7, a7, t4 \n\t" \
+        "srli  t4, a5, 63 \n\t" \
+        "sh1add a6, a6, t4 \n\t" \
+        "srli  t4, a4, 63 \n\t" \
+        "sh1add a5, a5, t4 \n\t" \
+        "srli  t4, a3, 63 \n\t" \
+        "sh1add a4, a4, t4 \n\t" \
+        "srli  t4, a2, 63 \n\t" \
+        "sh1add a3, a3, t4 \n\t" \
+        "slli  a2, a2, 1 \n\t"
+#else
+    #define uECC_RV64_SH1ADD(rd, rs1, rs2) "slli " rd ", " rs1 ", 1 \n\t" "or " rd ", " rd ", " rs2 " \n\t"
+    #define uECC_RV64_SH3ADD(rd, rs1, rs2) "slli " rd ", " rs1 ", 3 \n\t" "add " rd ", " rd ", " rs2 " \n\t"
+    #define uECC_RV64_DBL6 \
+        "srli  t5, a7, 63 \n\t" \
+        "slli  a7, a7, 1 \n\t" \
+        "srli  t4, a6, 63 \n\t" \
+        "or    a7, a7, t4 \n\t" \
+        "slli  a6, a6, 1 \n\t" \
+        "srli  t4, a5, 63 \n\t" \
+        "or    a6, a6, t4 \n\t" \
+        "slli  a5, a5, 1 \n\t" \
+        "srli  t4, a4, 63 \n\t" \
+        "or    a5, a5, t4 \n\t" \
+        "slli  a4, a4, 1 \n\t" \
+        "srli  t4, a3, 63 \n\t" \
+        "or    a4, a4, t4 \n\t" \
+        "slli  a3, a3, 1 \n\t" \
+        "srli  t4, a2, 63 \n\t" \
+        "or    a3, a3, t4 \n\t" \
+        "slli  a2, a2, 1 \n\t"
+#endif
+
 #define uECC_RV64_DO_MULT_UNROLL uECC_ASM_MULT_UNROLL
 #define uECC_RV64_MULT_4 (uECC_RV64_DO_MULT_UNROLL && \
     (uECC_SUPPORTS_224 || uECC_SUPPORTS_256 || uECC_ENABLE_VLI_API))
@@ -154,8 +193,7 @@ uECC_VLI_MAYBE_UNUSED uECC_VLI_API void uECC_vli_rshift1(uECC_word_t *vli, wordc
         return;
     }
     __asm__ volatile (
-        "slli %[p], %[n], 3 \n\t"
-        "add  %[p], %[p], %[v] \n\t"
+        uECC_RV64_SH3ADD("%[p]", "%[n]", "%[v]")
         "1: \n\t"
         "addi %[p], %[p], -8 \n\t"
         "ld   %[a], 0(%[p]) \n\t"
@@ -193,8 +231,7 @@ uECC_VLI_MAYBE_UNUSED uECC_VLI_API void uECC_vli_modAdd(uECC_word_t *result,
 #endif
     c = uECC_vli_add(result, left, right, num_words);
     __asm__ volatile (
-        "slli %[end], %[n], 3 \n\t"
-        "add  %[end], %[end], %[r] \n\t"
+        uECC_RV64_SH3ADD("%[end]", "%[n]", "%[r]")
         "mv   %[p], %[r] \n\t"
         "mv   %[q], %[mod] \n\t"
         "li   %[br], 0 \n\t"
@@ -252,8 +289,7 @@ uECC_VLI_MAYBE_UNUSED uECC_VLI_API void uECC_vli_modSub(uECC_word_t *result,
 #endif
     mask = uECC_vli_sub(result, left, right, num_words);
     __asm__ volatile (
-        "slli %[end], %[n], 3 \n\t"
-        "add  %[end], %[end], %[r] \n\t"
+        uECC_RV64_SH3ADD("%[end]", "%[n]", "%[r]")
         "sub  %[mask], zero, %[mask] \n\t"
         "mv   %[p], %[r] \n\t"
         "mv   %[q], %[mod] \n\t"
@@ -435,23 +471,7 @@ uECC_RV64_MULT_LOOP(uECC_word_t *result,
     "mv    a6, t2 \n\t" \
     "mv    a7, t1 \n\t" \
     /* Double (a2..a7) -> (t5=top_bit, a7..a2) shifted left 1 */ \
-    "srli  t5, a7, 63 \n\t" \
-    "slli  a7, a7, 1 \n\t" \
-    "srli  t4, a6, 63 \n\t" \
-    "or    a7, a7, t4 \n\t" \
-    "slli  a6, a6, 1 \n\t" \
-    "srli  t4, a5, 63 \n\t" \
-    "or    a6, a6, t4 \n\t" \
-    "slli  a5, a5, 1 \n\t" \
-    "srli  t4, a4, 63 \n\t" \
-    "or    a5, a5, t4 \n\t" \
-    "slli  a4, a4, 1 \n\t" \
-    "srli  t4, a3, 63 \n\t" \
-    "or    a4, a4, t4 \n\t" \
-    "slli  a3, a3, 1 \n\t" \
-    "srli  t4, a2, 63 \n\t" \
-    "or    a3, a3, t4 \n\t" \
-    "slli  a2, a2, 1 \n\t" \
+    uECC_RV64_DBL6 \
     /* Add diagonal squares s1^2, s2^2, s3^2, s4^2 -> (s5=p0, s6=p1, s7=p2, s8=p3, a3=p4, a4=p5, a5=p6, a6=p7) */ \
     "mul   s5, s1, s1 \n\t" \
     "mulhu t1, s1, s1 \n\t" \
@@ -721,6 +741,14 @@ static void vli_square_3(uECC_word_t *result, const uECC_word_t *left) {
         "mv    a5, t1 \n\t"
         /* Double (a2..a5) -> (t5=top_bit, a5..a2) */
         "srli  t5, a5, 63 \n\t"
+#if uECC_RV_HAS_ZBA
+        "srli  t4, a4, 63 \n\t"
+        "sh1add a5, a5, t4 \n\t"
+        "srli  t4, a3, 63 \n\t"
+        "sh1add a4, a4, t4 \n\t"
+        "srli  t4, a2, 63 \n\t"
+        "sh1add a3, a3, t4 \n\t"
+#else
         "slli  a5, a5, 1 \n\t"
         "srli  t4, a4, 63 \n\t"
         "or    a5, a5, t4 \n\t"
@@ -730,6 +758,7 @@ static void vli_square_3(uECC_word_t *result, const uECC_word_t *left) {
         "slli  a3, a3, 1 \n\t"
         "srli  t4, a2, 63 \n\t"
         "or    a3, a3, t4 \n\t"
+#endif
         "slli  a2, a2, 1 \n\t"
         /* Add diagonals s1^2, s2^2, s3^2 and store */
         "mul   t2, s1, s1 \n\t"
@@ -829,11 +858,9 @@ static void vli_square_6(uECC_word_t *result, const uECC_word_t *left) {
         "addi  a1, a1, 8 \n\t"
         "ld    t2, 0(a0) \n\t"
         "ld    t3, 8(a0) \n\t"
-        "slli  a2, t2, 1 \n\t"
-        "or    a2, a2, a6 \n\t"
+        uECC_RV64_SH1ADD("a2", "t2", "a6")
         "srli  a6, t2, 63 \n\t"
-        "slli  a3, t3, 1 \n\t"
-        "or    a3, a3, a6 \n\t"
+        uECC_RV64_SH1ADD("a3", "t3", "a6")
         "srli  a6, t3, 63 \n\t"
         "mul   t2, t0, t0 \n\t"
         "mulhu t3, t0, t0 \n\t"
@@ -1395,5 +1422,9 @@ static void uECC_vli_mont_redc(uECC_word_t *result,
 }
 #define asm_mont_redc 1
 #endif /* uECC_USE_MONT_REDC */
+
+#undef uECC_RV64_SH1ADD
+#undef uECC_RV64_SH3ADD
+#undef uECC_RV64_DBL6
 
 #endif /* _UECC_ASM_RISCV64_H_ */

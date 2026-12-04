@@ -112,6 +112,7 @@ static const sha512_cell_t sha512_IV[8u * SHA512_CELLS] uECC_COMB_PROGMEM = {
 };
 #undef SHA512_K64
 
+#if !asm_sha512_compress || asm_sha512_need_c_fallback
 uECC_NOINLINE static void sha512_add64(sha512_cell_t dst[SHA512_CELLS],
                                        const sha512_cell_t src[SHA512_CELLS]) {
 #if (uECC_SHA_COMPACT == 1)
@@ -317,6 +318,13 @@ uECC_NOINLINE static void sha512_compress(uECC_sha512_builtin_ctx *ctx, const ui
         sha512_add64(ctx->state[i], v[i]);
     }
 }
+#endif /* !asm_sha512_compress || asm_sha512_need_c_fallback */
+
+#if asm_sha512_compress
+static void sha512_compress(uECC_sha512_builtin_ctx *ctx, const uint8_t block[128]) {
+    uECC_EMBEDDED_SHA512_COMPRESS((void *)ctx->state, block, (const void *)sha512_K);
+}
+#endif
 
 uECC_NOINLINE static void uECC_sha512_builtin_init(uECC_sha512_builtin_ctx *ctx) {
     uint8_t i, j;
@@ -475,23 +483,71 @@ uECC_NOINLINE static uint64_t sha512_sigma3(uint64_t x,
 }
 
 static uint64_t sha512_load_be64(const uint8_t *p) {
+#if uECC_RV_HAS_ZBB && (!defined(__BYTE_ORDER__) || (__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__))
+    /* block is always ctx->buf (offset 72 in 8B-aligned uECC_SHA512_State64). */
+#if (uECC_PLATFORM == uECC_riscv64)
+    uint64_t v;
+    __asm__("ld %0, 0(%1)\n\trev8 %0, %0"
+            : "=&r"(v) : "r"(p), "m"(*(const uint8_t (*)[8])p));
+    return v;
+#else
+    uint32_t hi, lo;
+    __asm__("lw %0, 0(%2)\n\trev8 %0, %0\n\tlw %1, 4(%2)\n\trev8 %1, %1"
+            : "=&r"(hi), "=&r"(lo) : "r"(p), "m"(*(const uint8_t (*)[8])p));
+    return ((uint64_t)hi << 32) | (uint64_t)lo;
+#endif
+#else
     uint64_t v = 0;
     unsigned i;
     for (i = 0; i < 8u; ++i) {
         v = (v << 8) | p[i];
     }
     return v;
+#endif
+}
+#else
+#if uECC_RV_HAS_ZBB && (uECC_PLATFORM == uECC_riscv64)
+static __inline__ __attribute__((always_inline)) uint64_t sha512_rotr64(uint64_t x, unsigned n) {
+    uint64_t r;
+    __asm__("rori %0, %1, %2" : "=r"(r) : "r"(x), "I"(n));
+    return r;
 }
 #else
 static uint64_t sha512_rotr64(uint64_t x, unsigned n) {
     return (x >> n) | (x << (64u - n));
 }
+#endif
 
 static uint64_t sha512_load_be64(const uint8_t *p) {
+#if uECC_RV_HAS_ZBB && (!defined(__BYTE_ORDER__) || (__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__))
+    /* block is always ctx->buf (offset 72 in 8B-aligned uECC_SHA512_State64). */
+#if (uECC_PLATFORM == uECC_riscv64)
+    uint64_t v;
+    __asm__("ld %0, 0(%1)\n\trev8 %0, %0"
+            : "=&r"(v) : "r"(p), "m"(*(const uint8_t (*)[8])p));
+    return v;
+#else
+    uint32_t hi, lo;
+    __asm__("lw %0, 0(%2)\n\trev8 %0, %0\n\tlw %1, 4(%2)\n\trev8 %1, %1"
+            : "=&r"(hi), "=&r"(lo) : "r"(p), "m"(*(const uint8_t (*)[8])p));
+    return ((uint64_t)hi << 32) | (uint64_t)lo;
+#endif
+#else
     return ((uint64_t)p[0] << 56) | ((uint64_t)p[1] << 48) |
            ((uint64_t)p[2] << 40) | ((uint64_t)p[3] << 32) |
            ((uint64_t)p[4] << 24) | ((uint64_t)p[5] << 16) |
            ((uint64_t)p[6] <<  8) |  (uint64_t)p[7];
+#endif
+}
+#endif
+
+#if uECC_RV_HAS_ZBB && (uECC_PLATFORM == uECC_riscv64)
+static __inline__ __attribute__((always_inline)) uint64_t sha512_ch_zbb(uint64_t e,
+                                                                        uint64_t f,
+                                                                        uint64_t g) {
+    uint64_t t;
+    __asm__("andn %0, %2, %1" : "=r"(t) : "r"(e), "r"(g));
+    return (e & f) ^ t;
 }
 #endif
 
@@ -553,7 +609,11 @@ uECC_NOINLINE static void sha512_compress(uint64_t state[8], const uint8_t block
         {
             unsigned j;
             S1 = sha512_sigma3(v[4], 14u, 18u, 41u, 0u);
+#if uECC_RV_HAS_ZBB && (uECC_PLATFORM == uECC_riscv64)
+            ch = sha512_ch_zbb(v[4], v[5], v[6]);
+#else
             ch = (v[4] & v[5]) ^ ((~v[4]) & v[6]);
+#endif
             temp1 = v[7] + S1 + ch + sha512_read_u64_rom(&sha512_K[i]) + wi;
             S0 = sha512_sigma3(v[0], 28u, 34u, 39u, 0u);
             maj = (v[0] & v[1]) ^ (v[0] & v[2]) ^ (v[1] & v[2]);
@@ -567,7 +627,11 @@ uECC_NOINLINE static void sha512_compress(uint64_t state[8], const uint8_t block
         }
 #else
         S1 = sha512_rotr64(e, 14) ^ sha512_rotr64(e, 18) ^ sha512_rotr64(e, 41);
+#if uECC_RV_HAS_ZBB && (uECC_PLATFORM == uECC_riscv64)
+        ch = sha512_ch_zbb(e, f, g);
+#else
         ch = (e & f) ^ ((~e) & g);
+#endif
         temp1 = h + S1 + ch + sha512_read_u64_rom(&sha512_K[i]) + wi;
         S0 = sha512_rotr64(a, 28) ^ sha512_rotr64(a, 34) ^ sha512_rotr64(a, 39);
         maj = (a & b) ^ (a & c) ^ (b & c);
@@ -601,6 +665,8 @@ static void sha512_compress(uint64_t state[8], const uint8_t block[128]) {
     }
     sha512_compress_c(state, block);
 #endif
+#elif defined(uECC_EMBEDDED_SHA512_COMPRESS)
+    uECC_EMBEDDED_SHA512_COMPRESS((void *)state, block, (const void *)sha512_K);
 #else
     x64_sha512_compress(state, block, sha512_K);
 #endif

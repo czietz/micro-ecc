@@ -11,6 +11,16 @@
    Fixed-register kernels avoid s0/fp, sp, ra, gp, and tp so they work safely under both
    GCC and Clang with or without -fomit-frame-pointer. */
 
+#if uECC_RV_HAS_ZBA
+    #define uECC_RV32_SH1ADD(rd, rs1, rs2) "sh1add " rd ", " rs1 ", " rs2 " \n\t"
+    #define uECC_RV32_SH2ADD(rd, rs1, rs2) "sh2add " rd ", " rs1 ", " rs2 " \n\t"
+    #define uECC_RV32_SH3ADD(rd, rs1, rs2) "sh3add " rd ", " rs1 ", " rs2 " \n\t"
+#else
+    #define uECC_RV32_SH1ADD(rd, rs1, rs2) "slli " rd ", " rs1 ", 1 \n\t" "or " rd ", " rd ", " rs2 " \n\t"
+    #define uECC_RV32_SH2ADD(rd, rs1, rs2) "slli " rd ", " rs1 ", 2 \n\t" "add " rd ", " rd ", " rs2 " \n\t"
+    #define uECC_RV32_SH3ADD(rd, rs1, rs2) "slli " rd ", " rs1 ", 3 \n\t" "add " rd ", " rd ", " rs2 " \n\t"
+#endif
+
 #define uECC_RV32_DO_MULT_UNROLL uECC_ASM_MULT_UNROLL
 #define uECC_RV32_MULT_8 (uECC_RV32_DO_MULT_UNROLL && (uECC_SUPPORTS_256 || uECC_ENABLE_VLI_API))
 #define uECC_RV32_MULT_6 (uECC_RV32_DO_MULT_UNROLL && \
@@ -55,8 +65,7 @@ uECC_VLI_MAYBE_UNUSED uECC_VLI_API uECC_word_t uECC_vli_add(uECC_word_t *result,
         "addi %[r], %[r], 4 \n\t"
         "2: \n\t"
         "beqz %[end], 9f \n\t"
-        "slli %[end], %[end], 3 \n\t"
-        "add  %[end], %[end], %[r] \n\t"
+        uECC_RV32_SH3ADD("%[end]", "%[end]", "%[r]")
         "1: \n\t"
         "lw   %[a], 0(%[l]) \n\t"
         "lw   %[b], 0(%[rt]) \n\t"
@@ -112,8 +121,7 @@ uECC_VLI_MAYBE_UNUSED uECC_VLI_API uECC_word_t uECC_vli_sub(uECC_word_t *result,
         "addi %[r], %[r], 4 \n\t"
         "2: \n\t"
         "beqz %[end], 9f \n\t"
-        "slli %[end], %[end], 3 \n\t"
-        "add  %[end], %[end], %[r] \n\t"
+        uECC_RV32_SH3ADD("%[end]", "%[end]", "%[r]")
         "1: \n\t"
         "lw   %[a], 0(%[l]) \n\t"
         "lw   %[b], 0(%[rt]) \n\t"
@@ -153,8 +161,7 @@ uECC_VLI_MAYBE_UNUSED uECC_VLI_API void uECC_vli_rshift1(uECC_word_t *vli, wordc
         return;
     }
     __asm__ volatile (
-        "slli %[p], %[n], 2 \n\t"
-        "add  %[p], %[p], %[v] \n\t"
+        uECC_RV32_SH2ADD("%[p]", "%[n]", "%[v]")
         "1: \n\t"
         "addi %[p], %[p], -4 \n\t"
         "lw   %[a], 0(%[p]) \n\t"
@@ -192,8 +199,7 @@ uECC_VLI_MAYBE_UNUSED uECC_VLI_API void uECC_vli_modAdd(uECC_word_t *result,
 #endif
     c = uECC_vli_add(result, left, right, num_words);
     __asm__ volatile (
-        "slli %[end], %[n], 2 \n\t"
-        "add  %[end], %[end], %[r] \n\t"
+        uECC_RV32_SH2ADD("%[end]", "%[n]", "%[r]")
         "mv   %[p], %[r] \n\t"
         "mv   %[q], %[mod] \n\t"
         "li   %[br], 0 \n\t"
@@ -251,8 +257,7 @@ uECC_VLI_MAYBE_UNUSED uECC_VLI_API void uECC_vli_modSub(uECC_word_t *result,
 #endif
     mask = uECC_vli_sub(result, left, right, num_words);
     __asm__ volatile (
-        "slli %[end], %[n], 2 \n\t"
-        "add  %[end], %[end], %[r] \n\t"
+        uECC_RV32_SH2ADD("%[end]", "%[n]", "%[r]")
         "sub  %[mask], zero, %[mask] \n\t"
         "mv   %[p], %[r] \n\t"
         "mv   %[q], %[mod] \n\t"
@@ -726,11 +731,9 @@ static void vli_square_8(uECC_word_t *result, const uECC_word_t *left) {
         "addi  a1, a1, 4 \n\t"
         "lw    t2, 0(a0) \n\t"
         "lw    t3, 4(a0) \n\t"
-        "slli  a2, t2, 1 \n\t"
-        "or    a2, a2, a6 \n\t"
+        uECC_RV32_SH1ADD("a2", "t2", "a6")
         "srli  a6, t2, 31 \n\t"
-        "slli  a3, t3, 1 \n\t"
-        "or    a3, a3, a6 \n\t"
+        uECC_RV32_SH1ADD("a3", "t3", "a6")
         "srli  a6, t3, 31 \n\t"
         "mul   t2, t0, t0 \n\t"
         "mulhu t3, t0, t0 \n\t"
@@ -814,11 +817,9 @@ static void vli_square_6(uECC_word_t *result, const uECC_word_t *left) {
         "addi  a1, a1, 4 \n\t"
         "lw    t2, 0(a0) \n\t"
         "lw    t3, 4(a0) \n\t"
-        "slli  a2, t2, 1 \n\t"
-        "or    a2, a2, a6 \n\t"
+        uECC_RV32_SH1ADD("a2", "t2", "a6")
         "srli  a6, t2, 31 \n\t"
-        "slli  a3, t3, 1 \n\t"
-        "or    a3, a3, a6 \n\t"
+        uECC_RV32_SH1ADD("a3", "t3", "a6")
         "srli  a6, t3, 31 \n\t"
         "mul   t2, t0, t0 \n\t"
         "mulhu t3, t0, t0 \n\t"
@@ -869,8 +870,7 @@ static void vli_square_12(uECC_word_t *result, const uECC_word_t *left) {
         "lw   %[w], 0(%[pt]) \n\t"
         "lw   %[d], 0(%[pr]) \n\t"
         "addi %[pt], %[pt], 4 \n\t"
-        "slli %[lo], %[w], 1 \n\t"
-        "or   %[lo], %[lo], %[dc] \n\t"
+        uECC_RV32_SH1ADD("%[lo]", "%[w]", "%[dc]")
         "srli %[dc], %[w], 31 \n\t"
         "add  %[d], %[d], %[ac] \n\t"
         "sltu %[ac], %[d], %[ac] \n\t"
@@ -1484,5 +1484,9 @@ static void uECC_vli_mont_redc(uECC_word_t *result,
 }
 #define asm_mont_redc 1
 #endif /* uECC_USE_MONT_REDC */
+
+#undef uECC_RV32_SH1ADD
+#undef uECC_RV32_SH2ADD
+#undef uECC_RV32_SH3ADD
 
 #endif /* _UECC_ASM_RISCV32_H_ */

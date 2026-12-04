@@ -52,7 +52,11 @@ uECC_MAYBE_UNUSED static unsigned safegcd_mod_bits(const uECC_word_t *mod,
     }
     top = mod[i];
     bits = (unsigned)i * uECC_WORD_BITS;
-#if (uECC_WORD_SIZE == 8)
+#if uECC_RV_HAS_ZBB && (uECC_WORD_SIZE == 8)
+    if (top != 0) { bits += (unsigned)(64 - __builtin_clzll(top)); }
+#elif uECC_RV_HAS_ZBB && (uECC_WORD_SIZE == 4)
+    if (top != 0) { bits += (unsigned)(32 - __builtin_clz(top)); }
+#elif (uECC_WORD_SIZE == 8)
     if (top >= ((uECC_word_t)1u << 32)) { bits += 32u; top >>= 32; }
     if (top >= ((uECC_word_t)1u << 16)) { bits += 16u; top >>= 16; }
     if (top >= ((uECC_word_t)1u << 8))  { bits += 8u;  top >>= 8;  }

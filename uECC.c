@@ -6857,8 +6857,11 @@ static int8_t wmof_next(const uECC_word_t *k, bitcount_t *pos, uint8_t w, wordco
         uECC_word_t m = (uECC_word_t)((uECC_word_t)1 << b);
         x &= (uECC_word_t)((m << 1) - 1);
         if (x) {
-#if ((uECC_PLATFORM == uECC_x86_64) || uECC_ARM64_ASM) && (uECC_WORD_SIZE == 8) && uECC_HAVE_GNU_ASM
+#if (((uECC_PLATFORM == uECC_x86_64) || uECC_ARM64_ASM) && (uECC_WORD_SIZE == 8) && uECC_HAVE_GNU_ASM) || \
+    (uECC_RV_HAS_ZBB && (uECC_WORD_SIZE == 8))
             b = (uint8_t)(63 - __builtin_clzll(x));
+#elif uECC_RV_HAS_ZBB && (uECC_WORD_SIZE == 4)
+            b = (uint8_t)(31 - __builtin_clz(x));
 #else
             while (!(x & m)) {
                 m >>= 1;
@@ -8762,6 +8765,17 @@ static int uECC_sign_with_hc(const uint8_t *private_key,
 #elif (uECC_PLATFORM == uECC_arm64) && uECC_HAVE_GNU_ASM && uECC_ARM64_SHA_ASM && \
     (uECC_OPTIMIZATION_LEVEL >= 1) && (uECC_SUPPORTS_SHA256 || uECC_NEED_BUILTIN_SHA512)
 #include "asm_arm64_sha.inc"
+#elif uECC_EMBEDDED_SHA_ASM && (uECC_OPTIMIZATION_LEVEL >= 1) && \
+    (uECC_SUPPORTS_SHA256 || uECC_NEED_BUILTIN_SHA512)
+#if (uECC_PLATFORM == uECC_msp430) && uECC_HAVE_GNU_ASM
+#include "asm_msp430_sha.inc"
+#elif (uECC_PLATFORM == uECC_pic18)
+#include "asm_pic18_sha.inc"
+#elif (uECC_IS_ARM32_OR_THUMB2 || uECC_IS_ARM_THUMB) && uECC_HAVE_GNU_ASM
+#include "asm_arm_sha.inc"
+#elif (uECC_PLATFORM == uECC_avr) && uECC_HAVE_GNU_ASM
+#include "asm_avr_sha.inc"
+#endif
 #endif
 #ifndef asm_sha256_compress
     #define asm_sha256_compress 0
