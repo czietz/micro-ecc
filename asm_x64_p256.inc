@@ -1013,9 +1013,13 @@ static uint64_t x64_bp256_madd_base(uint64_t *X1, uint64_t *Y1, uint64_t *Z1,
 #endif /* uECC_SUPPORTS_brainpoolP256r1 */
 
 #if uECC_SUPPORTS_brainpoolP384r1
-#define X64_BP6_FMUL_BASE(r, a, b, p, m0) do { \
-    uint64_t pr_[12]; x64_mult_6_base(pr_, (a), (b)); x64_mont_redc_6_base((r), pr_, (p), (m0)); \
-} while (0)
+#if uECC_USE_X64_MONT6_BASE
+    #define X64_BP6_FMUL_BASE(r, a, b, p, m0) x64_mont_mult_6_base((r), (a), (b), (p), (m0))
+#else
+    #define X64_BP6_FMUL_BASE(r, a, b, p, m0) do { \
+        uint64_t pr_[12]; x64_mult_6_base(pr_, (a), (b)); x64_mont_redc_6_base((r), pr_, (p), (m0)); \
+    } while (0)
+#endif
 #if uECC_SQUARE_FUNC
     #define X64_BP6_FSQR_ADX(r, a, p, m0) do { \
         uint64_t pr_[12]; x64_square_6_adx(pr_, (a)); x64_mont_redc_6_adx((r), pr_, (p), (m0)); \

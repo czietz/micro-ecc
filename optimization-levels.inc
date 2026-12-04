@@ -1402,13 +1402,38 @@
 #define uECC_USE_X64_P256_POINT_ASM \
     (uECC_X64_P256_POINT_ASM && uECC_USE_P256_MONT)
 
+/* uECC_X64_P384_MONT - Enables x86-64 scalar sparse-Montgomery secp384r1 CIOS point
+   engine (BMI2+ADX and baseline) plus fused non-ADX 6-word CIOS for brainpoolP384r1.
+   Default: 0 (opt-in until Pareto sweep). Clean no-op when !uECC_SUPPORTS_384 or
+   when uECC_USE_UNIFIED_MONT == 1. */
+#ifndef uECC_X64_P384_MONT
+    #define uECC_X64_P384_MONT 0
+#endif
+#define uECC_USE_X64_P384_MONT \
+    (uECC_X64_P384_MONT && uECC_SUPPORTS_secp384r1 && !uECC_USE_UNIFIED_MONT)
+#define uECC_USE_X64_MONT6_BASE \
+    (uECC_X64_P384_MONT && uECC_SUPPORTS_384 && !uECC_USE_UNIFIED_MONT)
+
+/* uECC_X64_IFMA_WEIERSTRASS - Enables AVX-512 IFMA (vpmadd52luq/vpmadd52huq) parallel
+   Montgomery Weierstrass engines (8x52 for secp384r1 & brainpoolP384r1, 5x52 for
+   secp256r1 & brainpoolP256r1). Default: 0 (opt-in until Pareto sweep). Clean no-op
+   when !uECC_HAS_WEIERSTRASS or when IFMA is unavailable at compile/runtime. */
+#ifndef uECC_X64_IFMA_WEIERSTRASS
+    #define uECC_X64_IFMA_WEIERSTRASS 0
+#endif
+#define uECC_USE_X64_IFMA_WEIER \
+    (uECC_X64_IFMA_WEIERSTRASS && uECC_HAS_WEIERSTRASS && \
+     (uECC_SUPPORTS_secp384r1 || uECC_SUPPORTS_brainpoolP384r1 || \
+      uECC_SUPPORTS_secp256r1 || uECC_SUPPORTS_brainpoolP256r1))
+
 /* uECC_X64_RUNTIME_DISPATCH - Enables one-time CPUID/XGETBV dispatch on x86-64 (GCC >= 6
    or Clang) so portable binaries automatically select BMI2+ADX, AVX2, AVX-512 IFMA, and
    SHA-NI kernels at runtime. Default: L2+ when x86-64 GNU assembly is enabled. */
 #ifndef uECC_X64_RUNTIME_DISPATCH
     #if (uECC_PLATFORM == uECC_x86_64) && (uECC_WORD_SIZE == 8) && uECC_HAVE_GNU_ASM && \
         (uECC_OPTIMIZATION_LEVEL >= 2) && \
-        (uECC_X64_ASM || uECC_X25519_X64_ASM || uECC_X25519_X64_AVX2 || uECC_USE_X64_P256_POINT_ASM) && \
+        (uECC_X64_ASM || uECC_X25519_X64_ASM || uECC_X25519_X64_AVX2 || uECC_USE_X64_P256_POINT_ASM || \
+         uECC_USE_X64_P384_MONT || uECC_USE_X64_MONT6_BASE || uECC_USE_X64_IFMA_WEIER) && \
         (defined(__clang__) || (defined(__GNUC__) && (__GNUC__ >= 6)))
         #define uECC_X64_RUNTIME_DISPATCH 1
     #else
@@ -1490,6 +1515,22 @@
     ((uECC_PLATFORM != uECC_x86_64) || (uECC_WORD_SIZE != 8) || \
      !uECC_HAVE_GNU_ASM || (uECC_OPTIMIZATION_LEVEL == 0))
     #error "uECC_X64_P256_POINT_ASM=1 requires x86-64 with uECC_WORD_SIZE=8, GNU inline asm, and optimization level >= 1"
+#endif
+#if (uECC_X64_P384_MONT < 0) || (uECC_X64_P384_MONT > 1)
+    #error "uECC_X64_P384_MONT must be 0 or 1"
+#endif
+#if uECC_X64_P384_MONT && \
+    ((uECC_PLATFORM != uECC_x86_64) || (uECC_WORD_SIZE != 8) || \
+     !uECC_HAVE_GNU_ASM || (uECC_OPTIMIZATION_LEVEL == 0))
+    #error "uECC_X64_P384_MONT=1 requires x86-64 with uECC_WORD_SIZE=8, GNU inline asm, and optimization level >= 1"
+#endif
+#if (uECC_X64_IFMA_WEIERSTRASS < 0) || (uECC_X64_IFMA_WEIERSTRASS > 1)
+    #error "uECC_X64_IFMA_WEIERSTRASS must be 0 or 1"
+#endif
+#if uECC_X64_IFMA_WEIERSTRASS && \
+    ((uECC_PLATFORM != uECC_x86_64) || (uECC_WORD_SIZE != 8) || \
+     !uECC_HAVE_GNU_ASM || (uECC_OPTIMIZATION_LEVEL == 0))
+    #error "uECC_X64_IFMA_WEIERSTRASS=1 requires x86-64 with uECC_WORD_SIZE=8, GNU inline asm, and optimization level >= 1"
 #endif
 #if uECC_X25519_X64_ASM && \
     ((uECC_PLATFORM != uECC_x86_64) || (uECC_WORD_SIZE != 8) || \
