@@ -461,6 +461,12 @@ uECC_MAYBE_UNUSED static uECC_word_t ct_eq_mask(uint8_t a, uint8_t b) {
 #ifndef asm_mont_mult_8_only
     #define asm_mont_mult_8_only 0
 #endif
+#ifndef asm_mont_square
+    #define asm_mont_square 0
+#endif
+#ifndef asm_mont_square_8_only
+    #define asm_mont_square_8_only 0
+#endif
 #ifndef asm_mmod_fast_secp160r1
     #define asm_mmod_fast_secp160r1 0
 #endif
@@ -2337,6 +2343,33 @@ static void vli_field_square(uECC_word_t *result,
 #if asm_field_square_secp256k1
     if (uECC_IS_SECP256K1(curve)) {
         vli_field_square_secp256k1(result, left);
+        return;
+    }
+#endif
+#if asm_mont_square && uECC_USE_UNIFIED_MONT
+#if !asm_mont_square_8_only || (!uECC_SUPPORTS_160 && !uECC_SUPPORTS_192 && !uECC_SUPPORTS_224 && !uECC_SUPPORTS_384)
+    if (1)
+#else
+    if (uECC_CURVE_NUM_WORDS(curve) == 8)
+#endif
+    {
+        uECC_vli_mont_square(result, left, curve->p, vli_mont_m0inv(curve->p), uECC_CURVE_NUM_WORDS(curve));
+        return;
+    }
+#elif asm_mont_square && uECC_USE_BRAINPOOL_MONT
+#if !uECC_SUPPORTS_secp160r1 && !uECC_SUPPORTS_secp192r1 && !uECC_SUPPORTS_secp224r1 && \
+    !uECC_SUPPORTS_secp256r1 && !uECC_SUPPORTS_secp256k1 && !uECC_SUPPORTS_secp384r1 && \
+    (!asm_mont_square_8_only || !uECC_SUPPORTS_brainpoolP384r1)
+    if (1)
+#else
+    if (curve->mont_m0inv
+#if asm_mont_square_8_only
+        && (uECC_CURVE_NUM_WORDS(curve) == 8)
+#endif
+    )
+#endif
+    {
+        uECC_vli_mont_square(result, left, curve->p, curve->mont_m0inv, uECC_CURVE_NUM_WORDS(curve));
         return;
     }
 #endif

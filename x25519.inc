@@ -225,6 +225,12 @@ uECC_NOINLINE static void fe25519_canonical(uECC_word_t *a) {
 #ifndef asm_fe25519_sq
     #define asm_fe25519_sq 0
 #endif
+#ifndef asm_fe25519_sq_n
+    #define asm_fe25519_sq_n 0
+#endif
+#ifndef asm_fe25519_sub_mul121665_add
+    #define asm_fe25519_sub_mul121665_add 0
+#endif
 #ifndef asm_fe25519_mul121665
     #define asm_fe25519_mul121665 0
 #endif
@@ -505,7 +511,7 @@ uECC_NOINLINE static void fe25519_mul_small(uint64_t *r, const uint64_t *a, uint
 
 /* ---- fe25519_add / fe25519_sub ---- */
 
-#if uECC_X25519_ASM_FE && uECC_IS_ARM32_OR_THUMB2
+#if !asm_fe25519_add && !asm_fe25519_sub && uECC_X25519_ASM_FE && uECC_IS_ARM32_OR_THUMB2
 
 uECC_NOINLINE static void fe25519_add(uint32_t *r, const uint32_t *a, const uint32_t *b) {
     register uint32_t *r0 __asm__("r0") = r;
@@ -1452,7 +1458,7 @@ uECC_NOINLINE static void fe25519_sq(uECC_word_t *r, const uECC_word_t *a) {
 /* ---- fe25519_mul121665(r, a) and fe25519_mul9(r, a) ---- */
 #if uECC_SUPPORTS_x25519
 
-#if uECC_X25519_ASM_FE && uECC_IS_ARM32_OR_THUMB2
+#if !asm_fe25519_mul121665 && uECC_X25519_ASM_FE && uECC_IS_ARM32_OR_THUMB2
 
 uECC_NOINLINE static void fe25519_mul_small_arm(uint32_t *r, const uint32_t *a, uint32_t k) {
     register uint32_t *r0 __asm__("r0") = r;
@@ -1736,7 +1742,7 @@ uECC_NOINLINE static void fe25519_mul9(uECC_word_t *r, const uECC_word_t *a) {
 #define uECC_FE25519_VM_HAS_SQ  (uECC_SQUARE_FUNC || asm_fe25519_sq)
 #define uECC_FE25519_VM_HAS_SQN (!uECC_X25519_USE_SAFEGCD || uECC_SUPPORTS_ed25519)
 
-#if uECC_FE25519_VM_HAS_SQN
+#if uECC_FE25519_VM_HAS_SQN && !asm_fe25519_sq_n
 uECC_NOINLINE static void fe25519_sq_n(uECC_word_t *out, const uECC_word_t *in, unsigned count);
 #endif
 
@@ -1837,12 +1843,14 @@ static void fe25519_vm_exec(const uint8_t *pc, uECC_word_t *const *regs) {
 /* ---- Field inversion modulo p = 2^255 - 19 (with inv(0) == 0 per RFC 7748) ---- */
 
 #if !uECC_X25519_USE_SAFEGCD || uECC_SUPPORTS_ed25519
+#if !asm_fe25519_sq_n
 uECC_NOINLINE static void fe25519_sq_n(uECC_word_t *out, const uECC_word_t *in, unsigned count) {
     fe25519_sq(out, in);
     while (--count) {
         fe25519_sq(out, out);
     }
 }
+#endif
 
 /* Shared addition chain: computes out250 = z^(2^250 - 1) and optionally out11 = z^11. */
 #if uECC_SUPPORTS_ed25519
@@ -2109,9 +2117,13 @@ uECC_NOINLINE static void x25519_double_step(uECC_word_t *x2,
     fe25519_addsub(tmp0, tmp1, x_in, z_in); /* A = x + z, B = x - z */
     fe25519_sq(x2, tmp0);                   /* AA = A^2 */
     fe25519_sq(z2, tmp1);                   /* BB = B^2 */
+#if asm_fe25519_sub_mul121665_add
+    fe25519_sub_mul121665_add(tmp0, tmp1, x2, z2);
+#else
     fe25519_sub(tmp0, x2, z2);              /* E = AA - BB */
     fe25519_mul121665(tmp1, tmp0);          /* 121665 * E */
     fe25519_add(tmp1, tmp1, x2);            /* AA + 121665 * E */
+#endif
     fe25519_mul(x2, x2, z2);                /* x2' = AA * BB */
     fe25519_mul(z2, tmp0, tmp1);            /* z2' = E * (AA + 121665 * E) */
 #endif
@@ -2320,9 +2332,13 @@ uECC_NOINLINE static void x25519_scalarmult(uint8_t out[32],
         {
             fe25519_mul(Z3_PTR, tmp0, x1);          /* z3' = x1 * (DA - CB)^2 */
         }
+#if asm_fe25519_sub_mul121665_add
+        fe25519_sub_mul121665_add(tmp0, tmp1, X2_PTR, Z2_PTR);
+#else
         fe25519_sub(tmp0, X2_PTR, Z2_PTR);          /* E = AA - BB */
         fe25519_mul121665(tmp1, tmp0);              /* 121665 * E */
         fe25519_add(tmp1, tmp1, X2_PTR);            /* AA + 121665 * E */
+#endif
         fe25519_mul(X2_PTR, X2_PTR, Z2_PTR);        /* x2' = AA * BB */
         fe25519_mul(Z2_PTR, tmp0, tmp1);            /* z2' = E * (AA + 121665 * E) */
 #endif

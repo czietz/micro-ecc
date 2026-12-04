@@ -28,6 +28,225 @@
     "str   " #rb ", [sp, #" #off4 "] \n\t"
 #endif
 
+#if uECC_ARM_M4_NEXTGEN
+/* 4+4 burst-load fe25519_add / fe25519_sub (replaces 8 single ldrs with 2x ldm4).
+   Alias-safe for r == a, r == b, a == b. */
+uECC_NOINLINE uECC_MAYBE_UNUSED static void fe25519_add(uint32_t *r, const uint32_t *a, const uint32_t *b) {
+    register uint32_t *r0 __asm__("r0") = r;
+    register const uint32_t *r1 __asm__("r1") = a;
+    register const uint32_t *r2 __asm__("r2") = b;
+    __asm__ volatile (
+        ".syntax unified \n\t"
+        "ldmia r1!, {r3, r4, r5, r6} \n\t"
+        "ldmia r2!, {r7, r8, r9, r10} \n\t"
+        "adds  r3, r3, r7 \n\t"
+        "adcs  r4, r4, r8 \n\t"
+        "adcs  r5, r5, r9 \n\t"
+        "adcs  r6, r6, r10 \n\t"
+        "ldmia r1,  {r7, r8, r9, r10} \n\t"
+        "ldmia r2,  {r1, r2, r11, r12} \n\t"
+        "adcs  r7, r7, r1 \n\t"
+        "adcs  r8, r8, r2 \n\t"
+        "adcs  r9, r9, r11 \n\t"
+        "adcs  r10, r10, r12 \n\t"
+        "sbc   r12, r12, r12 \n\t"
+        "mov   r11, #38 \n\t"
+        "bic   r12, r11, r12 \n\t"
+        "adds  r3, r3, r12 \n\t"
+        "adcs  r4, r4, #0 \n\t"
+        "adcs  r5, r5, #0 \n\t"
+        "adcs  r6, r6, #0 \n\t"
+        "adcs  r7, r7, #0 \n\t"
+        "adcs  r8, r8, #0 \n\t"
+        "adcs  r9, r9, #0 \n\t"
+        "adcs  r10, r10, #0 \n\t"
+        "sbc   r12, r12, r12 \n\t"
+        "bic   r12, r11, r12 \n\t"
+        "add   r3, r3, r12 \n\t"
+        "stm   r0, {r3-r10} \n\t"
+        RESUME_SYNTAX
+        : "+r" (r0), "+r" (r1), "+r" (r2)
+        :
+        : "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10", "r11", "r12", "cc", "memory"
+    );
+}
+#define asm_fe25519_add 1
+
+uECC_NOINLINE uECC_MAYBE_UNUSED static void fe25519_sub(uint32_t *r, const uint32_t *a, const uint32_t *b) {
+    register uint32_t *r0 __asm__("r0") = r;
+    register const uint32_t *r1 __asm__("r1") = a;
+    register const uint32_t *r2 __asm__("r2") = b;
+    __asm__ volatile (
+        ".syntax unified \n\t"
+        "ldmia r1!, {r3, r4, r5, r6} \n\t"
+        "ldmia r2!, {r7, r8, r9, r10} \n\t"
+        "subs  r3, r3, r7 \n\t"
+        "sbcs  r4, r4, r8 \n\t"
+        "sbcs  r5, r5, r9 \n\t"
+        "sbcs  r6, r6, r10 \n\t"
+        "ldmia r1,  {r7, r8, r9, r10} \n\t"
+        "ldmia r2,  {r1, r2, r11, r12} \n\t"
+        "sbcs  r7, r7, r1 \n\t"
+        "sbcs  r8, r8, r2 \n\t"
+        "sbcs  r9, r9, r11 \n\t"
+        "sbcs  r10, r10, r12 \n\t"
+        "sbc   r12, r12, r12 \n\t"
+        "and   r12, r12, #38 \n\t"
+        "subs  r3, r3, r12 \n\t"
+        "sbcs  r4, r4, #0 \n\t"
+        "sbcs  r5, r5, #0 \n\t"
+        "sbcs  r6, r6, #0 \n\t"
+        "sbcs  r7, r7, #0 \n\t"
+        "sbcs  r8, r8, #0 \n\t"
+        "sbcs  r9, r9, #0 \n\t"
+        "sbcs  r10, r10, #0 \n\t"
+        "sbc   r12, r12, r12 \n\t"
+        "and   r12, r12, #38 \n\t"
+        "sub   r3, r3, r12 \n\t"
+        "stm   r0, {r3-r10} \n\t"
+        RESUME_SYNTAX
+        : "+r" (r0), "+r" (r1), "+r" (r2)
+        :
+        : "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10", "r11", "r12", "cc", "memory"
+    );
+}
+#define asm_fe25519_sub 1
+
+#if uECC_SUPPORTS_x25519
+/* Burst-load UMAAL fe25519_mul_small with single-pass bit-255 reduction (k <= 121665). */
+uECC_NOINLINE uECC_MAYBE_UNUSED
+static void fe25519_mul_small_arm(uint32_t *r, const uint32_t *a, uint32_t k) {
+    register uint32_t *r0 __asm__("r0") = r;
+    register const uint32_t *r1 __asm__("r1") = a;
+    register uint32_t r2 __asm__("r2") = k;
+    __asm__ volatile (
+        ".syntax unified \n\t"
+        "ldmia r1!, {r7, r8, r9, r10} \n\t"
+        "umull r3, r11, r7, r2 \n\t"
+        "mov   r4, #0 \n\t"
+        "umaal r4, r11, r8, r2 \n\t"
+        "mov   r5, #0 \n\t"
+        "umaal r5, r11, r9, r2 \n\t"
+        "mov   r6, #0 \n\t"
+        "umaal r6, r11, r10, r2 \n\t"
+        "ldmia r1,  {r1, r10, r12, lr} \n\t"
+        "mov   r7, #0 \n\t"
+        "umaal r7, r11, r1, r2 \n\t"
+        "mov   r8, #0 \n\t"
+        "umaal r8, r11, r10, r2 \n\t"
+        "mov   r9, #0 \n\t"
+        "umaal r9, r11, r12, r2 \n\t"
+        "mov   r10, #0 \n\t"
+        "umaal r10, r11, lr, r2 \n\t"
+        "adds  r10, r10, r10 \n\t"
+        "adc   r11, r11, r11 \n\t"
+        "lsr   r10, r10, #1 \n\t"
+        "mov   r12, #19 \n\t"
+        "mul   r11, r11, r12 \n\t"
+        "adds  r3, r3, r11 \n\t"
+        "adcs  r4, r4, #0 \n\t"
+        "adcs  r5, r5, #0 \n\t"
+        "adcs  r6, r6, #0 \n\t"
+        "adcs  r7, r7, #0 \n\t"
+        "adcs  r8, r8, #0 \n\t"
+        "adcs  r9, r9, #0 \n\t"
+        "adc   r10, r10, #0 \n\t"
+        "stm   r0, {r3-r10} \n\t"
+        RESUME_SYNTAX
+        : "+r" (r0), "+r" (r1), "+r" (r2)
+        :
+        : "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10", "r11", "r12", "r14", "cc", "memory"
+    );
+}
+#define fe25519_mul121665(r, a) fe25519_mul_small_arm((r), (a), 121665u)
+#define fe25519_mul9(r, a)      fe25519_mul_small_arm((r), (a), 9u)
+#define asm_fe25519_mul121665 1
+#define asm_fe25519_mul9 1
+
+#if !uECC_POINT_VM
+/* Fused X25519 ladder step tail: computes E = (AA - BB) mod (2^256 - 38) and
+   tmp1 = (AA + 121665 * E) mod (2^255 - 19) keeping E in registers across UMAAL.
+   Contract: E, tmp1, AA, BB are pairwise distinct buffers. */
+uECC_NOINLINE static void fe25519_sub_mul121665_add(uint32_t *E,
+                                                    uint32_t *tmp1,
+                                                    const uint32_t *AA,
+                                                    const uint32_t *BB) {
+    register uint32_t *r0 __asm__("r0") = E;
+    register uint32_t *r1 __asm__("r1") = tmp1;
+    register const uint32_t *r2 __asm__("r2") = AA;
+    register const uint32_t *r3 __asm__("r3") = BB;
+    __asm__ volatile (
+        ".syntax unified \n\t"
+        "push  {r1, r2} \n\t"
+        "ldmia r2!, {r4, r5, r6, r7} \n\t"
+        "ldmia r3!, {r8, r9, r10, r11} \n\t"
+        "subs  r4, r4, r8 \n\t"
+        "sbcs  r5, r5, r9 \n\t"
+        "sbcs  r6, r6, r10 \n\t"
+        "sbcs  r7, r7, r11 \n\t"
+        "ldmia r2,  {r8, r9, r10, r11} \n\t"
+        "ldmia r3,  {r1, r2, r12, lr} \n\t"
+        "sbcs  r8,  r8,  r1 \n\t"
+        "sbcs  r9,  r9,  r2 \n\t"
+        "sbcs  r10, r10, r12 \n\t"
+        "sbcs  r11, r11, lr \n\t"
+        "sbc   r12, r12, r12 \n\t"
+        "and   r12, r12, #38 \n\t"
+        "subs  r4,  r4,  r12 \n\t"
+        "sbcs  r5,  r5,  #0 \n\t"
+        "sbcs  r6,  r6,  #0 \n\t"
+        "sbcs  r7,  r7,  #0 \n\t"
+        "sbcs  r8,  r8,  #0 \n\t"
+        "sbcs  r9,  r9,  #0 \n\t"
+        "sbcs  r10, r10, #0 \n\t"
+        "sbcs  r11, r11, #0 \n\t"
+        "sbc   r12, r12, r12 \n\t"
+        "and   r12, r12, #38 \n\t"
+        "sub   r4,  r4,  r12 \n\t"
+        "stm   r0,  {r4-r11} \n\t"
+        /* Step 2: tmp1 = (AA + 121665 * E) via UMAAL with E still in r4..r11. */
+        "ldr   r2,  [sp, #4] \n\t"
+        "mov   r12, #0x1d800 \n\t"
+        "orr   r12, r12, #0x340 \n\t"
+        "orr   r12, r12, #1 \n\t"
+        "mov   lr,  #0 \n\t"
+        "ldmia r2!, {r0, r1, r3} \n\t"
+        "umaal r0,  lr, r4, r12 \n\t"
+        "umaal r1,  lr, r5, r12 \n\t"
+        "umaal r3,  lr, r6, r12 \n\t"
+        "ldmia r2!, {r4, r5, r6} \n\t"
+        "umaal r4,  lr, r7, r12 \n\t"
+        "umaal r5,  lr, r8, r12 \n\t"
+        "umaal r6,  lr, r9, r12 \n\t"
+        "ldmia r2,  {r7, r8} \n\t"
+        "umaal r7,  lr, r10, r12 \n\t"
+        "umaal r8,  lr, r11, r12 \n\t"
+        "adds  r8,  r8, r8 \n\t"
+        "adc   lr,  lr, lr \n\t"
+        "lsr   r8,  r8, #1 \n\t"
+        "mov   r12, #19 \n\t"
+        "mul   lr,  lr, r12 \n\t"
+        "adds  r0,  r0, lr \n\t"
+        "adcs  r1,  r1, #0 \n\t"
+        "adcs  r3,  r3, #0 \n\t"
+        "adcs  r4,  r4, #0 \n\t"
+        "adcs  r5,  r5, #0 \n\t"
+        "adcs  r6,  r6, #0 \n\t"
+        "adcs  r7,  r7, #0 \n\t"
+        "adc   r8,  r8, #0 \n\t"
+        "pop   {r9, r10} \n\t"
+        "stm   r9,  {r0, r1, r3, r4, r5, r6, r7, r8} \n\t"
+        RESUME_SYNTAX
+        : "+r" (r0), "+r" (r1), "+r" (r2), "+r" (r3)
+        :
+        : "r4", "r5", "r6", "r7", "r8", "r9", "r10", "r11", "r12", "r14", "cc", "memory"
+    );
+}
+#define asm_fe25519_sub_mul121665_add 1
+#endif /* !uECC_POINT_VM */
+#endif /* uECC_SUPPORTS_x25519 */
+#endif /* uECC_ARM_M4_NEXTGEN */
+
 /* ---- Fused fe25519_addsub(sum, diff, a, b) from a single load pass ---- */
 #if uECC_X25519_ASM_ADDSUB
 /* Contract: sum != diff, and neither aliases a or b.
@@ -131,6 +350,293 @@ uECC_NOINLINE static void fe25519_addsub(uint32_t *sum,
 #if uECC_X25519_FUSED_MUL
 
 #if uECC_ARM_USE_UMAAL
+
+#if uECC_ARM_VFP_CACHE
+/* 4+4 VFP-cached UMAAL fe25519_mul: caches a[0..7] in s0-s7 and lo[0..6] in s8-s14,
+   keeps lo[7] in r3 and hi[3] in r1 across Pass 1 -> Pass 2 (ZERO scratch stack buffer;
+   only 40 B total stack). Wipes s0-s14 before returning. Alias-safe for r == a, r == b. */
+__attribute__((naked, noinline))
+static void fe25519_mul(uint32_t *r uECC_MAYBE_UNUSED, const uint32_t *a uECC_MAYBE_UNUSED, const uint32_t *b uECC_MAYBE_UNUSED) {
+    __asm__ volatile (
+        ".syntax unified \n\t"
+        "push  {r0, r4-r11, lr} \n\t"
+        "vldmia r1, {s0-s7} \n\t"
+        "add   r1, r2, #16 \n\t"
+        "ldmia r2, {r4, r5, r6, r7} \n\t"
+        "vmov  r0, r2, s0, s1 \n\t"
+        "vmov  r3, lr, s2, s3 \n\t"
+        "umull r8, r9, r4, r0 \n\t"
+        "mov   r10, #0 \n\t"
+        "umaal r9, r10, r5, r0 \n\t"
+        "mov   r11, #0 \n\t"
+        "umaal r10, r11, r6, r0 \n\t"
+        "mov   r12, #0 \n\t"
+        "umaal r11, r12, r7, r0 \n\t"
+        "mov   r0, #0 \n\t"
+        "umaal r0, r9, r4, r2 \n\t"
+        "umaal r9, r10, r5, r2 \n\t"
+        "umaal r10, r11, r6, r2 \n\t"
+        "umaal r11, r12, r7, r2 \n\t"
+        "vmov  s8, s9, r8, r0 \n\t"
+        "mov   r2, #0 \n\t"
+        "umaal r2, r9, r4, r3 \n\t"
+        "umaal r9, r10, r5, r3 \n\t"
+        "umaal r10, r11, r6, r3 \n\t"
+        "umaal r11, r12, r7, r3 \n\t"
+        "mov   r3, #0 \n\t"
+        "umaal r3, r9, r4, lr \n\t"
+        "umaal r9, r10, r5, lr \n\t"
+        "umaal r10, r11, r6, lr \n\t"
+        "umaal r11, r12, r7, lr \n\t"
+        "vmov  s10, s11, r2, r3 \n\t"
+        "vmov  r0, r2, s4, s5 \n\t"
+        "vmov  r3, lr, s6, s7 \n\t"
+        "mov   r8, #0 \n\t"
+        "umaal r8, r9, r4, r0 \n\t"
+        "umaal r9, r10, r5, r0 \n\t"
+        "umaal r10, r11, r6, r0 \n\t"
+        "umaal r11, r12, r7, r0 \n\t"
+        "mov   r0, #0 \n\t"
+        "umaal r0, r9, r4, r2 \n\t"
+        "umaal r9, r10, r5, r2 \n\t"
+        "umaal r10, r11, r6, r2 \n\t"
+        "umaal r11, r12, r7, r2 \n\t"
+        "mov   r2, #0 \n\t"
+        "umaal r2, r9, r4, r3 \n\t"
+        "umaal r9, r10, r5, r3 \n\t"
+        "umaal r10, r11, r6, r3 \n\t"
+        "umaal r11, r12, r7, r3 \n\t"
+        "mov   r3, #0 \n\t"
+        "umaal r3, r9, r4, lr \n\t"
+        "umaal r9, r10, r5, lr \n\t"
+        "umaal r10, r11, r6, lr \n\t"
+        "umaal r11, r12, r7, lr \n\t"
+        /* Pass 2: b[4..7] in r4-r7; hi[3] kept in r1 (zero spill!). */
+        "ldmia r1, {r4, r5, r6, r7} \n\t"
+        "mov   r1, r12 \n\t"
+        "vmov  lr, s0 \n\t"
+        "mov   r12, #0 \n\t"
+        "umaal r8, r12, r4, lr \n\t"
+        "umaal r0, r12, r5, lr \n\t"
+        "umaal r2, r12, r6, lr \n\t"
+        "umaal r3, r12, r7, lr \n\t"
+        "vmov  s12, r8 \n\t"
+        "vmov  lr, s1 \n\t"
+        "mov   r8, #0 \n\t"
+        "umaal r0, r8, r4, lr \n\t"
+        "umaal r2, r8, r5, lr \n\t"
+        "umaal r3, r8, r6, lr \n\t"
+        "umaal r12, r8, r7, lr \n\t"
+        "vmov  s13, r0 \n\t"
+        "vmov  lr, s2 \n\t"
+        "mov   r0, #0 \n\t"
+        "umaal r2, r0, r4, lr \n\t"
+        "umaal r3, r0, r5, lr \n\t"
+        "umaal r12, r0, r6, lr \n\t"
+        "umaal r8, r0, r7, lr \n\t"
+        "vmov  s14, r2 \n\t"
+        "vmov  lr, s3 \n\t"
+        "mov   r2, #0 \n\t"
+        "umaal r3, r2, r4, lr \n\t"
+        "umaal r12, r2, r5, lr \n\t"
+        "umaal r8, r2, r6, lr \n\t"
+        "umaal r0, r2, r7, lr \n\t"
+        "vmov  lr, s4 \n\t"
+        "umaal r12, r9, r4, lr \n\t"
+        "umaal r8, r9, r5, lr \n\t"
+        "umaal r0, r9, r6, lr \n\t"
+        "umaal r2, r9, r7, lr \n\t"
+        "vmov  lr, s5 \n\t"
+        "umaal r8, r10, r4, lr \n\t"
+        "umaal r0, r10, r5, lr \n\t"
+        "umaal r2, r10, r6, lr \n\t"
+        "umaal r9, r10, r7, lr \n\t"
+        "vmov  lr, s6 \n\t"
+        "umaal r0, r11, r4, lr \n\t"
+        "umaal r2, r11, r5, lr \n\t"
+        "umaal r9, r11, r6, lr \n\t"
+        "umaal r10, r11, r7, lr \n\t"
+        "vmov  lr, s7 \n\t"
+        "umaal r2, r1, r4, lr \n\t"
+        "umaal r9, r1, r5, lr \n\t"
+        "umaal r10, r1, r6, lr \n\t"
+        "umaal r11, r1, r7, lr \n\t"
+        /* Single-pass bit-255 reduction: lo[7] in r3, hi[0..7] in {r12,r8,r0,r2,r9,r10,r11,r1}. */
+        "mov   r6, #38 \n\t"
+        "mov   r7, #0 \n\t"
+        "umaal r3, r7, r1, r6 \n\t"
+        "adds  r3, r3, r3 \n\t"
+        "adc   r7, r7, r7 \n\t"
+        "lsr   lr, r3, #1 \n\t"
+        "mov   r5, #19 \n\t"
+        "mul   r7, r7, r5 \n\t"
+        "vmov  r1, r3, s8, s9 \n\t"
+        "vmov  r4, r5, s10, s11 \n\t"
+        "umaal r1, r7, r12, r6 \n\t"
+        "umaal r3, r7, r8, r6 \n\t"
+        "umaal r4, r7, r0, r6 \n\t"
+        "umaal r5, r7, r2, r6 \n\t"
+        "vmov  r8, s12 \n\t"
+        "umaal r8, r7, r9, r6 \n\t"
+        "vmov  r9, s13 \n\t"
+        "umaal r9, r7, r10, r6 \n\t"
+        "vmov  r10, s14 \n\t"
+        "umaal r10, r7, r11, r6 \n\t"
+        "add   r11, lr, r7 \n\t"
+        "pop   {r0} \n\t"
+        "stm   r0, {r1, r3, r4, r5, r8, r9, r10, r11} \n\t"
+        /* Wipe ALL touched VFP registers s0..s14 before returning. */
+        "mov   r12, #0 \n\t"
+        "vmov  s0, s1, r12, r12 \n\t"
+        "vmov  s2, s3, r12, r12 \n\t"
+        "vmov  s4, s5, r12, r12 \n\t"
+        "vmov  s6, s7, r12, r12 \n\t"
+        "vmov  s8, s9, r12, r12 \n\t"
+        "vmov  s10, s11, r12, r12 \n\t"
+        "vmov  s12, s13, r12, r12 \n\t"
+        "vmov  s14, r12 \n\t"
+        uECC_X25519_ARM_POP_RET
+        RESUME_SYNTAX
+    );
+}
+#elif uECC_ARM_M4_NEXTGEN
+/* Next-gen 4+4 stackless-hi UMAAL fe25519_mul: 2x ldm4 of a[0..7] in Pass 1,
+   keeps lo[4..7] & hi[0..2] in registers across passes and lo[7] in r3 into the
+   single-pass bit-255 reduction (32 B scratch vs 36 B). Alias-safe for r==a, r==b. */
+__attribute__((naked, noinline))
+static void fe25519_mul(uint32_t *r uECC_MAYBE_UNUSED, const uint32_t *a uECC_MAYBE_UNUSED, const uint32_t *b uECC_MAYBE_UNUSED) {
+    __asm__ volatile (
+        ".syntax unified \n\t"
+        "push  {r0, r2, r4-r11, lr} \n\t"
+        "sub   sp, sp, #32 \n\t"
+        "ldmia r2, {r4, r5, r6, r7} \n\t"
+        "ldmia r1!, {r0, r2, r3, lr} \n\t"
+        "umull r8, r9, r4, r0 \n\t"
+        "mov   r10, #0 \n\t"
+        "umaal r9, r10, r5, r0 \n\t"
+        "mov   r11, #0 \n\t"
+        "umaal r10, r11, r6, r0 \n\t"
+        "mov   r12, #0 \n\t"
+        "umaal r11, r12, r7, r0 \n\t"
+        "mov   r0, #0 \n\t"
+        "umaal r0, r9, r4, r2 \n\t"
+        "umaal r9, r10, r5, r2 \n\t"
+        "umaal r10, r11, r6, r2 \n\t"
+        "umaal r11, r12, r7, r2 \n\t"
+        uECC_X25519_STR2(r8, r0, 0, 4)
+        "mov   r2, #0 \n\t"
+        "umaal r2, r9, r4, r3 \n\t"
+        "umaal r9, r10, r5, r3 \n\t"
+        "umaal r10, r11, r6, r3 \n\t"
+        "umaal r11, r12, r7, r3 \n\t"
+        "mov   r3, #0 \n\t"
+        "umaal r3, r9, r4, lr \n\t"
+        "umaal r9, r10, r5, lr \n\t"
+        "umaal r10, r11, r6, lr \n\t"
+        "umaal r11, r12, r7, lr \n\t"
+        uECC_X25519_STR2(r2, r3, 8, 12)
+        "ldmia r1, {r0, r2, r3, lr} \n\t"
+        "mov   r8, #0 \n\t"
+        "umaal r8, r9, r4, r0 \n\t"
+        "umaal r9, r10, r5, r0 \n\t"
+        "umaal r10, r11, r6, r0 \n\t"
+        "umaal r11, r12, r7, r0 \n\t"
+        "mov   r0, #0 \n\t"
+        "umaal r0, r9, r4, r2 \n\t"
+        "umaal r9, r10, r5, r2 \n\t"
+        "umaal r10, r11, r6, r2 \n\t"
+        "umaal r11, r12, r7, r2 \n\t"
+        "mov   r2, #0 \n\t"
+        "umaal r2, r9, r4, r3 \n\t"
+        "umaal r9, r10, r5, r3 \n\t"
+        "umaal r10, r11, r6, r3 \n\t"
+        "umaal r11, r12, r7, r3 \n\t"
+        "mov   r3, #0 \n\t"
+        "umaal r3, r9, r4, lr \n\t"
+        "umaal r9, r10, r5, lr \n\t"
+        "umaal r10, r11, r6, lr \n\t"
+        "umaal r11, r12, r7, lr \n\t"
+        /* Pass 2: spill only hi[3] (r12); load b[4..7] into r4-r7. */
+        "str   r12, [sp, #28] \n\t"
+        "ldr   r12, [sp, #36] \n\t"
+        "add   r12, r12, #16 \n\t"
+        "ldmia r12, {r4, r5, r6, r7} \n\t"
+        "sub   r1, r1, #16 \n\t"
+        "ldr   lr, [r1], #4 \n\t"
+        "mov   r12, #0 \n\t"
+        "umaal r8, r12, r4, lr \n\t"
+        "umaal r0, r12, r5, lr \n\t"
+        "umaal r2, r12, r6, lr \n\t"
+        "umaal r3, r12, r7, lr \n\t"
+        "str   r8, [sp, #16] \n\t"
+        "ldr   lr, [r1], #4 \n\t"
+        "mov   r8, #0 \n\t"
+        "umaal r0, r8, r4, lr \n\t"
+        "umaal r2, r8, r5, lr \n\t"
+        "umaal r3, r8, r6, lr \n\t"
+        "umaal r12, r8, r7, lr \n\t"
+        "str   r0, [sp, #20] \n\t"
+        "ldr   lr, [r1], #4 \n\t"
+        "mov   r0, #0 \n\t"
+        "umaal r2, r0, r4, lr \n\t"
+        "umaal r3, r0, r5, lr \n\t"
+        "umaal r12, r0, r6, lr \n\t"
+        "umaal r8, r0, r7, lr \n\t"
+        "str   r2, [sp, #24] \n\t"
+        "ldr   lr, [r1], #4 \n\t"
+        "mov   r2, #0 \n\t"
+        "umaal r3, r2, r4, lr \n\t"
+        "umaal r12, r2, r5, lr \n\t"
+        "umaal r8, r2, r6, lr \n\t"
+        "umaal r0, r2, r7, lr \n\t"
+        "ldr   lr, [r1], #4 \n\t"
+        "umaal r12, r9, r4, lr \n\t"
+        "umaal r8, r9, r5, lr \n\t"
+        "umaal r0, r9, r6, lr \n\t"
+        "umaal r2, r9, r7, lr \n\t"
+        "ldr   lr, [r1], #4 \n\t"
+        "umaal r8, r10, r4, lr \n\t"
+        "umaal r0, r10, r5, lr \n\t"
+        "umaal r2, r10, r6, lr \n\t"
+        "umaal r9, r10, r7, lr \n\t"
+        "ldr   lr, [r1], #4 \n\t"
+        "umaal r0, r11, r4, lr \n\t"
+        "umaal r2, r11, r5, lr \n\t"
+        "umaal r9, r11, r6, lr \n\t"
+        "umaal r10, r11, r7, lr \n\t"
+        "ldr   lr, [r1] \n\t"
+        "ldr   r1, [sp, #28] \n\t"
+        "umaal r2, r1, r4, lr \n\t"
+        "umaal r9, r1, r5, lr \n\t"
+        "umaal r10, r1, r6, lr \n\t"
+        "umaal r11, r1, r7, lr \n\t"
+        /* Single-pass bit-255 reduction: lo[7] already in r3, hi[7] in r1. */
+        "mov   r6, #38 \n\t"
+        "mov   r7, #0 \n\t"
+        "umaal r3, r7, r1, r6 \n\t"
+        "adds  r3, r3, r3 \n\t"
+        "adc   r7, r7, r7 \n\t"
+        "lsr   lr, r3, #1 \n\t"
+        "mov   r5, #19 \n\t"
+        "mul   r7, r7, r5 \n\t"
+        "pop   {r1, r3, r4, r5} \n\t"
+        "umaal r1, r7, r12, r6 \n\t"
+        "umaal r3, r7, r8, r6 \n\t"
+        "umaal r4, r7, r0, r6 \n\t"
+        "umaal r5, r7, r2, r6 \n\t"
+        "pop   {r0, r2, r8} \n\t"
+        "umaal r0, r7, r9, r6 \n\t"
+        "umaal r2, r7, r10, r6 \n\t"
+        "umaal r8, r7, r11, r6 \n\t"
+        "add   r9, lr, r7 \n\t"
+        "pop   {r10, r11, r12} \n\t"
+        "stmia r11!, {r1, r3, r4, r5} \n\t"
+        "stm   r11, {r0, r2, r8, r9} \n\t"
+        uECC_X25519_ARM_POP_RET
+        RESUME_SYNTAX
+    );
+}
+#else /* !uECC_ARM_VFP_CACHE && !uECC_ARM_M4_NEXTGEN */
 
 /* Stackless-hi UMAAL fe25519_mul: 5+3 passes keeping hi[0..7] entirely in
    registers, followed by single-pass bit-255 + 38*hi folding (zero 512-bit
@@ -277,9 +783,272 @@ static void fe25519_mul(uint32_t *r uECC_MAYBE_UNUSED, const uint32_t *a uECC_MA
         RESUME_SYNTAX
     );
 }
+#endif /* uECC_ARM_VFP_CACHE / uECC_ARM_M4_NEXTGEN */
 #define asm_fe25519_mul 1
 
 #if uECC_SQUARE_FUNC
+#if uECC_ARM_VFP_CACHE
+/* VFP-cached stackless UMAAL fe25519_sq body macro (zero scratch stack):
+   caches lo[0..7] in s0-s7 and a[0..4] in s8-s12. Caller provides input ptr in r1,
+   outputs reduced result in ascending {r0, r2, r3, r7, r8, r9, r12, lr}. */
+#define uECC_X25519_SQ_UMAAL_VFP_CORE \
+        "ldmia r1!, {r2-r6} \n\t" \
+        "vmov  s8, s9, r2, r3 \n\t" \
+        "vmov  s10, s11, r4, r5 \n\t" \
+        "vmov  s12, r6 \n\t" \
+        "mov   r0, #2 \n\t" \
+        "umull r7, r8, r2, r3 \n\t" \
+        "mov   r9, #0 \n\t" \
+        "umaal r9, r8, r2, r4 \n\t" \
+        "mov   r10, #0 \n\t" \
+        "umaal r10, r8, r2, r5 \n\t" \
+        "mov   r11, #0 \n\t" \
+        "umaal r11, r8, r2, r6 \n\t" \
+        "umull r12, lr, r2, r2 \n\t" \
+        "mov   r2, #0 \n\t" \
+        "umaal lr, r2, r7, r0 \n\t" \
+        "vmov  s0, s1, r12, lr \n\t" \
+        "mov   r7, #0 \n\t" \
+        "umaal r10, r7, r3, r4 \n\t" \
+        "umaal r11, r7, r3, r5 \n\t" \
+        "umaal r8, r7, r3, r6 \n\t" \
+        "umull r12, lr, r3, r3 \n\t" \
+        "umaal r12, r2, r9, r0 \n\t" \
+        "umaal lr, r2, r10, r0 \n\t" \
+        "vmov  s2, s3, r12, lr \n\t" \
+        "mov   r9, #0 \n\t" \
+        "umaal r8, r9, r4, r5 \n\t" \
+        "umaal r7, r9, r4, r6 \n\t" \
+        "mov   r10, #0 \n\t" \
+        "umaal r9, r10, r5, r6 \n\t" \
+        "ldmia r1, {r3, r4, r5} \n\t" \
+        "vmov  r6, s8 \n\t" \
+        "mov   r12, #0 \n\t" \
+        "umaal r8, r12, r6, r3 \n\t" \
+        "umaal r7, r12, r6, r4 \n\t" \
+        "umaal r9, r12, r6, r5 \n\t" \
+        "vmov  r6, s10 \n\t" \
+        "umull r6, lr, r6, r6 \n\t" \
+        "umaal r6, r2, r11, r0 \n\t" \
+        "umaal lr, r2, r8, r0 \n\t" \
+        "vmov  s4, s5, r6, lr \n\t" \
+        "vmov  r6, s9 \n\t" \
+        "mov   r8, #0 \n\t" \
+        "umaal r7, r8, r6, r3 \n\t" \
+        "umaal r9, r8, r6, r4 \n\t" \
+        "umaal r12, r8, r6, r5 \n\t" \
+        "vmov  r6, s10 \n\t" \
+        "mov   r11, #0 \n\t" \
+        "umaal r9, r11, r6, r3 \n\t" \
+        "umaal r12, r11, r6, r4 \n\t" \
+        "umaal r8, r11, r6, r5 \n\t" \
+        "vmov  r6, s11 \n\t" \
+        "umaal r12, r10, r6, r3 \n\t" \
+        "umaal r8, r10, r6, r4 \n\t" \
+        "umaal r11, r10, r6, r5 \n\t" \
+        "umull r6, lr, r6, r6 \n\t" \
+        "umaal r6, r2, r7, r0 \n\t" \
+        "umaal lr, r2, r9, r0 \n\t" \
+        "vmov  s6, s7, r6, lr \n\t" \
+        "vmov  r6, s12 \n\t" \
+        "mov   r7, #0 \n\t" \
+        "umaal r8, r7, r6, r3 \n\t" \
+        "umaal r11, r7, r6, r4 \n\t" \
+        "umaal r10, r7, r6, r5 \n\t" \
+        "umull r1, r9, r6, r6 \n\t" \
+        "umaal r1, r2, r12, r0 \n\t" \
+        "umaal r9, r2, r8, r0 \n\t" \
+        "mov   r6, #0 \n\t" \
+        "umaal r10, r6, r3, r4 \n\t" \
+        "umaal r7, r6, r3, r5 \n\t" \
+        "umull r8, r12, r3, r3 \n\t" \
+        "umaal r8, r2, r11, r0 \n\t" \
+        "umaal r12, r2, r10, r0 \n\t" \
+        "mov   r3, #0 \n\t" \
+        "umaal r6, r3, r4, r5 \n\t" \
+        "umull r10, r11, r4, r4 \n\t" \
+        "umaal r10, r2, r7, r0 \n\t" \
+        "umaal r11, r2, r6, r0 \n\t" \
+        "umull r6, lr, r5, r5 \n\t" \
+        "umaal r6, r2, r3, r0 \n\t" \
+        "add   lr, lr, r2 \n\t" \
+        "mov   r4, #38 \n\t" \
+        "mov   r5, #0 \n\t" \
+        "vmov  r7, s7 \n\t" \
+        "umaal r7, r5, lr, r4 \n\t" \
+        "adds  r7, r7, r7 \n\t" \
+        "adc   r5, r5, r5 \n\t" \
+        "lsr   lr, r7, #1 \n\t" \
+        "mov   r7, #19 \n\t" \
+        "mul   r5, r5, r7 \n\t" \
+        "vmov  r0, r2, s0, s1 \n\t" \
+        "vmov  r3, r7, s2, s3 \n\t" \
+        "umaal r0, r5, r1, r4 \n\t" \
+        "umaal r2, r5, r9, r4 \n\t" \
+        "umaal r3, r5, r8, r4 \n\t" \
+        "umaal r7, r5, r12, r4 \n\t" \
+        "vmov  r8, r9, s4, s5 \n\t" \
+        "vmov  r12, s6 \n\t" \
+        "umaal r8, r5, r10, r4 \n\t" \
+        "umaal r9, r5, r11, r4 \n\t" \
+        "umaal r12, r5, r6, r4 \n\t" \
+        "add   lr, lr, r5 \n\t"
+
+#define uECC_X25519_SQ_VFP_WIPE \
+        "mov   r12, #0 \n\t" \
+        "vmov  s0, s1, r12, r12 \n\t" \
+        "vmov  s2, s3, r12, r12 \n\t" \
+        "vmov  s4, s5, r12, r12 \n\t" \
+        "vmov  s6, s7, r12, r12 \n\t" \
+        "vmov  s8, s9, r12, r12 \n\t" \
+        "vmov  s10, s11, r12, r12 \n\t" \
+        "vmov  s12, r12 \n\t"
+
+/* Single-call VFP fe25519_sq: caches lo[0..7] in s0-s7 (zero 32 B scratch stack,
+   only 8 VFP regs wiped before returning -> beats non-VFP cycles & cuts mem ops). */
+__attribute__((naked, noinline))
+static void fe25519_sq(uint32_t *r uECC_MAYBE_UNUSED, const uint32_t *a uECC_MAYBE_UNUSED) {
+    __asm__ volatile (
+        ".syntax unified \n\t"
+        "push  {r0, r4-r11, lr} \n\t"
+        "ldmia r1!, {r2-r6} \n\t"
+        "mov   r0, #2 \n\t"
+        "umull r7, r8, r2, r3 \n\t"
+        "mov   r9, #0 \n\t"
+        "umaal r9, r8, r2, r4 \n\t"
+        "mov   r10, #0 \n\t"
+        "umaal r10, r8, r2, r5 \n\t"
+        "mov   r11, #0 \n\t"
+        "umaal r11, r8, r2, r6 \n\t"
+        "umull r12, lr, r2, r2 \n\t"
+        "mov   r2, #0 \n\t"
+        "umaal lr, r2, r7, r0 \n\t"
+        "vmov  s0, s1, r12, lr \n\t"
+        "mov   r7, #0 \n\t"
+        "umaal r10, r7, r3, r4 \n\t"
+        "umaal r11, r7, r3, r5 \n\t"
+        "umaal r8, r7, r3, r6 \n\t"
+        "umull r12, lr, r3, r3 \n\t"
+        "umaal r12, r2, r9, r0 \n\t"
+        "umaal lr, r2, r10, r0 \n\t"
+        "vmov  s2, s3, r12, lr \n\t"
+        "mov   r9, #0 \n\t"
+        "umaal r8, r9, r4, r5 \n\t"
+        "umaal r7, r9, r4, r6 \n\t"
+        "mov   r10, #0 \n\t"
+        "umaal r9, r10, r5, r6 \n\t"
+        "ldmia r1, {r3, r4, r5} \n\t"
+        "ldr   r6, [r1, #-20] \n\t"
+        "mov   r12, #0 \n\t"
+        "umaal r8, r12, r6, r3 \n\t"
+        "umaal r7, r12, r6, r4 \n\t"
+        "umaal r9, r12, r6, r5 \n\t"
+        "ldr   r6, [r1, #-12] \n\t"
+        "umull r6, lr, r6, r6 \n\t"
+        "umaal r6, r2, r11, r0 \n\t"
+        "umaal lr, r2, r8, r0 \n\t"
+        "vmov  s4, s5, r6, lr \n\t"
+        "ldr   r6, [r1, #-16] \n\t"
+        "mov   r8, #0 \n\t"
+        "umaal r7, r8, r6, r3 \n\t"
+        "umaal r9, r8, r6, r4 \n\t"
+        "umaal r12, r8, r6, r5 \n\t"
+        "ldr   r6, [r1, #-12] \n\t"
+        "mov   r11, #0 \n\t"
+        "umaal r9, r11, r6, r3 \n\t"
+        "umaal r12, r11, r6, r4 \n\t"
+        "umaal r8, r11, r6, r5 \n\t"
+        "ldr   r6, [r1, #-8] \n\t"
+        "umaal r12, r10, r6, r3 \n\t"
+        "umaal r8, r10, r6, r4 \n\t"
+        "umaal r11, r10, r6, r5 \n\t"
+        "umull r6, lr, r6, r6 \n\t"
+        "umaal r6, r2, r7, r0 \n\t"
+        "umaal lr, r2, r9, r0 \n\t"
+        "vmov  s6, s7, r6, lr \n\t"
+        "ldr   r6, [r1, #-4] \n\t"
+        "mov   r7, #0 \n\t"
+        "umaal r8, r7, r6, r3 \n\t"
+        "umaal r11, r7, r6, r4 \n\t"
+        "umaal r10, r7, r6, r5 \n\t"
+        "umull r1, r9, r6, r6 \n\t"
+        "umaal r1, r2, r12, r0 \n\t"
+        "umaal r9, r2, r8, r0 \n\t"
+        "mov   r6, #0 \n\t"
+        "umaal r10, r6, r3, r4 \n\t"
+        "umaal r7, r6, r3, r5 \n\t"
+        "umull r8, r12, r3, r3 \n\t"
+        "umaal r8, r2, r11, r0 \n\t"
+        "umaal r12, r2, r10, r0 \n\t"
+        "mov   r3, #0 \n\t"
+        "umaal r6, r3, r4, r5 \n\t"
+        "umull r10, r11, r4, r4 \n\t"
+        "umaal r10, r2, r7, r0 \n\t"
+        "umaal r11, r2, r6, r0 \n\t"
+        "umull r6, lr, r5, r5 \n\t"
+        "umaal r6, r2, r3, r0 \n\t"
+        "add   lr, lr, r2 \n\t"
+        "mov   r4, #38 \n\t"
+        "mov   r5, #0 \n\t"
+        "vmov  r7, s7 \n\t"
+        "umaal r7, r5, lr, r4 \n\t"
+        "adds  r7, r7, r7 \n\t"
+        "adc   r5, r5, r5 \n\t"
+        "lsr   lr, r7, #1 \n\t"
+        "mov   r7, #19 \n\t"
+        "mul   r5, r5, r7 \n\t"
+        "vmov  r0, r2, s0, s1 \n\t"
+        "vmov  r3, r7, s2, s3 \n\t"
+        "umaal r0, r5, r1, r4 \n\t"
+        "umaal r2, r5, r9, r4 \n\t"
+        "umaal r3, r5, r8, r4 \n\t"
+        "umaal r7, r5, r12, r4 \n\t"
+        "vmov  r8, r9, s4, s5 \n\t"
+        "vmov  r12, s6 \n\t"
+        "umaal r8, r5, r10, r4 \n\t"
+        "umaal r9, r5, r11, r4 \n\t"
+        "umaal r12, r5, r6, r4 \n\t"
+        "add   lr, lr, r5 \n\t"
+        "pop   {r5} \n\t"
+        "stm   r5, {r0, r2, r3, r7, r8, r9, r12, lr} \n\t"
+        /* Wipe ALL touched VFP registers s0..s7 before returning. */
+        "mov   r12, #0 \n\t"
+        "vmov  s0, s1, r12, r12 \n\t"
+        "vmov  s2, s3, r12, r12 \n\t"
+        "vmov  s4, s5, r12, r12 \n\t"
+        "vmov  s6, s7, r12, r12 \n\t"
+        uECC_X25519_ARM_POP_RET
+        RESUME_SYNTAX
+    );
+}
+#if !uECC_X25519_USE_SAFEGCD || uECC_SUPPORTS_ed25519
+/* Dedicated repeated squaring fe25519_sq_n(out, in, count): single push/pop and single
+   VFP wipe at exit across all count iterations. */
+__attribute__((naked, noinline))
+static void fe25519_sq_n(uint32_t *out uECC_MAYBE_UNUSED, const uint32_t *in uECC_MAYBE_UNUSED, unsigned count uECC_MAYBE_UNUSED) {
+    __asm__ volatile (
+        ".syntax unified \n\t"
+        "push  {r0, r2, r4-r11, lr} \n\t"
+        "1: \n\t"
+        uECC_X25519_SQ_UMAAL_VFP_CORE
+        "ldr   r5, [sp, #0] \n\t"
+        "stm   r5, {r0, r2, r3, r7, r8, r9, r12, lr} \n\t"
+        "ldr   r4, [sp, #4] \n\t"
+        "mov   r1, r5 \n\t"
+        "subs  r4, r4, #1 \n\t"
+        "str   r4, [sp, #4] \n\t"
+        "bne   1b \n\t"
+        "add   sp, sp, #8 \n\t"
+        uECC_X25519_SQ_VFP_WIPE
+        uECC_X25519_ARM_POP_RET
+        RESUME_SYNTAX
+    );
+}
+#define asm_fe25519_sq_n 1
+#endif /* !uECC_X25519_USE_SAFEGCD || uECC_SUPPORTS_ed25519 */
+#undef uECC_X25519_SQ_UMAAL_VFP_CORE
+#undef uECC_X25519_SQ_VFP_WIPE
+#else /* !uECC_ARM_VFP_CACHE */
 /* Stackless-hi UMAAL fe25519_sq: keeps hi[0..7] directly in registers with
    single-pass bit-255 + 38*hi folding (only 32 bytes scratch). */
 __attribute__((naked, noinline))
@@ -392,6 +1161,126 @@ static void fe25519_sq(uint32_t *r uECC_MAYBE_UNUSED, const uint32_t *a uECC_MAY
         RESUME_SYNTAX
     );
 }
+#if uECC_ARM_M4_NEXTGEN && (!uECC_X25519_USE_SAFEGCD || uECC_SUPPORTS_ed25519)
+/* Dedicated looped UMAAL fe25519_sq_n(out, in, count): eliminates (count-1) call/push/pop frames. */
+__attribute__((naked, noinline))
+static void fe25519_sq_n(uint32_t *out uECC_MAYBE_UNUSED, const uint32_t *in uECC_MAYBE_UNUSED, unsigned count uECC_MAYBE_UNUSED) {
+    __asm__ volatile (
+        ".syntax unified \n\t"
+        "push  {r0, r2, r4-r11, lr} \n\t"
+        "sub   sp, sp, #32 \n\t"
+        "1: \n\t"
+        "ldmia r1!, {r2-r6} \n\t"
+        "mov   r0, #2 \n\t"
+        "umull r7, r8, r2, r3 \n\t"
+        "mov   r9, #0 \n\t"
+        "umaal r9, r8, r2, r4 \n\t"
+        "mov   r10, #0 \n\t"
+        "umaal r10, r8, r2, r5 \n\t"
+        "mov   r11, #0 \n\t"
+        "umaal r11, r8, r2, r6 \n\t"
+        "umull r12, lr, r2, r2 \n\t"
+        "mov   r2, #0 \n\t"
+        "umaal lr, r2, r7, r0 \n\t"
+        uECC_X25519_STR2(r12, lr, 0, 4)
+        "mov   r7, #0 \n\t"
+        "umaal r10, r7, r3, r4 \n\t"
+        "umaal r11, r7, r3, r5 \n\t"
+        "umaal r8, r7, r3, r6 \n\t"
+        "umull r12, lr, r3, r3 \n\t"
+        "umaal r12, r2, r9, r0 \n\t"
+        "umaal lr, r2, r10, r0 \n\t"
+        uECC_X25519_STR2(r12, lr, 8, 12)
+        "mov   r9, #0 \n\t"
+        "umaal r8, r9, r4, r5 \n\t"
+        "umaal r7, r9, r4, r6 \n\t"
+        "mov   r10, #0 \n\t"
+        "umaal r9, r10, r5, r6 \n\t"
+        "ldmia r1, {r3, r4, r5} \n\t"
+        "ldr   r6, [r1, #-20] \n\t"
+        "mov   r12, #0 \n\t"
+        "umaal r8, r12, r6, r3 \n\t"
+        "umaal r7, r12, r6, r4 \n\t"
+        "umaal r9, r12, r6, r5 \n\t"
+        "ldr   r6, [r1, #-12] \n\t"
+        "umull r6, lr, r6, r6 \n\t"
+        "umaal r6, r2, r11, r0 \n\t"
+        "umaal lr, r2, r8, r0 \n\t"
+        uECC_X25519_STR2(r6, lr, 16, 20)
+        "ldr   r6, [r1, #-16] \n\t"
+        "mov   r8, #0 \n\t"
+        "umaal r7, r8, r6, r3 \n\t"
+        "umaal r9, r8, r6, r4 \n\t"
+        "umaal r12, r8, r6, r5 \n\t"
+        "ldr   r6, [r1, #-12] \n\t"
+        "mov   r11, #0 \n\t"
+        "umaal r9, r11, r6, r3 \n\t"
+        "umaal r12, r11, r6, r4 \n\t"
+        "umaal r8, r11, r6, r5 \n\t"
+        "ldr   r6, [r1, #-8] \n\t"
+        "umaal r12, r10, r6, r3 \n\t"
+        "umaal r8, r10, r6, r4 \n\t"
+        "umaal r11, r10, r6, r5 \n\t"
+        "umull r6, lr, r6, r6 \n\t"
+        "umaal r6, r2, r7, r0 \n\t"
+        "umaal lr, r2, r9, r0 \n\t"
+        uECC_X25519_STR2(r6, lr, 24, 28)
+        "ldr   r6, [r1, #-4] \n\t"
+        "mov   r7, #0 \n\t"
+        "umaal r8, r7, r6, r3 \n\t"
+        "umaal r11, r7, r6, r4 \n\t"
+        "umaal r10, r7, r6, r5 \n\t"
+        "umull r1, r9, r6, r6 \n\t"
+        "umaal r1, r2, r12, r0 \n\t"
+        "umaal r9, r2, r8, r0 \n\t"
+        "mov   r6, #0 \n\t"
+        "umaal r10, r6, r3, r4 \n\t"
+        "umaal r7, r6, r3, r5 \n\t"
+        "umull r8, r12, r3, r3 \n\t"
+        "umaal r8, r2, r11, r0 \n\t"
+        "umaal r12, r2, r10, r0 \n\t"
+        "mov   r3, #0 \n\t"
+        "umaal r6, r3, r4, r5 \n\t"
+        "umull r10, r11, r4, r4 \n\t"
+        "umaal r10, r2, r7, r0 \n\t"
+        "umaal r11, r2, r6, r0 \n\t"
+        "umull r6, lr, r5, r5 \n\t"
+        "umaal r6, r2, r3, r0 \n\t"
+        "add   lr, lr, r2 \n\t"
+        "mov   r4, #38 \n\t"
+        "mov   r5, #0 \n\t"
+        "ldr   r7, [sp, #28] \n\t"
+        "umaal r7, r5, lr, r4 \n\t"
+        "adds  r7, r7, r7 \n\t"
+        "adc   r5, r5, r5 \n\t"
+        "lsr   lr, r7, #1 \n\t"
+        "mov   r7, #19 \n\t"
+        "mul   r5, r5, r7 \n\t"
+        "ldm   sp, {r0, r2, r3, r7} \n\t"
+        "umaal r0, r5, r1, r4 \n\t"
+        "umaal r2, r5, r9, r4 \n\t"
+        "umaal r3, r5, r8, r4 \n\t"
+        "umaal r7, r5, r12, r4 \n\t"
+        "add   r1, sp, #16 \n\t"
+        "ldm   r1, {r8, r9, r12} \n\t"
+        "umaal r8, r5, r10, r4 \n\t"
+        "umaal r9, r5, r11, r4 \n\t"
+        "umaal r12, r5, r6, r4 \n\t"
+        "add   lr, lr, r5 \n\t"
+        "ldr   r1, [sp, #32] \n\t"
+        "stm   r1, {r0, r2, r3, r7, r8, r9, r12, lr} \n\t"
+        "ldr   r4, [sp, #36] \n\t"
+        "subs  r4, r4, #1 \n\t"
+        "str   r4, [sp, #36] \n\t"
+        "bne   1b \n\t"
+        "add   sp, sp, #40 \n\t"
+        uECC_X25519_ARM_POP_RET
+        RESUME_SYNTAX
+    );
+}
+#define asm_fe25519_sq_n 1
+#endif /* uECC_ARM_M4_NEXTGEN && (!uECC_X25519_USE_SAFEGCD || uECC_SUPPORTS_ed25519) */
+#endif /* uECC_ARM_VFP_CACHE */
 #define asm_fe25519_sq 1
 #endif /* uECC_SQUARE_FUNC */
 

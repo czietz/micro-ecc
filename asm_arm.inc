@@ -650,7 +650,12 @@ uECC_ARM_MULT_UNROLL_FN(uint32_t *result,
         RESUME_SYNTAX
         : "+r" (r0), "+r" (r1), "+r" (r2)
         :
+#if uECC_ARM_VFP_CACHE && uECC_ARM_USE_UMAAL && uECC_ARM_NEED_8 && !uECC_ARM_NEED_5 && !uECC_ARM_NEED_MULT_6 && !uECC_ARM_NEED_7
+        : "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10", "r11", "r12", "r14",
+          "s0", "s1", "s2", "s3", "s4", "s5", "s6", "s7", "cc", "memory"
+#else
         : "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10", "r11", "r12", "r14", "cc", "memory"
+#endif
     );
     }
 }

@@ -208,6 +208,51 @@
     #error "uECC_ASM_384_OPT must be 0 or 1"
 #endif
 
+/* uECC_ARM_M4_NEXTGEN - Enables next-generation ARM32/Thumb-2 UMAAL kernels for
+   Cortex-M4/M33/A7: 4+4 register-resident fe25519_mul, optimized fe25519_sq /
+   fe25519_add / fe25519_sub / fe25519_addsub / fused X25519 ladder step
+   (fe25519_sub_mul121665_add), 2-block 4-word-batched UMAAL CIOS arm_mont_mult_8 /
+   arm_mont_redc_8 and dedicated fused arm_mont_square_8, plus 4+4 P256_MUL_8_SP.
+   Requires ARM32/Thumb-2 with UMAAL and uECC_OPTIMIZATION_LEVEL >= 1.
+   Default: 0 (opt-in via -DuECC_ARM_M4_NEXTGEN=1 until Pareto sweep). */
+#ifndef uECC_ARM_M4_NEXTGEN
+    #define uECC_ARM_M4_NEXTGEN 0
+#endif
+#if (uECC_ARM_M4_NEXTGEN < 0) || (uECC_ARM_M4_NEXTGEN > 1)
+    #error "uECC_ARM_M4_NEXTGEN must be 0 or 1"
+#endif
+#if uECC_ARM_M4_NEXTGEN && (!uECC_IS_ARM32_OR_THUMB2 || !uECC_ARM_USE_UMAAL || (uECC_OPTIMIZATION_LEVEL == 0))
+    #error "uECC_ARM_M4_NEXTGEN=1 requires ARM32/Thumb-2 with UMAAL and uECC_OPTIMIZATION_LEVEL >= 1"
+#endif
+
+/* uECC_ARM_VFP_CACHE - STRICTLY OPT-IN (default 0 ALWAYS): uses caller-saved VFP
+   registers s0-s15 as 1-cycle zero-wait-state scratch/operand caches inside hot
+   ARM32/Thumb-2 kernels (fe25519_mul/sq/addsub, arm_mont_mult_8/redc_8/square_8,
+   vli_field_mult_secp256r1/square_secp256r1, FAST_MULT_ASM_8), wiping every
+   touched VFP register before returning.
+   WARNING: Touching any VFP register sets CONTROL.FPCA=1 on Cortex-M4F/M33F,
+   causing hardware exception entry to allocate an extended FP stack frame
+   (+68 bytes on every ISR/context switch until cleared). Therefore this option
+   is strictly opt-in and ALWAYS defaults to 0.
+   Requires ARM32/Thumb-2 with hardware single-precision VFP (__ARM_FP & 4,
+   allowing both -mfloat-abi=hard and -mfloat-abi=softfp with -mfpu=...) and
+   uECC_OPTIMIZATION_LEVEL >= 1. */
+#ifndef uECC_ARM_VFP_CACHE
+    #define uECC_ARM_VFP_CACHE 0
+#endif
+#if (uECC_ARM_VFP_CACHE < 0) || (uECC_ARM_VFP_CACHE > 1)
+    #error "uECC_ARM_VFP_CACHE must be 0 or 1"
+#endif
+#if uECC_ARM_VFP_CACHE
+    #if !uECC_IS_ARM32_OR_THUMB2 || (uECC_OPTIMIZATION_LEVEL == 0)
+        #error "uECC_ARM_VFP_CACHE=1 requires ARM32/Thumb-2 with hardware VFP and uECC_OPTIMIZATION_LEVEL >= 1"
+    #elif !defined(__ARM_FP)
+        #error "uECC_ARM_VFP_CACHE=1 requires hardware VFP (e.g. -mfpu=fpv4-sp-d16 -mfloat-abi=hard or -mfloat-abi=softfp)"
+    #elif !(__ARM_FP & 4)
+        #error "uECC_ARM_VFP_CACHE=1 requires hardware single-precision VFP (__ARM_FP & 4)"
+    #endif
+#endif
+
 /* Level 1 on ARM with uECC_CONSTANT_TIME == 0 favors code size: it uses the smaller
    (variable-time) C fast reductions, the generic mod-n multiplication (uECC_vli_modMult),
    and the binary extended Euclidean inversion. Levels >= 2 (and level 1 with
@@ -1213,6 +1258,8 @@
         #define uECC_X25519_ASM_ADDSUB (uECC_OPTIMIZATION_LEVEL >= 1)
     #elif !uECC_X25519_ASM_FE
         #define uECC_X25519_ASM_ADDSUB 0
+    #elif uECC_IS_ARM32_OR_THUMB2 && uECC_ARM_M4_NEXTGEN
+        #define uECC_X25519_ASM_ADDSUB (uECC_OPTIMIZATION_LEVEL >= 2)
     #elif uECC_IS_ARM32_OR_THUMB2 || (uECC_PLATFORM == uECC_avr) || \
           (uECC_PLATFORM == uECC_pic18) || (uECC_PLATFORM == uECC_pic24) || \
           (uECC_PLATFORM == uECC_dspic33a)
