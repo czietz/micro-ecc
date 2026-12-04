@@ -1941,9 +1941,8 @@ uECC_VLI_API void uECC_vli_square(
 #include "asm_arm_safegcd.inc"
 #endif
 
-#if uECC_FIXED_BASE_COMB && (uECC_COMB_SELECT_FAST >= 2) && \
-    (uECC_PLATFORM == uECC_arm_thumb2) && defined(__GNUC__)
-/* Thumb-2 (Cortex-M3/M4): 4-word chunks of every entry are loaded with ldm and accumulated in
+#if uECC_FIXED_BASE_COMB && (uECC_COMB_SELECT_FAST >= 2) && uECC_IS_ARM32_OR_THUMB2
+/* ARM32 / Thumb-2: 4-word chunks of every entry are loaded with ldm and accumulated in
    registers (and/orr, or mul/mla when uECC_ARM_SELC_MLA is set). */
 #define asm_ct_select_comb_point 1
 #define uECC_COMB_SELECT_CONTIG 1
@@ -2021,8 +2020,9 @@ static void ct_select_comb_point(uECC_word_t *out,
         __asm__ volatile (
             ".syntax unified \n\t"
             uECC_ARM_SC_ALL
+            RESUME_SYNTAX
             : [a0] "=&r" (a0), [a1] "=&r" (a1), [a2] "=&r" (a2), [a3] "=&r" (a3),
-              [mk] "=&r" (mk), [p] "+r" (p)
+              [mk] "=&r" (mk), [p] "+&r" (p)
             : [st] "r" (stride), [ms] "r" (masks)
             : "r4", "r5", "r6", "r8", "memory"
         );

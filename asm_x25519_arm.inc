@@ -783,7 +783,7 @@ uECC_NOINLINE static void fe25519_comb_select(uint32_t *niels_out,
             uECC_X25519_SC_ALL
             RESUME_SYNTAX
             : [a0] "=&r" (a0), [a1] "=&r" (a1), [a2] "=&r" (a2), [a3] "=&r" (a3),
-              [mk] "=&r" (mk), [p] "+r" (p)
+              [mk] "=&r" (mk), [p] "+&r" (p)
             : [ms] "r" (masks)
             : "r4", "r5", "r6", "r8", "memory"
         );

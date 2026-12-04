@@ -489,7 +489,7 @@
    (AVR with LPMX+MOVW and PIC18 always use their inline assembly scan for both 4 and 5 teeth):
    0 - portable C loop.
    1 - portable unrolled register-accumulated C scan.
-   2 - platform-specific inline assembly scan (Thumb-2, Thumb-1, MSP430, PIC24/dsPIC33A, MIPS, RISC-V),
+   2 - platform-specific inline assembly scan (ARM32, Thumb-2, Thumb-1, MSP430, PIC24/dsPIC33A, MIPS, RISC-V),
        falling back to 1 on other platforms. */
 #ifndef uECC_COMB_SELECT_FAST
     #if (uECC_OPTIMIZATION_LEVEL <= 2)
@@ -512,10 +512,17 @@
 #endif
 
 /* uECC_ARM_SELC_MLA - If nonzero on ARM32 / Thumb-2, uses MUL/MLA instead of AND/ORR for
-   comb table selection (Thumb-2 Weierstrass comb when uECC_COMB_SELECT_FAST == 2, and
-   ARM32 / Thumb-2 Curve25519 comb when uECC_X25519_ASM_HELPERS == 1). */
+   comb table selection (ARM32 / Thumb-2 Weierstrass comb when uECC_COMB_SELECT_FAST == 2,
+   and ARM32 / Thumb-2 Curve25519 comb when uECC_X25519_ASM_HELPERS == 1). Disabled by
+   default on pre-ARMv6 cores under uECC_CONSTANT_TIME=1 because legacy ARMv4T/ARMv5TE
+   multipliers can early-out on operand values. */
 #ifndef uECC_ARM_SELC_MLA
-    #define uECC_ARM_SELC_MLA (uECC_IS_ARM32_OR_THUMB2 && (uECC_OPTIMIZATION_LEVEL >= 3))
+    #if uECC_IS_ARM32_OR_THUMB2 && (uECC_OPTIMIZATION_LEVEL >= 3) && \
+        !(uECC_CONSTANT_TIME && defined(__ARM_ARCH) && (__ARM_ARCH < 6))
+        #define uECC_ARM_SELC_MLA 1
+    #else
+        #define uECC_ARM_SELC_MLA 0
+    #endif
 #endif
 
 /* uECC_DBL_3M5S - Selects the a = -3 Jacobian doubling formula:
