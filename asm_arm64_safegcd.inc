@@ -26,8 +26,13 @@ typedef struct {
 
 /* Number of 62-bit limbs for num_words 64-bit words + 2 bits sign/range headroom.
    Clamped to >= 2 so update loops always execute >= 1 iteration. */
-#define S62_LEN_RAW(num_words) ((wordcount_t)(((num_words) * 64 + 2 + 61) / 62))
-#define S62_LEN(num_words) ((wordcount_t)((S62_LEN_RAW(num_words) < 2) ? 2 : S62_LEN_RAW(num_words)))
+#if uECC_SAFEGCD_OPT
+    #define S62_LEN_BITS_RAW(bits) ((wordcount_t)(((bits) + 2u + 61u) / 62u))
+    #define S62_LEN_BITS(bits) ((wordcount_t)((S62_LEN_BITS_RAW(bits) < 2) ? 2 : S62_LEN_BITS_RAW(bits)))
+#else
+    #define S62_LEN_RAW(num_words) ((wordcount_t)(((num_words) * 64 + 2 + 61) / 62))
+    #define S62_LEN(num_words) ((wordcount_t)((S62_LEN_RAW(num_words) < 2) ? 2 : S62_LEN_RAW(num_words)))
+#endif
 
 /* Opaque arithmetic sign mask (-1 if x < 0, else 0) preventing secret-sign tbz/tbnz branches. */
 static int64_t arm64_s62_sign_mask(int64_t x) {
@@ -51,6 +56,7 @@ static void arm64_s62_wipe(int64_t *buf, unsigned count) {
 }
 #define ARM64_S62_WIPE(arr) arm64_s62_wipe((arr), (unsigned)(sizeof(arr) / sizeof((arr)[0])))
 
+#if !uECC_SAFEGCD_OPT
 /* Exact batch count of 62 half-delta divsteps guaranteeing g == 0 for <= 64*num_words bits:
    ceil(floor((45907 * B + 26313) / 19929) / 62).
    num_words=1 -> 3, 2 -> 5, 3 -> 8, 4 -> 10 (620 >= 591), 5 -> 12 (744 >= 738), 6 -> 15 (930 >= 885). */
@@ -72,6 +78,7 @@ static wordcount_t s62_batches_for(wordcount_t num_words) {
         return (wordcount_t)((steps + 61u) / 62u);
     }
 }
+#endif /* !uECC_SAFEGCD_OPT */
 #endif /* uECC_SAFEGCD_CT */
 
 /* Convert num_words 64-bit words to len unsigned 62-bit limbs in r. */
@@ -481,6 +488,9 @@ uECC_CT_NOINLINE static void s62_normalize(int64_t *r, int64_t sign, const int64
 static uint64_t s62_setup(int64_t *de,
                           int64_t *fg,
                           const uECC_word_t *input,
+#if uECC_SAFEGCD_MONT_DIRECT
+                          const uECC_word_t *e_init,
+#endif
                           const uECC_word_t *mod,
                           wordcount_t num_words,
                           wordcount_t len) {
@@ -497,17 +507,67 @@ static uint64_t s62_setup(int64_t *de,
     inv *= 2u - m0 * inv;
     inv *= 2u - m0 * inv;
     inv *= 2u - m0 * inv;
+#if uECC_SAFEGCD_MONT_DIRECT
+    for (i = 0; i < len; ++i) {
+        d[i] = 0;
+        f[i] = m[i];
+    }
+    if (e_init) {
+        vli_to_s62(e, e_init, num_words, len);
+    } else {
+        for (i = 0; i < len; ++i) {
+            e[i] = 0;
+        }
+        e[0] = 1;
+    }
+#else
     for (i = 0; i < len; ++i) {
         d[i] = 0;
         e[i] = 0;
         f[i] = m[i];
     }
     e[0] = 1;
+#endif
     vli_to_s62(g, input, num_words, len);
     return inv;
 }
 
 #if uECC_SAFEGCD_CT
+#if uECC_SAFEGCD_OPT
+/* Constant-time s62 loop with exact public-B Wuille bound and deterministic f/g shrinking:
+   when rem = Wuille(B) - t <= 80*(L - 1) - 2, proven |f|,|g| < 2^(62*(L-1)) (>4.3 bits margin). */
+static int64_t s62_loop_ct(int64_t *de,
+                           int64_t *fg,
+                           uint64_t inv,
+                           unsigned bits,
+                           wordcount_t len) {
+    int64_t *d = de, *e = de + S62_LIMBS_MAX, *m = de + 2 * S62_LIMBS_MAX;
+    int64_t *f = fg, *g = fg + S62_LIMBS_MAX;
+    s62_trans t;
+    int64_t zeta = -1;
+    wordcount_t len_fg = len;
+    int rem = SAFEGCD_WUILLE_STEPS(bits);
+    int thresh = ((int)len - 1) * 80 - 2;
+    for (;;) {
+        zeta = s62_divsteps(zeta, (uint64_t)f[0], (uint64_t)g[0], &t);
+        s62_update_de(d, e, &t, m, inv, len);
+        s62_update_fg(f, g, &t, len_fg);
+        rem -= 62;
+        if (rem <= 0) {
+            break;
+        }
+        if (len_fg > 2 && rem <= thresh) {
+            uint64_t sf = (uint64_t)arm64_s62_sign_mask(f[len_fg - 1]);
+            uint64_t sg = (uint64_t)arm64_s62_sign_mask(g[len_fg - 1]);
+            --len_fg;
+            f[len_fg - 1] = (int64_t)((uint64_t)f[len_fg - 1] | (sf << 62));
+            g[len_fg - 1] = (int64_t)((uint64_t)g[len_fg - 1] | (sg << 62));
+            thresh -= 80;
+        }
+    }
+    return f[len_fg - 1];
+}
+#else
 static int64_t s62_loop_ct(int64_t *de,
                            int64_t *fg,
                            uint64_t inv,
@@ -526,6 +586,7 @@ static int64_t s62_loop_ct(int64_t *de,
     }
     return f[len - 1];
 }
+#endif
 #endif /* uECC_SAFEGCD_CT */
 
 #if uECC_SAFEGCD_VT
@@ -562,17 +623,94 @@ static int64_t s62_loop_vt(int64_t *de, int64_t *fg, uint64_t inv, wordcount_t l
 }
 #endif /* uECC_SAFEGCD_VT */
 
+#if uECC_SAFEGCD_MONT_DIRECT
+static void s62_modinv_impl(uECC_word_t *result,
+                            const uECC_word_t *input,
+                            const uECC_word_t *e_init,
+                            const uECC_word_t *mod,
+                            wordcount_t num_words
 #if uECC_SAFEGCD_CT && uECC_SAFEGCD_VT
+                            , uint8_t vt
+#endif
+) {
+    int64_t de[3 * S62_LIMBS_MAX], fg[2 * S62_LIMBS_MAX];
+#if uECC_SAFEGCD_OPT
+    const unsigned bits = safegcd_mod_bits(mod, num_words);
+    const wordcount_t len = S62_LEN_BITS(bits);
+#else
+    const wordcount_t len = S62_LEN(num_words);
+#endif
+    const uint64_t inv = s62_setup(de, fg, input, e_init, mod, num_words, len);
+#if uECC_SAFEGCD_CT && uECC_SAFEGCD_VT
+    int64_t sign = vt ? s62_loop_vt(de, fg, inv, len)
+#if uECC_SAFEGCD_OPT
+                      : s62_loop_ct(de, fg, inv, bits, len);
+#else
+                      : s62_loop_ct(de, fg, inv, num_words, len);
+#endif
+#elif uECC_SAFEGCD_VT
+    int64_t sign = s62_loop_vt(de, fg, inv, len);
+#elif uECC_SAFEGCD_OPT
+    int64_t sign = s62_loop_ct(de, fg, inv, bits, len);
+#else
+    int64_t sign = s62_loop_ct(de, fg, inv, num_words, len);
+#endif
+    s62_normalize(de, sign, de + 2 * S62_LIMBS_MAX, len);
+    s62_to_vli(result, de, num_words, len);
+#if uECC_SAFEGCD_CT && uECC_SAFEGCD_VT
+    if (!vt) {
+        ARM64_S62_WIPE(de);
+        ARM64_S62_WIPE(fg);
+    }
+#elif !uECC_SAFEGCD_VT
+    ARM64_S62_WIPE(de);
+    ARM64_S62_WIPE(fg);
+#endif
+}
+#if uECC_SAFEGCD_CT && uECC_SAFEGCD_VT
+#define vli_modInv_ct(result, input, mod, num_words)     s62_modinv_impl((result), (input), 0, (mod), (num_words), 0)
+#define vli_modInv_vt(result, input, mod, num_words)     s62_modinv_impl((result), (input), 0, (mod), (num_words), 1)
+#define vli_modInv_scaled(result, input, e_init, mod, num_words)     s62_modinv_impl((result), (input), (e_init), (mod), (num_words), 0)
+#define vli_modInv_pub_scaled(result, input, e_init, mod, num_words)     s62_modinv_impl((result), (input), (e_init), (mod), (num_words), 1)
+#else
+#define vli_modInv_scaled(result, input, e_init, mod, num_words)     s62_modinv_impl((result), (input), (e_init), (mod), (num_words))
+#define vli_modInv_pub_scaled vli_modInv_scaled
+uECC_VLI_API void uECC_vli_modInv(uECC_word_t *result,
+                                  const uECC_word_t *input,
+                                  const uECC_word_t *mod,
+                                  wordcount_t num_words) {
+#if uECC_ENABLE_VLI_API
+    if (num_words <= 0 || num_words > uECC_MAX_WORDS) {
+        return;
+    }
+    if (!(mod[0] & 1)) {
+        uECC_vli_clear(result, num_words);
+        return;
+    }
+#endif
+    s62_modinv_impl(result, input, 0, mod, num_words);
+}
+#endif
+#elif uECC_SAFEGCD_CT && uECC_SAFEGCD_VT
 static void s62_modinv(uECC_word_t *result,
                        const uECC_word_t *input,
                        const uECC_word_t *mod,
                        wordcount_t num_words,
                        uint8_t vt) {
     int64_t de[3 * S62_LIMBS_MAX], fg[2 * S62_LIMBS_MAX];
+#if uECC_SAFEGCD_OPT
+    const unsigned bits = safegcd_mod_bits(mod, num_words);
+    const wordcount_t len = S62_LEN_BITS(bits);
+#else
     const wordcount_t len = S62_LEN(num_words);
+#endif
     const uint64_t inv = s62_setup(de, fg, input, mod, num_words, len);
     int64_t sign = vt ? s62_loop_vt(de, fg, inv, len)
+#if uECC_SAFEGCD_OPT
+                      : s62_loop_ct(de, fg, inv, bits, len);
+#else
                       : s62_loop_ct(de, fg, inv, num_words, len);
+#endif
     s62_normalize(de, sign, de + 2 * S62_LIMBS_MAX, len);
     s62_to_vli(result, de, num_words, len);
     if (!vt) {
@@ -588,6 +726,9 @@ uECC_VLI_API void uECC_vli_modInv(uECC_word_t *result,
                                   const uECC_word_t *mod,
                                   wordcount_t num_words) {
     int64_t de[3 * S62_LIMBS_MAX], fg[2 * S62_LIMBS_MAX];
+#if uECC_SAFEGCD_OPT
+    unsigned bits;
+#endif
     wordcount_t len;
     uint64_t inv;
     int64_t sign;
@@ -600,10 +741,17 @@ uECC_VLI_API void uECC_vli_modInv(uECC_word_t *result,
         return;
     }
 #endif
+#if uECC_SAFEGCD_OPT
+    bits = safegcd_mod_bits(mod, num_words);
+    len = S62_LEN_BITS(bits);
+#else
     len = S62_LEN(num_words);
+#endif
     inv = s62_setup(de, fg, input, mod, num_words, len);
 #if uECC_SAFEGCD_VT
     sign = s62_loop_vt(de, fg, inv, len);
+#elif uECC_SAFEGCD_OPT
+    sign = s62_loop_ct(de, fg, inv, bits, len);
 #else
     sign = s62_loop_ct(de, fg, inv, num_words, len);
 #endif

@@ -2710,7 +2710,23 @@ static void EccPoint_mult(uECC_word_t * result,
             vli_field_mult(z, z, y0, curve);                   /* Yb * (X1 - X0) */
             vli_field_mult(z, z, point, curve);                /* xP * Yb * (X1 - X0) */
         }
+#if uECC_USE_MONT && uECC_SAFEGCD_HAS_SCALED
+        if (uECC_IS_MONT_CURVE(curve)) {
+            /* Scale inversion directly by R (x_is_zero) or R^2 (!x_is_zero) so the
+               subsequent Montgomery multiplications land in Montgomery domain with 0 conversions. */
+#if uECC_USE_BRAINPOOL_MONT
+            vli_modInv_scaled_pgm(z, z, x_is_zero ? curve->mont_one : curve->mont_r2,
+                                  curve->p, num_words);
+#else
+            vli_modInv_scaled_pgm(z, z, x_is_zero ? p256_mont_one : p256_mont_r2,
+                                  curve->p, num_words);
+#endif
+        } else {
+            uECC_vli_modInv(z, z, curve->p, num_words);
+        }
+#else
         uECC_vli_modInv(z, z, curve->p, num_words);
+#endif
         if (x_is_zero) {
             vli_field_mult(z, z, y0, curve);                   /* y0 / (s * D * yP) */
             uECC_vli_modAdd(sub, z, z, curve->p, num_words);   /* 2 * y0 / (s * D * yP) */
@@ -2718,13 +2734,13 @@ static void EccPoint_mult(uECC_word_t * result,
         } else {
             vli_field_mult(z, z, point + num_words, curve);    /* yP / (xP * Yb * (X1 - X0)) */
             vli_field_mult(z, z, x0, curve);                   /* Xb * yP / (xP * Yb * (X1 - X0)) */
-#if uECC_USE_MONT
+#if uECC_USE_MONT && !uECC_SAFEGCD_HAS_SCALED
             if (uECC_IS_MONT_CURVE(curve)) {
                 mont_to_domain(z, z, curve);
             }
 #endif
         }
-#if uECC_USE_MONT
+#if uECC_USE_MONT && !uECC_SAFEGCD_HAS_SCALED
         if (uECC_IS_MONT_CURVE(curve)) {
             mont_to_domain(z, z, curve);
         }
@@ -2740,10 +2756,22 @@ static void EccPoint_mult(uECC_word_t * result,
 #endif
     vli_field_mult(z, z, y0, curve);                /* Yb * (X1 - X0) */
     vli_field_mult(z, z, point, curve);             /* xP * Yb * (X1 - X0) */
+#if uECC_USE_MONT && uECC_SAFEGCD_HAS_SCALED
+    if (uECC_IS_MONT_CURVE(curve)) {
+#if uECC_USE_BRAINPOOL_MONT
+        vli_modInv_scaled_pgm(z, z, curve->mont_r2, curve->p, num_words);
+#else
+        vli_modInv_scaled_pgm(z, z, p256_mont_r2, curve->p, num_words);
+#endif
+    } else {
+        uECC_vli_modInv(z, z, curve->p, num_words);
+    }
+#else
     uECC_vli_modInv(z, z, curve->p, num_words);     /* 1 / (xP * Yb * (X1 - X0)) */
+#endif
     vli_field_mult(z, z, point + num_words, curve); /* yP / (xP * Yb * (X1 - X0)) */
     vli_field_mult(z, z, x0, curve);                /* Xb * yP / (xP * Yb * (X1 - X0)) */
-#if uECC_USE_MONT
+#if uECC_USE_MONT && !uECC_SAFEGCD_HAS_SCALED
     if (uECC_IS_MONT_CURVE(curve)) {
         mont_to_domain(z, z, curve);
         mont_to_domain(z, z, curve);
@@ -4821,6 +4849,9 @@ static void ecdsa_sign_rde(uECC_word_t *s,
 uECC_INLINE void ecdsa_sign_compute_s(uECC_word_t *s,
                                       uECC_word_t *k,
                                       uECC_word_t *tmp,
+#if uECC_SAFEGCD_HAS_SCALED
+                                      uECC_word_t *r_scratch,
+#endif
                                       const uint8_t *private_key,
                                       const uint8_t *message_hash,
                                       unsigned hash_size,
@@ -4830,8 +4861,19 @@ uECC_INLINE void ecdsa_sign_compute_s(uECC_word_t *s,
     MODN_SETUP(curve, num_n_words);
     vli_montMultN(k, k, tmp, curve, num_n_words);      /* k' = rand * k / R */
     vli_montReduceN(k, k, curve, num_n_words);         /* k' = rand * k / R^2 */
+#if uECC_SAFEGCD_HAS_SCALED
+    if (curve->n[num_n_words - 1] & HIGH_BIT_SET) {
+        uECC_vli_clear(r_scratch, num_n_words);
+        uECC_vli_sub(r_scratch, r_scratch, curve->n, num_n_words); /* R mod n */
+        vli_modInv_scaled(k, k, r_scratch, curve->n, num_n_words); /* k = R^3 / (rand * k) */
+    } else {
+        vli_montReduceN(k, k, curve, num_n_words);     /* k' = rand * k / R^3 */
+        uECC_vli_modInv(k, k, curve->n, num_n_words);  /* k = R^3 / (rand * k) */
+    }
+#else
     vli_montReduceN(k, k, curve, num_n_words);         /* k' = rand * k / R^3 */
     uECC_vli_modInv(k, k, curve->n, num_n_words);      /* k = R^3 / (rand * k) */
+#endif
     vli_montMultN(k, k, tmp, curve, num_n_words);      /* k = R^2 / k */
     uECC_vli_bytesToNative(tmp, private_key, BITS_TO_BYTES(uECC_CURVE_NUM_N_BITS(curve))); /* tmp = d */
     ecdsa_sign_rde(s, tmp, message_hash, hash_size, curve, MODN_INV(curve)); /* (e + r * d) / R */
@@ -4841,6 +4883,9 @@ uECC_INLINE void ecdsa_sign_compute_s(uECC_word_t *s,
 uECC_INLINE void ecdsa_sign_compute_s(uECC_word_t *s,
                                       uECC_word_t *k,
                                       uECC_word_t *tmp,
+#if uECC_SAFEGCD_HAS_SCALED
+                                      uECC_word_t *r_scratch,
+#endif
                                       const uint8_t *private_key,
                                       const uint8_t *message_hash,
                                       unsigned hash_size,
@@ -4852,8 +4897,19 @@ uECC_INLINE void ecdsa_sign_compute_s(uECC_word_t *s,
     MODN_SETUP(curve, num_n_words);
     vli_montMultN(k, k, tmp, curve, num_n_words);      /* k' = rand * k / R */
     vli_montReduceN(k, k, curve, num_n_words);         /* k' = rand * k / R^2 */
+#if uECC_SAFEGCD_HAS_SCALED
+    if (curve->n[num_n_words - 1] & HIGH_BIT_SET) {
+        uECC_vli_clear(r_scratch, num_n_words);
+        uECC_vli_sub(r_scratch, r_scratch, curve->n, num_n_words); /* R mod n */
+        vli_modInv_scaled(k, k, r_scratch, curve->n, num_n_words); /* k = R^3 / (rand * k) */
+    } else {
+        vli_montReduceN(k, k, curve, num_n_words);     /* k' = rand * k / R^3 */
+        uECC_vli_modInv(k, k, curve->n, num_n_words);  /* k = R^3 / (rand * k) */
+    }
+#else
     vli_montReduceN(k, k, curve, num_n_words);         /* k' = rand * k / R^3 */
     uECC_vli_modInv(k, k, curve->n, num_n_words);      /* k = R^3 / (rand * k) */
+#endif
     vli_montMultN(k, k, tmp, curve, num_n_words);      /* k = R^2 / k */
     uECC_vli_bytesToNative(tmp, private_key, BITS_TO_BYTES(uECC_CURVE_NUM_N_BITS(curve))); /* tmp = d */
     vli_montMultN(s, s, tmp, curve, num_n_words);      /* s = r * d / R */
@@ -4947,7 +5003,11 @@ static int uECC_sign_with_k_internal(const uint8_t *private_key,
     if (num_n_words > num_words) {
         uECC_vli_clear(s + num_words, (wordcount_t)(num_n_words - num_words));
     }
+#if !uECC_MODN_GENERIC && uECC_SAFEGCD_HAS_SCALED
+    ecdsa_sign_compute_s(s, k, tmp, p + uECC_MAX_WORDS, private_key, message_hash, hash_size, num_n_words, curve);
+#else
     ecdsa_sign_compute_s(s, k, tmp, private_key, message_hash, hash_size, num_n_words, curve);
+#endif
     if (uECC_vli_isZero(s, num_n_words)) {
         return 0;
     }
@@ -6959,8 +7019,19 @@ uECC_VERIFY_FN_ATTR void ecdsa_verify_u1_u2(uECC_word_t *u1,
                                     uECC_Curve curve) {
     MODN_DECL_INV
     MODN_SETUP(curve, num_n_words);
+#if uECC_SAFEGCD_HAS_SCALED && !uECC_MODINV_PUB_BINARY
+    if (curve->n[num_n_words - 1] & HIGH_BIT_SET) {
+        uECC_vli_clear(u1, num_n_words);
+        uECC_vli_sub(u1, u1, curve->n, num_n_words);            /* R mod n */
+        vli_modInv_pub_scaled(z, s, u1, curve->n, num_n_words); /* z = R / s */
+    } else {
+        vli_montReduceN(z, s, curve, num_n_words);              /* z = s / R */
+        vli_modInv_pub(z, z, curve->n, num_n_words);            /* z = R / s */
+    }
+#else
     vli_montReduceN(z, s, curve, num_n_words);      /* z = s / R */
     vli_modInv_pub(z, z, curve->n, num_n_words);    /* z = R / s */
+#endif
     bits2int(u1, message_hash, hash_size, curve);
     vli_montMultN(u1, u1, z, curve, num_n_words);   /* u1 = e / s */
     vli_montMultN(u2, r, z, curve, num_n_words);    /* u2 = r / s */

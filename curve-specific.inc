@@ -389,16 +389,25 @@ uECC_MONT_NOINLINE
 uECC_MAYBE_UNUSED static void vli_field_inv(uECC_word_t *z, uECC_Curve curve) {
 #if uECC_USE_BRAINPOOL_MONT
     if (uECC_IS_MONT_CURVE(curve)) {
+#if uECC_SAFEGCD_HAS_SCALED
+        /* Direct Montgomery inversion: (x * R)^-1 * R^2 = x^-1 * R (mod p), saving 2M. */
+        vli_modInv_scaled_pgm(z, z, curve->mont_r2, curve->p, uECC_CURVE_NUM_WORDS(curve));
+#else
         mont_from_domain(z, z, curve);
         uECC_vli_modInv(z, z, curve->p, uECC_CURVE_NUM_WORDS(curve));
         mont_to_domain(z, z, curve);
+#endif
         return;
     }
 #elif uECC_USE_P256_MONT
     if (uECC_IS_MONT_CURVE(curve)) {
+#if uECC_SAFEGCD_HAS_SCALED
+        vli_modInv_scaled_pgm(z, z, p256_mont_r2, curve->p, num_words_secp256r1);
+#else
         p256_from_mont(z, z);
         uECC_vli_modInv(z, z, curve->p, num_words_secp256r1);
         p256_to_mont(z, z, curve);
+#endif
         return;
     }
 #endif
@@ -412,16 +421,24 @@ uECC_MONT_NOINLINE
 uECC_MAYBE_UNUSED static void vli_field_inv_pub(uECC_word_t *z, uECC_Curve curve) {
 #if uECC_USE_BRAINPOOL_MONT
     if (uECC_IS_MONT_CURVE(curve)) {
+#if uECC_SAFEGCD_HAS_SCALED && !uECC_MODINV_PUB_BINARY
+        vli_modInv_pub_scaled_pgm(z, z, curve->mont_r2, curve->p, uECC_CURVE_NUM_WORDS(curve));
+#else
         mont_from_domain(z, z, curve);
         vli_modInv_pub(z, z, curve->p, uECC_CURVE_NUM_WORDS(curve));
         mont_to_domain(z, z, curve);
+#endif
         return;
     }
 #elif uECC_USE_P256_MONT
     if (uECC_IS_MONT_CURVE(curve)) {
+#if uECC_SAFEGCD_HAS_SCALED && !uECC_MODINV_PUB_BINARY
+        vli_modInv_pub_scaled_pgm(z, z, p256_mont_r2, curve->p, num_words_secp256r1);
+#else
         p256_from_mont(z, z);
         vli_modInv_pub(z, z, curve->p, num_words_secp256r1);
         p256_to_mont(z, z, curve);
+#endif
         return;
     }
 #endif

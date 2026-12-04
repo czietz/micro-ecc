@@ -415,6 +415,39 @@
     #error "uECC_SAFEGCD must be 0, 1, or 2"
 #endif
 
+/* uECC_SAFEGCD_OPT - If nonzero (and uECC_SAFEGCD != 0), upgrades SafeGCD with:
+   - Portable C 62-bit signed-limb s62 SafeGCD on 64-bit platforms with __int128
+     (uECC_WORD_SIZE == 8 && SUPPORTS_INT128) when uECC_SAFEGCD == 1 and no arch-specific
+     s62 asm (uECC_X64_SAFEGCD62, uECC_ARM64_SAFEGCD62, or RV64 uECC_RV_SAFEGCD_ASM) overrides it.
+   - Exact public-modulus bit-length batch counts (Wuille half-delta divstep bound) and
+     deterministic public-B-only constant-time f/g limb shrinking across s62, s30, and s14
+     (0 B extra RAM, strictly constant-time). Default: 0. */
+#ifndef uECC_SAFEGCD_OPT
+    #define uECC_SAFEGCD_OPT 0
+#endif
+#if (uECC_SAFEGCD_OPT < 0) || (uECC_SAFEGCD_OPT > 1)
+    #error "uECC_SAFEGCD_OPT must be 0 or 1"
+#endif
+
+/* uECC_SAFEGCD_MONT_DIRECT - If nonzero (and uECC_SAFEGCD != 0), initializes SafeGCD's e
+   accumulator directly to R^2 mod p (or R mod p / R mod n) instead of 1, eliminating
+   surrounding Montgomery-domain conversions (2M per field inversion) and mod-n Montgomery
+   pre-reductions. Gracefully falls back when uECC_SAFEGCD == 0. Default: 0. */
+#ifndef uECC_SAFEGCD_MONT_DIRECT
+    #define uECC_SAFEGCD_MONT_DIRECT 0
+#endif
+#if (uECC_SAFEGCD_MONT_DIRECT < 0) || (uECC_SAFEGCD_MONT_DIRECT > 1)
+    #error "uECC_SAFEGCD_MONT_DIRECT must be 0 or 1"
+#endif
+
+/* uECC_RV_SAFEGCD_ASM - Enables native RISC-V M-extension inline assembly SafeGCD:
+   62-bit signed-limb SafeGCD (asm_riscv64_safegcd.inc) on RV64IM and 30-bit signed-limb
+   SafeGCD (asm_riscv32_safegcd.inc) on RV32IM when uECC_SAFEGCD == 1.
+   Default: 0 (opt-in via -DuECC_RV_SAFEGCD_ASM=1 on RV32IM/RV64IM at optimization level >= 1). */
+#ifndef uECC_RV_SAFEGCD_ASM
+    #define uECC_RV_SAFEGCD_ASM 0
+#endif
+
 /* uECC_MODINV_PUB_BINARY - If nonzero, public-data inversions use the binary extended Euclidean
    algorithm instead of safegcd (fastest variable-time option on MSP430 without HWMULT). */
 #ifndef uECC_MODINV_PUB_BINARY
@@ -1313,6 +1346,12 @@
     ((uECC_PLATFORM != uECC_arm64) || (uECC_WORD_SIZE != 8) || \
      !uECC_HAVE_GNU_ASM || !SUPPORTS_INT128 || (uECC_OPTIMIZATION_LEVEL == 0))
     #error "uECC_ARM64_SAFEGCD62=1 requires ARM64 (AArch64) with uECC_WORD_SIZE=8, GNU inline asm, __int128, and optimization level >= 1"
+#endif
+#if (uECC_RV_SAFEGCD_ASM < 0) || (uECC_RV_SAFEGCD_ASM > 1)
+    #error "uECC_RV_SAFEGCD_ASM must be 0 or 1"
+#endif
+#if uECC_RV_SAFEGCD_ASM && (!uECC_IS_RISCV_ASM || (uECC_OPTIMIZATION_LEVEL == 0))
+    #error "uECC_RV_SAFEGCD_ASM=1 requires RISC-V with M extension (RV32IM/RV64IM), GNU inline asm, and optimization level >= 1"
 #endif
 #if uECC_ARM_USE_UMAAL && \
     (uECC_IS_ARM_THUMB || \
