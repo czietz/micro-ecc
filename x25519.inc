@@ -110,6 +110,41 @@ uECC_INLINE uECC_word_t fe25519_bit_mask(uECC_word_t b) {
 #define FE25519_MUL38_SMALL(x) ((uECC_word_t)(((x) << 5) + ((x) << 2) + ((x) << 1)))
 
 uECC_NOINLINE static void fe25519_canonical(uECC_word_t *a) {
+#if uECC_LOW_RAM_CT
+    uECC_word_t top = (uECC_word_t)(a[uECC_X25519_WORDS - 1] >> (uECC_WORD_BITS - 1));
+    uECC_word_t carry = (uECC_word_t)(FE25519_BIT_MASK(top) & 19u);
+    uECC_word_t borrow;
+    wordcount_t i;
+
+    /* 1. Fold bit 255 -> a in [0, 2^255 + 18] (no carry out of bit 255). */
+    a[uECC_X25519_WORDS - 1] &= (uECC_word_t)(HIGH_BIT_SET - 1u);
+    for (i = 0; i < uECC_X25519_WORDS; ++i) {
+        uECC_word_t sum = (uECC_word_t)(a[i] + carry);
+        carry = (uECC_word_t)uECC_WORD_LT(sum, carry);
+        a[i] = sum;
+    }
+
+    /* 2. Add 19 in place -> a' = a + 19 in [19, 2^255 + 37].
+          Bit 255 of a' is 1 iff a >= 2^255 - 19. */
+    carry = 19u;
+    for (i = 0; i < uECC_X25519_WORDS; ++i) {
+        uECC_word_t sum = (uECC_word_t)(a[i] + carry);
+        carry = (uECC_word_t)uECC_WORD_LT(sum, carry);
+        a[i] = sum;
+    }
+
+    /* 3. Clear bit 255; if bit 255 was 0 (a < p), subtract 19 to restore a. */
+    top = (uECC_word_t)(a[uECC_X25519_WORDS - 1] >> (uECC_WORD_BITS - 1));
+    a[uECC_X25519_WORDS - 1] &= (uECC_word_t)(HIGH_BIT_SET - 1u);
+    borrow = (uECC_word_t)(FE25519_BIT_MASK(top ^ 1u) & 19u);
+    uECC_BARRIER_G(borrow);
+    for (i = 0; i < uECC_X25519_WORDS; ++i) {
+        uECC_word_t v = a[i];
+        uECC_word_t next_bw = (uECC_word_t)uECC_WORD_LT(v, borrow);
+        a[i] = (uECC_word_t)(v - borrow);
+        borrow = next_bw;
+    }
+#else
     uECC_word_t t[uECC_X25519_WORDS];
     uECC_word_t top = (uECC_word_t)(a[uECC_X25519_WORDS - 1] >> (uECC_WORD_BITS - 1));
     uECC_word_t carry = (uECC_word_t)(FE25519_BIT_MASK(top) & 19u);
@@ -137,6 +172,7 @@ uECC_NOINLINE static void fe25519_canonical(uECC_word_t *a) {
     for (i = 0; i < uECC_X25519_WORDS; ++i) {
         a[i] = (uECC_word_t)((a[i] & (uECC_word_t)~mask) | (t[i] & mask));
     }
+#endif
 }
 
 #if uECC_X25519_COMB && !uECC_DESKTOP_TABLES
@@ -1815,6 +1851,76 @@ uECC_NOINLINE
 static void fe25519_pow250m1(uECC_word_t *out250,
                                            uECC_word_t *out11,
                                            const uECC_word_t *z) {
+#if uECC_LOW_RAM_CT
+    /* Uses only 2 local field elements (t0, t1) + out250 as scratch after z is consumed
+       (safe even when out250 == z; requires out250 != out11). Saves 64 B stack. */
+    uECC_word_t t0[uECC_X25519_WORDS];
+    uECC_word_t t1[uECC_X25519_WORDS];
+
+#if uECC_POINT_VM
+    {
+        /* regs: 0=out250, 1=z, 2=t0, 3=t1
+           sqn_cnt indices: 0=2, 1=5, 2=10, 3=20, 4=50, 5=100 */
+        static const uint8_t prog_pow_a[] uECC_COMB_PROGMEM = {
+            FE25519_VM_SQ(2, 1),     /* t0 = z^2 */
+            FE25519_VM_SQN(3, 2, 0), /* t1 = z^8 */
+            FE25519_VM_MUL(3, 3, 1), /* t1 = z^9 (last use of z) */
+            FE25519_VM_MUL(2, 2, 3), /* t0 = z^11 */
+            FE25519_VM_END
+        };
+        static const uint8_t prog_pow_b[] uECC_COMB_PROGMEM = {
+            FE25519_VM_SQ(0, 2),     /* out250 = z^22 */
+            FE25519_VM_MUL(3, 3, 0), /* t1 = z^(2^5 - 1) */
+            FE25519_VM_SQN(2, 3, 1), /* t0 = sq_n(t1, 5) */
+            FE25519_VM_MUL(3, 2, 3), /* t1 = z^(2^10 - 1) */
+            FE25519_VM_SQN(2, 3, 2), /* t0 = sq_n(t1, 10) */
+            FE25519_VM_MUL(2, 2, 3), /* t0 = z^(2^20 - 1) */
+            FE25519_VM_SQN(0, 2, 3), /* out250 = sq_n(t0, 20) */
+            FE25519_VM_MUL(2, 0, 2), /* t0 = z^(2^40 - 1) */
+            FE25519_VM_SQN(2, 2, 2), /* t0 = sq_n(t0, 10) */
+            FE25519_VM_MUL(3, 2, 3), /* t1 = z^(2^50 - 1) */
+            FE25519_VM_SQN(2, 3, 4), /* t0 = sq_n(t1, 50) */
+            FE25519_VM_MUL(2, 2, 3), /* t0 = z^(2^100 - 1) */
+            FE25519_VM_SQN(0, 2, 5), /* out250 = sq_n(t0, 100) */
+            FE25519_VM_MUL(2, 0, 2), /* t0 = z^(2^200 - 1) */
+            FE25519_VM_SQN(2, 2, 4), /* t0 = sq_n(t0, 50) */
+            FE25519_VM_MUL(0, 2, 3), /* out250 = z^(2^250 - 1) */
+            FE25519_VM_END
+        };
+        /* 6 entries because fe25519_vm_exec indexes regs[src2] even for SQN (src2 in 0..5). */
+        uECC_word_t *regs[6] = {out250, (uECC_word_t *)z, t0, t1, 0, 0};
+        fe25519_vm_exec(prog_pow_a, regs);
+        if (out11) {
+            uECC_vli_set(out11, t0, uECC_X25519_WORDS);
+        }
+        fe25519_vm_exec(prog_pow_b, regs);
+    }
+#else
+    fe25519_sq(t0, z);               /* z^2 */
+    fe25519_sq_n(t1, t0, 2);         /* z^8 */
+    fe25519_mul(t1, t1, z);          /* z^9 (last use of z) */
+    fe25519_mul(t0, t0, t1);         /* z^11 */
+    if (out11) {
+        uECC_vli_set(out11, t0, uECC_X25519_WORDS);
+    }
+    fe25519_sq(out250, t0);          /* z^22 */
+    fe25519_mul(t1, t1, out250);     /* z^(2^5 - 1) */
+    fe25519_sq_n(t0, t1, 5);
+    fe25519_mul(t1, t0, t1);         /* z^(2^10 - 1) */
+    fe25519_sq_n(t0, t1, 10);
+    fe25519_mul(t0, t0, t1);         /* z^(2^20 - 1) */
+    fe25519_sq_n(out250, t0, 20);
+    fe25519_mul(t0, out250, t0);     /* z^(2^40 - 1) */
+    fe25519_sq_n(t0, t0, 10);
+    fe25519_mul(t1, t0, t1);         /* z^(2^50 - 1) */
+    fe25519_sq_n(t0, t1, 50);
+    fe25519_mul(t0, t0, t1);         /* z^(2^100 - 1) */
+    fe25519_sq_n(out250, t0, 100);
+    fe25519_mul(t0, out250, t0);     /* z^(2^200 - 1) */
+    fe25519_sq_n(t0, t0, 50);
+    fe25519_mul(out250, t0, t1);     /* z^(2^250 - 1) */
+#endif
+#else
     uECC_word_t t0[uECC_X25519_WORDS];
     uECC_word_t t1[uECC_X25519_WORDS];
     uECC_word_t t2[uECC_X25519_WORDS];
@@ -1882,6 +1988,7 @@ static void fe25519_pow250m1(uECC_word_t *out250,
     fe25519_sq_n(t2, t2, 50);
     fe25519_mul(out250, t2, t1);     /* z^(2^250 - 1) */
 #endif
+#endif
 }
 #endif /* !uECC_X25519_USE_SAFEGCD || uECC_SUPPORTS_ed25519 */
 
@@ -1940,11 +2047,17 @@ uECC_NOINLINE static void fe25519_inv(uECC_word_t *out, const uECC_word_t *z) {
 
 uECC_NOINLINE static void fe25519_inv(uECC_word_t *out, const uECC_word_t *z) {
     uECC_word_t t0[uECC_X25519_WORDS];
+#if uECC_LOW_RAM_CT
+    fe25519_pow250m1(out, t0, z);
+    fe25519_sq_n(out, out, 5);
+    fe25519_mul(out, out, t0);       /* z^(2^255 - 21) */
+#else
     uECC_word_t t2[uECC_X25519_WORDS];
 
     fe25519_pow250m1(t2, t0, z);
     fe25519_sq_n(t2, t2, 5);
     fe25519_mul(out, t2, t0);        /* z^(2^255 - 21) */
+#endif
 }
 #define fe25519_inv_pub fe25519_inv
 

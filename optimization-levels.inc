@@ -725,6 +725,25 @@
     #error "uECC_POINT_VM must be 0 or 1"
 #endif
 
+/* uECC_LOW_RAM_CT - Enables low-RAM constant-time optimizations across Ed25519, X25519,
+   and VLI primitives:
+   - Outlines Ed25519 SHA-512 hash stages (expand_seed, hash_nonce, hash_k) so the SHA-512
+     context and 64-byte digest stack frames are reclaimed before scalar multiplication,
+     reuses dead stack buffers in Ed25519 sign/verify/conversion, and uses a zero-stack
+     byte loop for sc25519_is_canonical().
+   - Eliminates temporary word-array stack buffers in uECC_vli_cmp() (1-pass), C CT
+     uECC_vli_modAdd()/uECC_vli_modSub()/uECC_vli_mont_redc()/uECC_vli_mont_mult()/
+     uECC_vli_mmod() (via shared in-place vli_cadd_masked()), fe25519_canonical() (in-place),
+     and fe25519_pow250m1()/fe25519_inv().
+   Default: 0 (opt-in until L1-L6 Pareto sweep). */
+#ifndef uECC_LOW_RAM_CT
+    #define uECC_LOW_RAM_CT 0
+#endif
+
+#if (uECC_LOW_RAM_CT < 0) || (uECC_LOW_RAM_CT > 1)
+    #error "uECC_LOW_RAM_CT must be 0 or 1"
+#endif
+
 /* uECC_CACHE_SAFE - Eliminates secret-dependent memory-access and pointer-swapping
    patterns that can leak via data caches on cached CPUs:
    - Disables pointer XOR swaps in Weierstrass Co-Z ladder / regularize_k() (uECC_PTR_SWAP=0)

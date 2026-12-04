@@ -25,6 +25,9 @@ static void ed25519_load_niels_rom(uECC_word_t *dst, const uECC_word_t *src_rom)
     }
 }
 
+#if uECC_LOW_RAM_CT
+uECC_NOINLINE
+#endif
 static void fe25519_neg(uECC_word_t *r, const uECC_word_t *a) {
     uECC_word_t zero[uECC_X25519_WORDS];
     uECC_vli_clear(zero, uECC_X25519_WORDS);
@@ -198,7 +201,9 @@ uECC_NOINLINE static void sc25519_reduce508(uECC_word_t *out,
     uECC_word_t Q[uECC_X25519_WORDS];
     uECC_word_t L_ram[uECC_X25519_WORDS];
     uECC_word_t P[2 * uECC_X25519_WORDS];
+#if !uECC_LOW_RAM_CT
     uECC_word_t qL[2 * uECC_X25519_WORDS];
+#endif
     unsigned i, step;
 
     for (i = 0; i < uECC_X25519_WORDS; ++i) {
@@ -209,9 +214,15 @@ uECC_NOINLINE static void sc25519_reduce508(uECC_word_t *out,
     sc25519_mult256(P, Q, L_ram);
 
     ed25519_load_rom(L_ram, ed25519_L);
+#if uECC_LOW_RAM_CT
+    uECC_vli_set(Q, P + uECC_X25519_WORDS, uECC_X25519_WORDS);
+    sc25519_mult256(P, Q, L_ram);
+    uECC_vli_sub(out, T, P, uECC_X25519_WORDS);
+#else
     sc25519_mult256(qL, P + uECC_X25519_WORDS, L_ram);
 
     uECC_vli_sub(out, T, qL, uECC_X25519_WORDS);
+#endif
 
     for (step = 0; step < 2u; ++step) {
         uECC_word_t borrow = uECC_vli_sub(Q, out, L_ram, uECC_X25519_WORDS);
@@ -224,7 +235,36 @@ uECC_NOINLINE static void sc25519_reduce508(uECC_word_t *out,
 }
 
 /* Constant-time reduce a 64-byte (512-bit) little-endian integer modulo L. */
-uECC_NOINLINE static void sc25519_reduce64(uint8_t out[32], const uint8_t in[64]) {
+#if uECC_LOW_RAM_CT
+uECC_CT_NOINLINE
+#else
+uECC_NOINLINE
+#endif
+static void sc25519_reduce64(uint8_t out[32], const uint8_t in[64]) {
+#if uECC_LOW_RAM_CT
+    uECC_word_t xhi[uECC_X25519_WORDS];
+    uECC_word_t r1[uECC_X25519_WORDS];
+    uECC_word_t T[2 * uECC_X25519_WORDS];
+    uECC_word_t carry;
+    unsigned i;
+
+    sc25519_from_bytes(xhi, in + 32);
+    sc25519_reduce256(xhi);
+    ed25519_load_rom(r1, ed25519_L_R1);
+    sc25519_mult256(T, xhi, r1);
+
+    /* Reuse dead r1 to hold xlo. */
+    sc25519_from_bytes(r1, in);
+    carry = uECC_vli_add(T, T, r1, uECC_X25519_WORDS);
+    for (i = uECC_X25519_WORDS; i < 2u * uECC_X25519_WORDS; ++i) {
+        uECC_word_t sum = (uECC_word_t)(T[i] + carry);
+        carry = (uECC_word_t)uECC_WORD_LT(sum, carry);
+        T[i] = sum;
+    }
+
+    sc25519_reduce508(r1, T);
+    fe25519_to_bytes(out, r1);
+#else
     uECC_word_t xlo[uECC_X25519_WORDS];
     uECC_word_t xhi[uECC_X25519_WORDS];
     uECC_word_t r1[uECC_X25519_WORDS];
@@ -247,6 +287,7 @@ uECC_NOINLINE static void sc25519_reduce64(uint8_t out[32], const uint8_t in[64]
 
     sc25519_reduce508(xlo, T);
     fe25519_to_bytes(out, xlo);
+#endif
 }
 
 /* Constant-time out = (r + k * a) mod L for k < L, a < 2^255, r < L. */
@@ -254,6 +295,29 @@ uECC_NOINLINE static void sc25519_muladd(uint8_t out[32],
                                          const uint8_t k[32],
                                          const uint8_t a[32],
                                          const uint8_t r[32]) {
+#if uECC_LOW_RAM_CT
+    uECC_word_t kw[uECC_X25519_WORDS];
+    uECC_word_t aw[uECC_X25519_WORDS];
+    uECC_word_t T[2 * uECC_X25519_WORDS];
+    uECC_word_t carry;
+    unsigned i;
+
+    sc25519_from_bytes(kw, k);
+    sc25519_from_bytes(aw, a);
+    sc25519_mult256(T, kw, aw);
+
+    /* Reuse dead aw to hold rw (out is not written until fe25519_to_bytes below). */
+    sc25519_from_bytes(aw, r);
+    carry = uECC_vli_add(T, T, aw, uECC_X25519_WORDS);
+    for (i = uECC_X25519_WORDS; i < 2u * uECC_X25519_WORDS; ++i) {
+        uECC_word_t sum = (uECC_word_t)(T[i] + carry);
+        carry = (uECC_word_t)uECC_WORD_LT(sum, carry);
+        T[i] = sum;
+    }
+
+    sc25519_reduce508(kw, T);
+    fe25519_to_bytes(out, kw);
+#else
     uECC_word_t kw[uECC_X25519_WORDS];
     uECC_word_t aw[uECC_X25519_WORDS];
     uECC_word_t rw[uECC_X25519_WORDS];
@@ -275,16 +339,37 @@ uECC_NOINLINE static void sc25519_muladd(uint8_t out[32],
 
     sc25519_reduce508(kw, T);
     fe25519_to_bytes(out, kw);
+#endif
 }
 
 /* Returns 1 iff little-endian 32-byte scalar s satisfies 0 <= s < L. */
 static int sc25519_is_canonical(const uint8_t s[32]) {
+#if uECC_LOW_RAM_CT
+    int i;
+    if (s[31] != 0x10u) {
+        return (s[31] < 0x10u);
+    }
+    for (i = 30; i >= 16; --i) {
+        if (s[i] != 0u) {
+            return 0;
+        }
+    }
+    for (i = 15; i >= 0; --i) {
+        uECC_word_t w = uECC_COMB_READ_WORD(ed25519_L_c + ((unsigned)i / uECC_WORD_SIZE));
+        uint8_t lb = (uint8_t)(w >> (((unsigned)i % uECC_WORD_SIZE) * 8u));
+        if (s[i] != lb) {
+            return (s[i] < lb);
+        }
+    }
+    return 0;
+#else
     uECC_word_t sw[uECC_X25519_WORDS];
     uECC_word_t L_ram[uECC_X25519_WORDS];
     uECC_word_t tmp[uECC_X25519_WORDS];
     sc25519_from_bytes(sw, s);
     ed25519_load_rom(L_ram, ed25519_L);
     return (uECC_vli_sub(tmp, sw, L_ram, uECC_X25519_WORDS) != 0);
+#endif
 }
 
 /* ---- Extended Twisted Edwards Point Operations ---- */
@@ -358,6 +443,15 @@ uECC_NOINLINE static void ed25519_ge_to_bytes_internal(uint8_t out[32],
                                                        int pub) {
     uECC_word_t recip[uECC_X25519_WORDS];
     uECC_word_t x[uECC_X25519_WORDS];
+#if uECC_LOW_RAM_CT
+    fe25519_inv_internal(recip, Z, pub);
+    fe25519_mul(x, X, recip);
+    fe25519_mul(recip, Y, recip);
+    fe25519_canonical(x);
+    fe25519_canonical(recip);
+    fe25519_to_bytes(out, recip);
+    out[31] |= (uint8_t)((x[0] & 1u) << 7);
+#else
     uECC_word_t y[uECC_X25519_WORDS];
 
     fe25519_inv_internal(recip, Z, pub);
@@ -367,6 +461,7 @@ uECC_NOINLINE static void ed25519_ge_to_bytes_internal(uint8_t out[32],
     fe25519_canonical(y);
     fe25519_to_bytes(out, y);
     out[31] |= (uint8_t)((x[0] & 1u) << 7);
+#endif
 }
 #define ed25519_ge_to_bytes(out, X, Y, Z)     ed25519_ge_to_bytes_internal((out), (X), (Y), (Z), 0)
 #define ed25519_ge_to_bytes_pub(out, X, Y, Z) ed25519_ge_to_bytes_internal((out), (X), (Y), (Z), 1)
@@ -377,6 +472,15 @@ uECC_NOINLINE static void ed25519_ge_to_bytes(uint8_t out[32],
                                               const uECC_word_t *Z) {
     uECC_word_t recip[uECC_X25519_WORDS];
     uECC_word_t x[uECC_X25519_WORDS];
+#if uECC_LOW_RAM_CT
+    fe25519_inv(recip, Z);
+    fe25519_mul(x, X, recip);
+    fe25519_mul(recip, Y, recip);
+    fe25519_canonical(x);
+    fe25519_canonical(recip);
+    fe25519_to_bytes(out, recip);
+    out[31] |= (uint8_t)((x[0] & 1u) << 7);
+#else
     uECC_word_t y[uECC_X25519_WORDS];
 
     fe25519_inv(recip, Z);
@@ -386,6 +490,7 @@ uECC_NOINLINE static void ed25519_ge_to_bytes(uint8_t out[32],
     fe25519_canonical(y);
     fe25519_to_bytes(out, y);
     out[31] |= (uint8_t)((x[0] & 1u) << 7);
+#endif
 }
 #define ed25519_ge_to_bytes_pub ed25519_ge_to_bytes
 #endif
@@ -397,7 +502,9 @@ uECC_NOINLINE static int ed25519_ge_from_bytes(uECC_word_t *X,
                                                uECC_word_t *Z,
                                                uECC_word_t *T,
                                                const uint8_t s[32]) {
+#if !uECC_LOW_RAM_CT
     uECC_word_t p[uECC_X25519_WORDS];
+#endif
     uECC_word_t u[uECC_X25519_WORDS];
     uECC_word_t v[uECC_X25519_WORDS];
     uECC_word_t v3[uECC_X25519_WORDS];
@@ -406,6 +513,18 @@ uECC_NOINLINE static int ed25519_ge_from_bytes(uECC_word_t *X,
     wordcount_t i;
 
     /* Load y with bit 255 cleared and enforce canonical y < p = 2^255 - 19. */
+#if uECC_LOW_RAM_CT
+    if ((uint8_t)(s[31] & 0x7Fu) == 0x7Fu && s[0] >= 0xEDu) {
+        uint8_t all_ff = 0xFFu;
+        for (i = 1; i < 31; ++i) {
+            all_ff &= s[i];
+        }
+        if (all_ff == 0xFFu) {
+            return 0; /* y >= p: non-canonical encoding */
+        }
+    }
+    fe25519_from_bytes(Y, s);
+#else
     fe25519_from_bytes(Y, s);
     p[0] = (uECC_word_t)(~((uECC_word_t)18u));
     for (i = 1; i < uECC_X25519_WORDS - 1; ++i) {
@@ -415,6 +534,7 @@ uECC_NOINLINE static int ed25519_ge_from_bytes(uECC_word_t *X,
     if (uECC_vli_sub(tmp, Y, p, uECC_X25519_WORDS) == 0) {
         return 0; /* y >= p: non-canonical encoding */
     }
+#endif
 
     /* u = y^2 - 1, v = d * y^2 + 1 */
     uECC_vli_clear(Z, uECC_X25519_WORDS);
@@ -565,8 +685,13 @@ uECC_NOINLINE static void ed25519_scalarmult_base_bin(uECC_word_t *X,
 }
 #endif /* !uECC_X25519_COMB */
 
-uECC_NOINLINE static void ed25519_scalarmult_base_bytes(uint8_t out[32],
-                                                        const uint8_t scalar[32]) {
+#if uECC_LOW_RAM_CT
+uECC_CT_NOINLINE
+#else
+uECC_NOINLINE
+#endif
+static void ed25519_scalarmult_base_bytes(uint8_t out[32],
+                                          const uint8_t scalar[32]) {
     uECC_word_t X[uECC_X25519_WORDS];
     uECC_word_t Y[uECC_X25519_WORDS];
     uECC_word_t Z[uECC_X25519_WORDS];
@@ -666,7 +791,12 @@ static uint8_t ed25519_comb_mbit(const uint8_t s[32], int pos) {
 
 /* Computes (X : Y : Z) = [s]B + [k](-A) where A = (Ax, Ay, 1, At) is affine.
    Public-data only (variable time). Zero digit buffers (on-the-fly wMOF). */
-uECC_NOINLINE static void ed25519_double_scalarmult_vartime(uECC_word_t *X,
+#if uECC_LOW_RAM_CT
+uECC_CT_NOINLINE
+#else
+uECC_NOINLINE
+#endif
+static void ed25519_double_scalarmult_vartime(uECC_word_t *X,
                                                             uECC_word_t *Y,
                                                             uECC_word_t *Z,
                                                             const uint8_t s[32],
@@ -950,6 +1080,106 @@ static void ed25519_update_dom2(ed25519_sha512_ctx *sha,
 }
 #endif /* uECC_SUPPORT_ED25519_CONTEXT */
 
+#if uECC_LOW_RAM_CT
+/* Outlined SHA-512 helper: keeps ed25519_sha512_ctx (~208-216 B) out of sign/verify/public_key
+   and sc25519_reduce64 stack frames so it is reclaimed before scalar multiplication or mod-L. */
+uECC_CT_NOINLINE static void ed25519_sha512_parts(uint8_t out[64],
+                                                  const uint8_t *p1_32,
+                                                  const uint8_t *p2_32_opt,
+                                                  const uint8_t *msg,
+                                                  size_t msg_len
+#if uECC_SUPPORT_ED25519_CONTEXT
+                                                  , int phflag,
+                                                  const uint8_t *context,
+                                                  uint8_t context_size
+#endif
+                                                  ) {
+    ed25519_sha512_ctx sha;
+    ed25519_sha512_init(&sha);
+#if uECC_SUPPORT_ED25519_CONTEXT
+    ed25519_update_dom2(&sha, phflag, context, context_size);
+#endif
+    ed25519_sha512_update(&sha, p1_32, 32u);
+    if (p2_32_opt) {
+        ed25519_sha512_update(&sha, p2_32_opt, 32u);
+    }
+    if (msg_len > 0u) {
+        ed25519_sha512_update(&sha, msg, msg_len);
+    }
+    ed25519_sha512_final(&sha, out);
+}
+
+/* Expand 32-byte seed -> clamped (a, prefix) in az[64] per RFC 8032 Section 5.1.5. */
+uECC_CT_NOINLINE static void ed25519_expand_seed(uint8_t az[64],
+                                                 const uint8_t private_key[32]) {
+#if uECC_SUPPORT_ED25519_CONTEXT
+    ed25519_sha512_parts(az, private_key, 0, 0, 0u, -1, 0, 0u);
+#else
+    ed25519_sha512_parts(az, private_key, 0, 0, 0u);
+#endif
+    az[0] &= 248u;
+    az[31] &= 127u;
+    az[31] |= 64u;
+}
+
+/* Outlined hash-to-scalar mod L: reclaims sha before sc25519_reduce64 and hram[64] before return.
+   out may alias p1_32 or p2_32_opt (both are fully hashed before out is written). */
+uECC_CT_NOINLINE static void ed25519_hash_mod_L(uint8_t out[32],
+                                                const uint8_t *p1_32,
+                                                const uint8_t *p2_32_opt,
+                                                const uint8_t *msg,
+                                                size_t msg_len
+#if uECC_SUPPORT_ED25519_CONTEXT
+                                                , int phflag,
+                                                const uint8_t *context,
+                                                uint8_t context_size
+#endif
+                                                ) {
+    uint8_t hram[64];
+#if uECC_SUPPORT_ED25519_CONTEXT
+    ed25519_sha512_parts(hram, p1_32, p2_32_opt, msg, msg_len, phflag, context, context_size);
+#else
+    ed25519_sha512_parts(hram, p1_32, p2_32_opt, msg, msg_len);
+#endif
+    sc25519_reduce64(out, hram);
+}
+
+static void ed25519_hash_nonce(uint8_t r_out[32],
+                               const uint8_t prefix[32],
+                               const uint8_t *message,
+                               size_t message_size
+#if uECC_SUPPORT_ED25519_CONTEXT
+                               , int phflag,
+                               const uint8_t *context,
+                               uint8_t context_size
+#endif
+                               ) {
+#if uECC_SUPPORT_ED25519_CONTEXT
+    ed25519_hash_mod_L(r_out, prefix, 0, message, message_size, phflag, context, context_size);
+#else
+    ed25519_hash_mod_L(r_out, prefix, 0, message, message_size);
+#endif
+}
+
+static void ed25519_hash_k(uint8_t k_out[32],
+                           const uint8_t R_bytes[32],
+                           const uint8_t A_bytes[32],
+                           const uint8_t *message,
+                           size_t message_size
+#if uECC_SUPPORT_ED25519_CONTEXT
+                           , int phflag,
+                           const uint8_t *context,
+                           uint8_t context_size
+#endif
+                           ) {
+#if uECC_SUPPORT_ED25519_CONTEXT
+    ed25519_hash_mod_L(k_out, R_bytes, A_bytes, message, message_size, phflag, context, context_size);
+#else
+    ed25519_hash_mod_L(k_out, R_bytes, A_bytes, message, message_size);
+#endif
+}
+#endif /* uECC_LOW_RAM_CT */
+
 uECC_NOINLINE static void ed25519_sign_internal(const uint8_t *private_key,
                                                 const uint8_t *public_key_opt,
                                                 const uint8_t *message,
@@ -960,6 +1190,49 @@ uECC_NOINLINE static void ed25519_sign_internal(const uint8_t *private_key,
                                                 uint8_t context_size,
 #endif
                                                 uint8_t *signature) {
+#if uECC_LOW_RAM_CT
+    uint8_t az[64];
+    uint8_t A_bytes[32];
+    uint8_t R_bytes[32];
+    const uint8_t *A_ptr;
+    unsigned i;
+
+    /* 1. Expand 32-byte seed -> clamped (a, prefix) in az[0..63]. */
+    ed25519_expand_seed(az, private_key);
+
+    /* 2. Public key A (use caller's cached A if supplied, else derive [a]B). */
+    if (public_key_opt) {
+        A_ptr = public_key_opt;
+    } else {
+        ed25519_scalarmult_base_bytes(A_bytes, az);
+        A_ptr = A_bytes;
+    }
+
+    /* 3. Nonce r = SHA-512([dom2] || prefix || M) mod L -> reuse dead prefix slot az[32..63]. */
+#if uECC_SUPPORT_ED25519_CONTEXT
+    ed25519_hash_nonce(az + 32, az + 32, message, message_size, phflag, context, context_size);
+#else
+    ed25519_hash_nonce(az + 32, az + 32, message, message_size);
+#endif
+
+    /* 4. Commitment R = [r]B (constant time). */
+    ed25519_scalarmult_base_bytes(R_bytes, az + 32);
+
+    /* 5. Challenge k = SHA-512([dom2] || R || A || M) mod L -> reuse A_bytes slot. */
+#if uECC_SUPPORT_ED25519_CONTEXT
+    ed25519_hash_k(A_bytes, R_bytes, A_ptr, message, message_size, phflag, context, context_size);
+#else
+    ed25519_hash_k(A_bytes, R_bytes, A_ptr, message, message_size);
+#endif
+
+    /* 6. S = (r + k * a) mod L -> reuse r slot az[32..63] (constant time). */
+    sc25519_muladd(az + 32, A_bytes, az, az + 32);
+
+    for (i = 0; i < 32u; ++i) {
+        signature[i] = R_bytes[i];
+        signature[32u + i] = az[32u + i];
+    }
+#else
     ed25519_sha512_ctx sha;
     uint8_t az[64];
     uint8_t hram[64];
@@ -1022,6 +1295,7 @@ uECC_NOINLINE static void ed25519_sign_internal(const uint8_t *private_key,
         signature[i] = R_bytes[i];
         signature[32u + i] = S_bytes[i];
     }
+#endif
 }
 
 /* Returns 1 iff valid Ed25519 projective point (X : Y : Z) has small order dividing 8
@@ -1048,6 +1322,50 @@ uECC_NOINLINE static int ed25519_verify_internal(const uint8_t *public_key,
                                                  uint8_t context_size,
 #endif
                                                  const uint8_t *signature) {
+#if uECC_LOW_RAM_CT
+    uECC_word_t Ax[uECC_X25519_WORDS], Ay[uECC_X25519_WORDS], At[uECC_X25519_WORDS];
+    uECC_word_t Rx[uECC_X25519_WORDS], Ry[uECC_X25519_WORDS], Rz[uECC_X25519_WORDS];
+    uint8_t k_bytes[32];
+    uint8_t diff = 0;
+    unsigned i;
+
+    /* 1. Reject non-canonical S >= L (RFC 8032 Section 5.1.7 / malleability). */
+    if (!sc25519_is_canonical(signature + 32)) {
+        return 0;
+    }
+
+    /* 2. Strictly decode public key A and reject small-order torsion keys ([8]A == O).
+          Reuse Rz for Az (dead after small-order check). */
+    if (!ed25519_ge_from_bytes(Ax, Ay, Rz, At, public_key)) {
+        return 0;
+    }
+    uECC_vli_set(Rx, Ax, uECC_X25519_WORDS);
+    uECC_vli_set(Ry, Ay, uECC_X25519_WORDS);
+    if (ed25519_ge_is_small_order(Rx, Ry, Rz)) {
+        return 0;
+    }
+
+    /* 3. Compute k = SHA-512([dom2] || R || A || M) mod L (outlined SHA-512 frame). */
+#if uECC_SUPPORT_ED25519_CONTEXT
+    ed25519_hash_k(k_bytes, signature, public_key, message, message_size,
+                   phflag, context, context_size);
+#else
+    ed25519_hash_k(k_bytes, signature, public_key, message, message_size);
+#endif
+
+    /* 4. Compute R' = [S]B - [k]A, encode into dead k_bytes slot, compare against
+          signature[0..31], and reject small-order commitments ([8]R' == O). */
+    ed25519_double_scalarmult_vartime(Rx, Ry, Rz, signature + 32, k_bytes, Ax, Ay, At);
+    ed25519_ge_to_bytes_pub(k_bytes, Rx, Ry, Rz);
+
+    for (i = 0; i < 32u; ++i) {
+        diff |= (uint8_t)(k_bytes[i] ^ signature[i]);
+    }
+    if (diff != 0 || ed25519_ge_is_small_order(Rx, Ry, Rz)) {
+        return 0;
+    }
+    return 1;
+#else
     ed25519_sha512_ctx sha;
     uECC_word_t Ax[uECC_X25519_WORDS], Ay[uECC_X25519_WORDS];
     uECC_word_t Az[uECC_X25519_WORDS], At[uECC_X25519_WORDS];
@@ -1098,11 +1416,17 @@ uECC_NOINLINE static int ed25519_verify_internal(const uint8_t *public_key,
         return 0;
     }
     return 1;
+#endif
 }
 
 /* ---- Public Ed25519 API ---- */
 
 void uECC_ed25519_public_key(const uint8_t *private_key, uint8_t *public_key) {
+#if uECC_LOW_RAM_CT
+    uint8_t az[64];
+    ed25519_expand_seed(az, private_key);
+    ed25519_scalarmult_base_bytes(public_key, az);
+#else
     ed25519_sha512_ctx sha;
     uint8_t az[64];
 
@@ -1114,6 +1438,7 @@ void uECC_ed25519_public_key(const uint8_t *private_key, uint8_t *public_key) {
     az[31] |= 64u;
 
     ed25519_scalarmult_base_bytes(public_key, az);
+#endif
 }
 
 int uECC_ed25519_make_key(uint8_t *public_key, uint8_t *private_key) {
@@ -1233,6 +1558,15 @@ int uECC_ed25519ph_verify(const uint8_t *public_key,
 
 void uECC_ed25519_private_key_to_x25519(const uint8_t *ed25519_private_key,
                                         uint8_t *x25519_private_key) {
+#if uECC_LOW_RAM_CT
+    uint8_t az[64];
+    unsigned i;
+
+    ed25519_expand_seed(az, ed25519_private_key);
+    for (i = 0; i < 32u; ++i) {
+        x25519_private_key[i] = az[i];
+    }
+#else
     ed25519_sha512_ctx sha;
     uint8_t az[64];
     unsigned i;
@@ -1246,10 +1580,46 @@ void uECC_ed25519_private_key_to_x25519(const uint8_t *ed25519_private_key,
     for (i = 0; i < 32u; ++i) {
         x25519_private_key[i] = az[i];
     }
+#endif
 }
 
 int uECC_ed25519_public_key_to_x25519(const uint8_t *ed25519_public_key,
                                       uint8_t *x25519_public_key) {
+#if uECC_LOW_RAM_CT
+    uECC_word_t Ax[uECC_X25519_WORDS], Ay[uECC_X25519_WORDS], At[uECC_X25519_WORDS];
+    uECC_word_t Lx[uECC_X25519_WORDS], Ly[uECC_X25519_WORDS], Lz[uECC_X25519_WORDS];
+    uint8_t L_bytes[32];
+
+    /* 1. Strictly decode canonical Ed25519 point A (reuse Lz for Az). */
+    if (!ed25519_ge_from_bytes(Ax, Ay, Lz, At, ed25519_public_key)) {
+        return 0;
+    }
+
+    /* 2. Reject x == 0 points: identity (0, 1) [so 1 - y != 0] and order-2 (0, -1). */
+    if (fe25519_is_zero(Ax)) {
+        return 0;
+    }
+
+    /* 3. Strict prime-order subgroup check: order(A) == L iff A != O and [L]A == O.
+          Rejects all 8 small-order torsion points AND all mixed-order points. */
+    ed25519_load_rom(Lx, ed25519_L);
+    fe25519_to_bytes(L_bytes, Lx);
+    ed25519_double_scalarmult_vartime(Lx, Ly, Lz, (const uint8_t *)0, L_bytes, Ax, Ay, At);
+    fe25519_sub(Ly, Ly, Lz);
+    if (!fe25519_is_zero(Lx) || !fe25519_is_zero(Ly)) {
+        return 0; /* non-trivial torsion component */
+    }
+
+    /* 4. Birational map u = (1 + y) / (1 - y) mod (2^255 - 19), reusing dead Ax/Ly/Lz. */
+    uECC_vli_clear(Ax, uECC_X25519_WORDS);
+    Ax[0] = 1u;
+    fe25519_addsub(Ly, Lz, Ax, Ay); /* Ly = 1 + y, Lz = 1 - y */
+    fe25519_inv_pub(Lx, Lz);
+    fe25519_mul(Ly, Ly, Lx);
+    fe25519_canonical(Ly);
+    fe25519_to_bytes(x25519_public_key, Ly);
+    return 1;
+#else
     uECC_word_t Ax[uECC_X25519_WORDS], Ay[uECC_X25519_WORDS];
     uECC_word_t Az[uECC_X25519_WORDS], At[uECC_X25519_WORDS];
     uECC_word_t Lx[uECC_X25519_WORDS], Ly[uECC_X25519_WORDS], Lz[uECC_X25519_WORDS];
@@ -1285,6 +1655,7 @@ int uECC_ed25519_public_key_to_x25519(const uint8_t *ed25519_public_key,
     fe25519_canonical(num);
     fe25519_to_bytes(x25519_public_key, num);
     return 1;
+#endif
 }
 #endif /* uECC_SUPPORTS_x25519 */
 
