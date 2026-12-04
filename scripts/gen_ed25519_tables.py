@@ -109,6 +109,7 @@ for idx, wb in enumerate((1, 2, 4, 8)):
     out.append("};")
     out.append("")
     # Odd multiples of B in affine Niels form: 1, 4, 8, or 16 points depending on uECC_ED25519_VERIFY_WB
+    out.append("#if !uECC_ED25519_VERIFY_COMB_REUSE")
     out.append("/* Odd multiples {1, 3, ..., 2^(wB-1)-1} * B in affine Niels form (y+x, y-x, 2*d*x*y). */")
     out.append("#if (uECC_ED25519_VERIFY_WB == 6)")
     out.append("static const uECC_word_t ed25519_B_odd[16 * 3 * uECC_X25519_WORDS] uECC_COMB_PROGMEM = {")
@@ -127,6 +128,7 @@ for idx, wb in enumerate((1, 2, 4, 8)):
     out.append(fmt_niels_list(odd_pts[:1], wb))
     out.append("};")
     out.append("#endif")
+    out.append("#endif /* !uECC_ED25519_VERIFY_COMB_REUSE */")
     out.append("")
 
 out.append("#endif /* uECC_WORD_SIZE */")

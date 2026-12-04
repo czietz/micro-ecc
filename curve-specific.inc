@@ -971,7 +971,7 @@ static const struct uECC_Curve_t curve_secp160r1 = {
 #if uECC_FIXED_BASE_COMB
     , comb_G_secp160r1
 #endif
-#if uECC_HAS_ECDSA && (uECC_VERIFY_METHOD == 3)
+#if uECC_HAS_ECDSA && (uECC_VERIFY_METHOD == 3) && !uECC_WEIER_VERIFY_COMB_REUSE
     , verify_G_secp160r1
 #endif
 #if uECC_MULTI_CURVE && (uECC_OPTIMIZATION_LEVEL > 0)
@@ -1254,7 +1254,7 @@ static const struct uECC_Curve_t curve_secp192r1 = {
 #if uECC_FIXED_BASE_COMB
     , comb_G_secp192r1
 #endif
-#if uECC_HAS_ECDSA && (uECC_VERIFY_METHOD == 3)
+#if uECC_HAS_ECDSA && (uECC_VERIFY_METHOD == 3) && !uECC_WEIER_VERIFY_COMB_REUSE
     , verify_G_secp192r1
 #endif
 #if uECC_MULTI_CURVE && (uECC_OPTIMIZATION_LEVEL > 0)
@@ -1437,7 +1437,7 @@ static const struct uECC_Curve_t curve_secp224r1 = {
 #if uECC_FIXED_BASE_COMB
     , comb_G_secp224r1
 #endif
-#if uECC_HAS_ECDSA && (uECC_VERIFY_METHOD == 3)
+#if uECC_HAS_ECDSA && (uECC_VERIFY_METHOD == 3) && !uECC_WEIER_VERIFY_COMB_REUSE
     , verify_G_secp224r1
 #endif
 #if uECC_MULTI_CURVE && (uECC_OPTIMIZATION_LEVEL > 0)
@@ -1755,7 +1755,7 @@ static const struct uECC_Curve_t curve_secp256r1 = {
 #if uECC_FIXED_BASE_COMB
     , comb_G_secp256r1
 #endif
-#if uECC_HAS_ECDSA && (uECC_VERIFY_METHOD == 3)
+#if uECC_HAS_ECDSA && (uECC_VERIFY_METHOD == 3) && !uECC_WEIER_VERIFY_COMB_REUSE
     , verify_G_secp256r1
 #endif
 #if uECC_MULTI_CURVE && (uECC_OPTIMIZATION_LEVEL > 0)
@@ -2192,7 +2192,7 @@ static const struct uECC_Curve_t curve_secp256k1 = {
 #if uECC_FIXED_BASE_COMB
     , comb_G_secp256k1
 #endif
-#if uECC_HAS_ECDSA && (uECC_VERIFY_METHOD == 3)
+#if uECC_HAS_ECDSA && (uECC_VERIFY_METHOD == 3) && !uECC_WEIER_VERIFY_COMB_REUSE
     , verify_G_secp256k1
 #endif
 #if uECC_MULTI_CURVE && (uECC_OPTIMIZATION_LEVEL > 0)
@@ -2527,7 +2527,7 @@ static const struct uECC_Curve_t curve_secp384r1 = {
 #if uECC_FIXED_BASE_COMB
     , comb_G_secp384r1
 #endif
-#if uECC_HAS_ECDSA && (uECC_VERIFY_METHOD == 3)
+#if uECC_HAS_ECDSA && (uECC_VERIFY_METHOD == 3) && !uECC_WEIER_VERIFY_COMB_REUSE
     , verify_G_secp384r1
 #endif
 #if uECC_MULTI_CURVE && (uECC_OPTIMIZATION_LEVEL > 0)
@@ -2751,7 +2751,7 @@ static const struct uECC_Curve_t curve_brainpoolP256r1 = {
 #if uECC_FIXED_BASE_COMB
     , comb_G_brainpoolP256r1
 #endif
-#if uECC_HAS_ECDSA && (uECC_VERIFY_METHOD == 3)
+#if uECC_HAS_ECDSA && (uECC_VERIFY_METHOD == 3) && !uECC_WEIER_VERIFY_COMB_REUSE
     , verify_G_brainpoolP256r1
 #endif
 #if uECC_MULTI_CURVE && (uECC_OPTIMIZATION_LEVEL > 0)
@@ -2903,7 +2903,7 @@ static const struct uECC_Curve_t curve_brainpoolP384r1 = {
 #if uECC_FIXED_BASE_COMB
     , comb_G_brainpoolP384r1
 #endif
-#if uECC_HAS_ECDSA && (uECC_VERIFY_METHOD == 3)
+#if uECC_HAS_ECDSA && (uECC_VERIFY_METHOD == 3) && !uECC_WEIER_VERIFY_COMB_REUSE
     , verify_G_brainpoolP384r1
 #endif
 #if uECC_MULTI_CURVE && (uECC_OPTIMIZATION_LEVEL > 0)

@@ -368,7 +368,7 @@ def main():
     odd64 = [ed_mul(2 * i + 1, B25519) for i in range(64)]
     assert odd64[0] == B25519 and odd64[1] == ed_mul(3, B25519)
     print("Verified Ed25519 verify wB=7/8 odd-multiple Niels table: 64 pts (6.0 KB) PASS")
-    lines.append("#if uECC_SUPPORTS_ed25519 && (uECC_ED25519_VERIFY_WB >= 7)")
+    lines.append("#if uECC_SUPPORTS_ed25519 && (uECC_ED25519_VERIFY_WB >= 7) && !uECC_ED25519_VERIFY_COMB_REUSE")
     lines.append("#if (uECC_ED25519_VERIFY_WB == 8)")
     lines.append("uECC_ALIGN_PREFIX(64) static const uint64_t ed25519_B_odd[64 * 12] uECC_ALIGN_SUFFIX(64) = {")
     for idx, pt in enumerate(odd64):
@@ -384,7 +384,7 @@ def main():
         lines.append(f"    {fmt_u64_words(yp, 4)}, {fmt_u64_words(ym, 4)}, {fmt_u64_words(d2xy, 4)}{comma}")
     lines.append("};")
     lines.append("#endif")
-    lines.append("#endif /* uECC_SUPPORTS_ed25519 && (uECC_ED25519_VERIFY_WB >= 7) */")
+    lines.append("#endif /* uECC_SUPPORTS_ed25519 && (uECC_ED25519_VERIFY_WB >= 7) && !uECC_ED25519_VERIFY_COMB_REUSE */")
     lines.append("")
     lines.append("#endif /* uECC_WORD_SIZE == 8 */")
     lines.append("#endif /* _UECC_X64_DESKTOP_TABLES_H_ */")

@@ -768,6 +768,19 @@
     #error "uECC_VERIFY_Q_WINDOW must be 3..5"
 #endif
 
+/* uECC_VERIFY_COMB_REUSE - If nonzero and a fixed-base precomputed table is already compiled
+   in (uECC_FIXED_BASE_COMB >= 1 for Weierstrass, uECC_X25519_COMB >= 1 for Ed25519),
+   reuses the existing fixed-base table during signature verification (interleaved into the
+   existing Q/A doubling loop with 0 extra doublings and 0 extra RAM) instead of emitting
+   separate verify_G / ed25519_B_odd ROM tables. Has no effect when no fixed-base table is
+   enabled (e.g. L0-L2). Default: 0. */
+#ifndef uECC_VERIFY_COMB_REUSE
+    #define uECC_VERIFY_COMB_REUSE 0
+#endif
+#if (uECC_VERIFY_COMB_REUSE < 0) || (uECC_VERIFY_COMB_REUSE > 1)
+    #error "uECC_VERIFY_COMB_REUSE must be 0 or 1"
+#endif
+
 /* uECC_VERIFY_NO_FINAL_INV - If nonzero, uECC_verify() checks the Jacobian result directly
    (X == r * Z^2 or X == (r + n) * Z^2 mod p) instead of computing a final field inversion 1/Z. */
 #ifndef uECC_VERIFY_NO_FINAL_INV
@@ -1229,6 +1242,14 @@
         ((uECC_PLATFORM == uECC_x86_64) && (uECC_WORD_SIZE == 8) && uECC_HAVE_GNU_ASM && \
          (uECC_X64_ASM || uECC_X25519_X64_ASM) && (uECC_OPTIMIZATION_LEVEL >= 6))
 #endif
+
+/* Effective verify comb-reuse predicates (0 whenever uECC_VERIFY_COMB_REUSE == 0 or
+   when no fixed-base table is compiled in). */
+#define uECC_WEIER_VERIFY_COMB_REUSE \
+    (uECC_VERIFY_COMB_REUSE && uECC_HAS_ECDSA && uECC_FIXED_BASE_COMB && \
+     ((uECC_VERIFY_METHOD == 2) || (uECC_VERIFY_METHOD == 3)))
+#define uECC_ED25519_VERIFY_COMB_REUSE \
+    (uECC_VERIFY_COMB_REUSE && uECC_SUPPORTS_ed25519 && uECC_X25519_COMB)
 
 /* ---- Compile-time diagnostics for broken or strictly-lossy option combinations ---- */
 
