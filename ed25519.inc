@@ -3309,9 +3309,654 @@ void uECC_ed25519_private_key_to_x25519(const uint8_t *ed25519_private_key,
 #endif
 }
 
+#if uECC_USE_ED25519_FAST_SUBGROUP
+
+/* sqrt(-121666) mod (2^255 - 19) = ed25519_sqrt_m1 * sqrt((A + 2) / 4), where A = 486662.
+   Used in the 4-Tate pairing factor (r_half + sqrt(-1)) * (r_half + sqrt(-121666)). */
+static const uECC_word_t ed25519_sqrt_m121666[uECC_X25519_WORDS] uECC_COMB_PROGMEM = {
+#if (uECC_WORD_SIZE == 1)
+    0xEAu, 0x40u, 0x5Du, 0x80u, 0xAAu, 0xFDu, 0xC8u, 0x99u,
+    0xBEu, 0x72u, 0x41u, 0x5Au, 0x17u, 0x16u, 0x2Fu, 0x9Du,
+    0x40u, 0xD8u, 0x01u, 0xFEu, 0x91u, 0x7Bu, 0xC2u, 0x16u,
+    0xA2u, 0xFCu, 0xAFu, 0xCFu, 0x05u, 0x89u, 0x6Cu, 0x78u
+#elif (uECC_WORD_SIZE == 2)
+    0x40EAu, 0x805Du, 0xFDAAu, 0x99C8u, 0x72BEu, 0x5A41u, 0x1617u, 0x9D2Fu,
+    0xD840u, 0xFE01u, 0x7B91u, 0x16C2u, 0xFCA2u, 0xCFAFu, 0x8905u, 0x786Cu
+#elif (uECC_WORD_SIZE == 4)
+    0x805D40EAul, 0x99C8FDAAul, 0x5A4172BEul, 0x9D2F1617ul,
+    0xFE01D840ul, 0x16C27B91ul, 0xCFAFFCA2ul, 0x786C8905ul
+#else /* uECC_WORD_SIZE == 8 */
+    0x99C8FDAA805D40EAull, 0x9D2F16175A4172BEull,
+    0x16C27B91FE01D840ull, 0x786C8905CFAFFCA2ull
+#endif
+};
+
+/* Variable-time Legendre/Jacobi symbol (in / p) for public inputs modulo p = 2^255 - 19.
+   Returns +1 if in is a nonzero quadratic residue, -1 if non-residue, 0 if in == 0 mod p.
+   Strictly for public keys (uECC_ed25519_public_key_to_x25519); never called on secrets. */
+#if (uECC_WORD_SIZE == 8) && SUPPORTS_INT128 && (uECC_OPTIMIZATION_LEVEL >= 2) && !uECC_LOW_RAM_CT
+
+static unsigned ed25519_ctz64(uint64_t x) {
+#if (defined(__GNUC__) || defined(__clang__)) && (!defined(__riscv) || defined(__riscv_zbb))
+    return (unsigned)__builtin_ctzll((unsigned long long)x);
+#else
+    unsigned n = 0u;
+    if ((x & 0xFFFFFFFFull) == 0u) { n += 32u; x >>= 32; }
+    if ((x & 0xFFFFull) == 0u)     { n += 16u; x >>= 16; }
+    if ((x & 0xFFull) == 0u)       { n += 8u;  x >>= 8;  }
+    if ((x & 0xFull) == 0u)        { n += 4u;  x >>= 4;  }
+    if ((x & 0x3ull) == 0u)        { n += 2u;  x >>= 2;  }
+    if ((x & 0x1ull) == 0u)        { n += 1u; }
+    return n;
+#endif
+}
+
+static unsigned ed25519_clz64(uint64_t x) {
+#if (defined(__GNUC__) || defined(__clang__)) && (!defined(__riscv) || defined(__riscv_zbb))
+    return (unsigned)__builtin_clzll((unsigned long long)x);
+#else
+    unsigned n = 0u;
+    if ((x >> 32) == 0u) { n += 32u; x <<= 32; }
+    if ((x >> 48) == 0u) { n += 16u; x <<= 16; }
+    if ((x >> 56) == 0u) { n += 8u;  x <<= 8;  }
+    if ((x >> 60) == 0u) { n += 4u;  x <<= 4;  }
+    if ((x >> 62) == 0u) { n += 2u;  x <<= 2;  }
+    if ((x >> 63) == 0u) { n += 1u; }
+    return n;
+#endif
+}
+
+/* 56-step Lehmer/Pornin binary Jacobi with branchless inner swaps and CTZ shift skipping.
+   Tracks S(a, b) = (a / |b|); starting from a > 0, b > 0, the state (a < 0 && b < 0) is
+   unreachable under (a, b) -> (a - b, b), swap, and a -> a/2, so exact quadratic reciprocity
+   holds at every step using only the low 3 bits of (a, b). */
+uECC_NOINLINE static int fe25519_jacobi(const uECC_word_t *in) {
+    uint64_t a[4];
+    uint64_t b[4];
+    uint32_t ls = 0u;
+
+    uECC_vli_set(a, in, 4);
+    fe25519_canonical(a);
+    if ((a[0] | a[1] | a[2] | a[3]) == 0u) {
+        return 0;
+    }
+    b[0] = (uint64_t)(~((uint64_t)18u));
+    b[1] = (uint64_t)(~((uint64_t)0u));
+    b[2] = (uint64_t)(~((uint64_t)0u));
+    b[3] = 0x7FFFFFFFFFFFFFFFull;
+
+    for (;;) {
+        uint64_t m = a[3] | b[3];
+        unsigned top_idx = 3u;
+        if (m == 0u) {
+            m = a[2] | b[2];
+            top_idx = 2u;
+            if (m == 0u) {
+                m = a[1] | b[1];
+                top_idx = 1u;
+                if (m == 0u) {
+                    uint64_t aa = a[0];
+                    uint64_t bb = b[0];
+                    while (aa != 0u) {
+                        unsigned k = ed25519_ctz64(aa);
+                        ls ^= (uint32_t)((k & 1u) & (unsigned)((bb ^ (bb >> 1)) >> 1));
+                        aa >>= k;
+                        if (aa == 1u) {
+                            return (ls & 1u) ? -1 : 1;
+                        }
+                        if (aa == bb) {
+                            return 0;
+                        }
+                        {
+                            uint64_t sw = (uint64_t)0u - (uint64_t)(aa < bb);
+                            uint64_t t = (aa ^ bb) & sw;
+                            aa ^= t;
+                            bb ^= t;
+                            ls ^= (uint32_t)((aa & bb & sw) >> 1);
+                        }
+                        aa -= bb;
+                    }
+                    return 0;
+                }
+            }
+        }
+
+        {
+            unsigned lz = ed25519_clz64(m);
+            uint64_t ah, bh;
+            uint64_t al = a[0];
+            uint64_t bl = b[0];
+            uint64_t f0 = 1u, g0 = 0u, f1 = 0u, g1 = 1u;
+            unsigned rem = 56u;
+
+            if (lz == 0u) {
+                ah = a[top_idx];
+                bh = b[top_idx];
+            } else {
+                ah = (a[top_idx] << lz) | (a[top_idx - 1u] >> (64u - lz));
+                bh = (b[top_idx] << lz) | (b[top_idx - 1u] >> (64u - lz));
+            }
+
+            for (;;) {
+                unsigned z = al ? ed25519_ctz64(al) : rem;
+                if (z > rem) {
+                    z = rem;
+                }
+                ah >>= z;
+                al >>= z;
+                ls ^= (uint32_t)((z & 1u) & (unsigned)((bl ^ (bl >> 1)) >> 1));
+                f1 <<= z;
+                g1 <<= z;
+                rem -= z;
+                if (rem == 0u) {
+                    break;
+                }
+                {
+                    uint64_t sw = (uint64_t)0u - (uint64_t)(ah < bh);
+                    uint64_t t;
+                    t = (ah ^ bh) & sw; ah ^= t; bh ^= t;
+                    t = (al ^ bl) & sw; al ^= t; bl ^= t;
+                    t = (f0 ^ f1) & sw; f0 ^= t; f1 ^= t;
+                    t = (g0 ^ g1) & sw; g0 ^= t; g1 ^= t;
+                    ls ^= (uint32_t)((al & bl & sw) >> 1);
+                }
+                ah -= bh;
+                al -= bl;
+                f0 -= f1;
+                g0 -= g1;
+            }
+
+            {
+                uECC_sdword_t ca = 0, cb = 0;
+                uint64_t na[4], nb[4];
+                int64_t sf0 = (int64_t)f0, sg0 = (int64_t)g0;
+                int64_t sf1 = (int64_t)f1, sg1 = (int64_t)g1;
+                unsigned i;
+                int na_neg, nb_neg;
+
+                for (i = 0u; i <= top_idx; ++i) {
+                    ca += (uECC_sdword_t)sf0 * (uECC_sdword_t)a[i] +
+                          (uECC_sdword_t)sg0 * (uECC_sdword_t)b[i];
+                    cb += (uECC_sdword_t)sf1 * (uECC_sdword_t)a[i] +
+                          (uECC_sdword_t)sg1 * (uECC_sdword_t)b[i];
+                    na[i] = (uint64_t)ca;
+                    nb[i] = (uint64_t)cb;
+                    ca >>= 64;
+                    cb >>= 64;
+                }
+                na_neg = (ca < 0);
+                nb_neg = (cb < 0);
+                for (i = 0u; i < top_idx; ++i) {
+                    a[i] = (na[i] >> 56) | (na[i + 1u] << 8);
+                    b[i] = (nb[i] >> 56) | (nb[i + 1u] << 8);
+                }
+                a[top_idx] = (na[top_idx] >> 56) | ((uint64_t)ca << 8);
+                b[top_idx] = (nb[top_idx] >> 56) | ((uint64_t)cb << 8);
+                if (nb_neg) {
+                    uint64_t c = 1u;
+                    for (i = 0u; i <= top_idx; ++i) {
+                        uint64_t v = ~b[i] + c;
+                        c = (uint64_t)(v < c);
+                        b[i] = v;
+                    }
+                }
+                if (na_neg) {
+                    uint64_t c = 1u;
+                    for (i = 0u; i <= top_idx; ++i) {
+                        uint64_t v = ~a[i] + c;
+                        c = (uint64_t)(v < c);
+                        a[i] = v;
+                    }
+                    if (b[0] & 2u) {
+                        ls ^= 1u;
+                    }
+                }
+            }
+        }
+
+        if ((a[0] | a[1] | a[2] | a[3]) == 0u) {
+            return 0;
+        }
+    }
+}
+
+#elif (uECC_WORD_SIZE == 4) && (uECC_OPTIMIZATION_LEVEL >= 2) && !uECC_LOW_RAM_CT && !uECC_IS_ARM_THUMB
+
+static unsigned ed25519_ctz32(uint32_t x) {
+#if (defined(__GNUC__) || defined(__clang__)) && defined(__SIZEOF_INT__) && (__SIZEOF_INT__ == 4) && (!defined(__riscv) || defined(__riscv_zbb))
+    return (unsigned)__builtin_ctz((unsigned int)x);
+#else
+    unsigned n = 0u;
+    if ((x & 0xFFFFu) == 0u) { n += 16u; x >>= 16; }
+    if ((x & 0xFFu) == 0u)   { n += 8u;  x >>= 8;  }
+    if ((x & 0xFu) == 0u)    { n += 4u;  x >>= 4;  }
+    if ((x & 0x3u) == 0u)    { n += 2u;  x >>= 2;  }
+    if ((x & 0x1u) == 0u)    { n += 1u; }
+    return n;
+#endif
+}
+
+static unsigned ed25519_clz32(uint32_t x) {
+#if (defined(__GNUC__) || defined(__clang__)) && defined(__SIZEOF_INT__) && (__SIZEOF_INT__ == 4) && (!defined(__riscv) || defined(__riscv_zbb))
+    return (unsigned)__builtin_clz((unsigned int)x);
+#else
+    unsigned n = 0u;
+    if ((x >> 16) == 0u) { n += 16u; x <<= 16; }
+    if ((x >> 24) == 0u) { n += 8u;  x <<= 8;  }
+    if ((x >> 28) == 0u) { n += 4u;  x <<= 4;  }
+    if ((x >> 30) == 0u) { n += 2u;  x <<= 2;  }
+    if ((x >> 31) == 0u) { n += 1u; }
+    return n;
+#endif
+}
+
+/* 26-step Lehmer/Pornin binary Jacobi for 32-bit targets with fast 32x32->64 multiply. */
+uECC_NOINLINE static int fe25519_jacobi(const uECC_word_t *in) {
+    uint32_t a[8];
+    uint32_t b[8];
+    uint32_t ls = 0u;
+    unsigned i;
+
+    uECC_vli_set(a, in, 8);
+    fe25519_canonical(a);
+    {
+        uint32_t nz = 0u;
+        for (i = 0u; i < 8u; ++i) {
+            nz |= a[i];
+        }
+        if (nz == 0u) {
+            return 0;
+        }
+    }
+    b[0] = (uint32_t)(~((uint32_t)18u));
+    for (i = 1u; i < 7u; ++i) {
+        b[i] = (uint32_t)(~((uint32_t)0u));
+    }
+    b[7] = 0x7FFFFFFFul;
+
+    for (;;) {
+        unsigned top_idx = 7u;
+        uint32_t m = a[7] | b[7];
+        while (top_idx > 0u && m == 0u) {
+            --top_idx;
+            m = a[top_idx] | b[top_idx];
+        }
+        if (top_idx == 0u) {
+            uint32_t aa = a[0];
+            uint32_t bb = b[0];
+            while (aa != 0u) {
+                unsigned k = ed25519_ctz32(aa);
+                ls ^= (k & 1u) & ((bb ^ (bb >> 1)) >> 1);
+                aa >>= k;
+                if (aa == 1u) {
+                    return (ls & 1u) ? -1 : 1;
+                }
+                if (aa == bb) {
+                    return 0;
+                }
+                {
+                    uint32_t sw = (uint32_t)0u - (uint32_t)(aa < bb);
+                    uint32_t t = (aa ^ bb) & sw;
+                    aa ^= t;
+                    bb ^= t;
+                    ls ^= (aa & bb & sw) >> 1;
+                }
+                aa -= bb;
+            }
+            return 0;
+        }
+
+        {
+            unsigned lz = ed25519_clz32(m);
+            uint32_t ah, bh;
+            uint32_t al = a[0];
+            uint32_t bl = b[0];
+            uint32_t f0 = 1u, g0 = 0u, f1 = 0u, g1 = 1u;
+            unsigned rem = 26u;
+
+            if (lz == 0u) {
+                ah = a[top_idx];
+                bh = b[top_idx];
+            } else {
+                ah = (a[top_idx] << lz) | (a[top_idx - 1u] >> (32u - lz));
+                bh = (b[top_idx] << lz) | (b[top_idx - 1u] >> (32u - lz));
+            }
+
+            for (;;) {
+                unsigned z = al ? ed25519_ctz32(al) : rem;
+                if (z > rem) {
+                    z = rem;
+                }
+                ah >>= z;
+                al >>= z;
+                ls ^= (z & 1u) & ((bl ^ (bl >> 1)) >> 1);
+                f1 <<= z;
+                g1 <<= z;
+                rem -= z;
+                if (rem == 0u) {
+                    break;
+                }
+                {
+                    uint32_t sw = (uint32_t)0u - (uint32_t)(ah < bh);
+                    uint32_t t;
+                    t = (ah ^ bh) & sw; ah ^= t; bh ^= t;
+                    t = (al ^ bl) & sw; al ^= t; bl ^= t;
+                    t = (f0 ^ f1) & sw; f0 ^= t; f1 ^= t;
+                    t = (g0 ^ g1) & sw; g0 ^= t; g1 ^= t;
+                    ls ^= (al & bl & sw) >> 1;
+                }
+                ah -= bh;
+                al -= bl;
+                f0 -= f1;
+                g0 -= g1;
+            }
+
+            {
+                int64_t ca = 0, cb = 0;
+                uint32_t na[8], nb[8];
+                int32_t sf0 = (int32_t)f0, sg0 = (int32_t)g0;
+                int32_t sf1 = (int32_t)f1, sg1 = (int32_t)g1;
+                int na_neg, nb_neg;
+
+                for (i = 0u; i <= top_idx; ++i) {
+                    ca += (int64_t)sf0 * (int64_t)a[i] + (int64_t)sg0 * (int64_t)b[i];
+                    cb += (int64_t)sf1 * (int64_t)a[i] + (int64_t)sg1 * (int64_t)b[i];
+                    na[i] = (uint32_t)ca;
+                    nb[i] = (uint32_t)cb;
+                    ca >>= 32;
+                    cb >>= 32;
+                }
+                na_neg = (ca < 0);
+                nb_neg = (cb < 0);
+                for (i = 0u; i < top_idx; ++i) {
+                    a[i] = (na[i] >> 26) | (na[i + 1u] << 6);
+                    b[i] = (nb[i] >> 26) | (nb[i + 1u] << 6);
+                }
+                a[top_idx] = (na[top_idx] >> 26) | ((uint32_t)ca << 6);
+                b[top_idx] = (nb[top_idx] >> 26) | ((uint32_t)cb << 6);
+                if (nb_neg) {
+                    uint32_t c = 1u;
+                    for (i = 0u; i <= top_idx; ++i) {
+                        uint32_t v = ~b[i] + c;
+                        c = (uint32_t)(v < c);
+                        b[i] = v;
+                    }
+                }
+                if (na_neg) {
+                    uint32_t c = 1u;
+                    for (i = 0u; i <= top_idx; ++i) {
+                        uint32_t v = ~a[i] + c;
+                        c = (uint32_t)(v < c);
+                        a[i] = v;
+                    }
+                    if (b[0] & 2u) {
+                        ls ^= 1u;
+                    }
+                }
+            }
+        }
+
+        {
+            uint32_t nz = 0u;
+            for (i = 0u; i < 8u; ++i) {
+                nz |= a[i];
+            }
+            if (nz == 0u) {
+                return 0;
+            }
+        }
+    }
+}
+
+#else /* Compact 64-byte-RAM shrinking-length Stein Jacobi (8/16-bit MCUs, M0, L1, LOW_RAM_CT) */
+
+uECC_NOINLINE static int fe25519_jacobi(const uECC_word_t *in) {
+    uECC_word_t buf_a[uECC_X25519_WORDS];
+    uECC_word_t buf_b[uECC_X25519_WORDS];
+    uECC_word_t *pa = buf_a;
+    uECC_word_t *pb = buf_b;
+    wordcount_t len = uECC_X25519_WORDS;
+    wordcount_t i;
+    uint8_t flip = 0u;
+    uECC_word_t nz = 0u;
+
+    uECC_vli_set(buf_a, in, uECC_X25519_WORDS);
+    fe25519_canonical(buf_a);
+    for (i = 0; i < uECC_X25519_WORDS; ++i) {
+        nz |= buf_a[i];
+    }
+    if (nz == 0u) {
+        return 0;
+    }
+
+    /* Build p = 2^255 - 19 in buf_b (0 bytes .rodata). */
+    buf_b[0] = (uECC_word_t)(~((uECC_word_t)18u));
+    for (i = 1; i < uECC_X25519_WORDS - 1; ++i) {
+        buf_b[i] = (uECC_word_t)(~((uECC_word_t)0u));
+    }
+    buf_b[uECC_X25519_WORDS - 1] = (uECC_word_t)(HIGH_BIT_SET - 1u);
+
+    for (;;) {
+        /* Whole-word trailing zero skip (uECC_WORD_BITS is always even -> no sign change). */
+        while (pa[0] == 0u) {
+            for (i = 0; i < len - 1; ++i) {
+                pa[i] = pa[i + 1];
+            }
+            pa[len - 1] = 0u;
+        }
+        /* Remaining trailing zero bits. */
+        while ((pa[0] & 1u) == 0u) {
+            uECC_word_t carry = 0u;
+            i = len;
+            while (i-- > 0) {
+                uECC_word_t w = pa[i];
+                pa[i] = (uECC_word_t)((w >> 1) | carry);
+                carry = (uECC_word_t)(w << (uECC_WORD_BITS - 1));
+            }
+            if ((pb[0] ^ (uECC_word_t)(pb[0] >> 1)) & 2u) {
+                flip ^= 1u;
+            }
+        }
+        /* Shrink active length. */
+        while (len > 1 && (uECC_word_t)(pa[len - 1] | pb[len - 1]) == 0u) {
+            --len;
+        }
+        /* Fast single-word endgame. */
+        if (len == 1) {
+            uECC_word_t a = pa[0];
+            uECC_word_t b = pb[0];
+            while (a != 1u) {
+                if (a == b) {
+                    return 0;
+                }
+                if (a < b) {
+                    uECC_word_t t = a;
+                    a = b;
+                    b = t;
+                    if (((a & b) & 3u) == 3u) {
+                        flip ^= 1u;
+                    }
+                }
+                a = (uECC_word_t)(a - b);
+                while ((a & 1u) == 0u) {
+                    a >>= 1;
+                    if ((b ^ (uECC_word_t)(b >> 1)) & 2u) {
+                        flip ^= 1u;
+                    }
+                }
+            }
+            return flip ? -1 : 1;
+        }
+        /* Early exit if pa == 1 while pb still spans > 1 word. */
+        if (pa[0] == 1u) {
+            uECC_word_t hi = 0u;
+            for (i = 1; i < len; ++i) {
+                hi |= pa[i];
+            }
+            if (hi == 0u) {
+                return flip ? -1 : 1;
+            }
+        }
+        /* Compare pa vs pb; pointer-swap if pa < pb. */
+        {
+            int cmp = 0;
+            i = len;
+            while (i-- > 0) {
+                if (pa[i] != pb[i]) {
+                    cmp = (pa[i] < pb[i]) ? -1 : 1;
+                    break;
+                }
+            }
+            if (cmp == 0) {
+                return 0;
+            }
+            if (cmp < 0) {
+                uECC_word_t *t = pa;
+                pa = pb;
+                pb = t;
+                if (((pa[0] & pb[0]) & 3u) == 3u) {
+                    flip ^= 1u;
+                }
+            }
+        }
+        /* pa -= pb (self-contained borrow loop for arbitrary 2 <= len <= uECC_X25519_WORDS). */
+        {
+            uECC_word_t borrow = 0u;
+            for (i = 0; i < len; ++i) {
+                uECC_word_t ai = pa[i];
+                uECC_word_t bi = pb[i];
+                uECC_word_t d = (uECC_word_t)(ai - bi);
+                uECC_word_t b1 = (uECC_word_t)(d > ai);
+                uECC_word_t d2 = (uECC_word_t)(d - borrow);
+                borrow = (uECC_word_t)(b1 | (uECC_word_t)(d2 > d));
+                pa[i] = d2;
+            }
+        }
+    }
+}
+
+#endif /* fe25519_jacobi */
+#endif /* uECC_USE_ED25519_FAST_SUBGROUP */
+
 int uECC_ed25519_public_key_to_x25519(const uint8_t *ed25519_public_key,
                                       uint8_t *x25519_public_key) {
-#if uECC_LOW_RAM_CT
+#if uECC_USE_ED25519_FAST_SUBGROUP
+    /* Divide-and-Pair prime-order subgroup check (Pornin 2022/1164 & Dai et al. 2026/749):
+       Let u = N / Dy = (1 + y) / (1 - y) on Montgomery M: v^2 = u(u^2 + A*u + 1), A = 486662.
+       1. Enforce canonical y < p and y != +/-1 (rejects identity (0, 1), order-2 (0, -1),
+          and non-canonical x == 0 with sign == 1 regardless of the sign bit).
+       2. P in 2*M(Fp) iff legendre(u) = legendre(N*Dy) == +1 and
+          M4 = (N^2 + Dy^2 + A*N*Dy)/4 = 1 + 121665*N*Dy is a square s1^2.
+          This also certifies P is on M(Fp) (not the twist) without decompressing x.
+       3. Under the 2-isogeny phi: M -> M': Y'^2 = (x' + A)(x' - 2)(x' + 2) with kernel <(0, 0)>,
+          choose the unique sign of s1 such that w4 = 1 + 121665*Dy + s1 satisfies
+          legendre(w4 * Dy) == +1, giving preimage Q' in Im(phi) with x' - 2 = 4*(y + s1)/Dy.
+       4. Compute t = 1 / sqrt(K4 * Dy) where K4 = y + s1 (pow22523 #2). Existence of t certifies
+          Q' in 2*M'(Fp) (P in 4*M(Fp)) and yields both r_half = K4*t = sqrt(x' - 2)/2 and
+          1/Dy = r_half*t (giving u = N / Dy with zero separate inversion).
+       5. 4-Tate pairing on M': Q' in 4*M'(Fp) (P in 8*M(Fp) <=> [L]P == O) iff
+          legendre((r_half + sqrt(-1)) * (r_half + sqrt(-121666))) == +1. */
+    uECC_word_t Y[uECC_X25519_WORDS];
+    uECC_word_t Dy[uECC_X25519_WORDS];
+    uECC_word_t t0[uECC_X25519_WORDS];
+    uECC_word_t t1[uECC_X25519_WORDS];
+    uECC_word_t t2[uECC_X25519_WORDS];
+
+    /* 1. Canonical y < p = 2^255 - 19 check on raw bytes (bit 255 is the x sign bit). */
+    if ((uint8_t)(ed25519_public_key[31] & 0x7Fu) == 0x7Fu && ed25519_public_key[0] >= 0xEDu) {
+        uint8_t all_ff = 0xFFu;
+        unsigned i;
+        for (i = 1u; i < 31u; ++i) {
+            all_ff &= ed25519_public_key[i];
+        }
+        if (all_ff == 0xFFu) {
+            return 0;
+        }
+    }
+    fe25519_from_bytes(Y, ed25519_public_key);
+
+    /* N = 1 + y (in t0), Dy = 1 - y (in Dy); reject x == 0 (y == +/-1). */
+    uECC_vli_clear(t2, uECC_X25519_WORDS);
+    t2[0] = 1u;
+    fe25519_addsub(t0, Dy, t2, Y);
+    if (fe25519_is_zero(t0) || fe25519_is_zero(Dy)) {
+        return 0;
+    }
+
+    /* 2. Check legendre(u) = legendre(N * Dy) == +1 (early-rejects 50% of bad/odd-coset keys). */
+    fe25519_mul(t1, t0, Dy);
+    if (fe25519_jacobi(t1) != 1) {
+        return 0;
+    }
+
+    /* M4 = 1 + 121665 * (N * Dy); compute s1 = sqrt(M4) via pow22523 #1. */
+    fe25519_mul121665(t0, t1);
+    fe25519_add(t1, t0, t2);
+    fe25519_pow22523(t0, t1);
+    fe25519_mul(t0, t0, t1);
+    fe25519_sq(t2, t0);
+    fe25519_sub(t2, t2, t1);
+    if (!fe25519_is_zero(t2)) {
+        fe25519_add(t2, t2, t1);
+        fe25519_add(t2, t2, t1);
+        if (!fe25519_is_zero(t2)) {
+            return 0; /* M4 is non-square: off-curve (twist) or not in 2*M(Fp) */
+        }
+        ed25519_load_rom(t2, ed25519_sqrt_m1);
+        fe25519_mul(t0, t0, t2);
+    }
+
+    /* 3. Pick sign of s1 so w4 * Dy = (1 + 121665*Dy + s1) * Dy is a square. */
+    fe25519_mul121665(t1, Dy);
+    uECC_vli_clear(t2, uECC_X25519_WORDS);
+    t2[0] = 1u;
+    fe25519_add(t1, t1, t2);
+    fe25519_add(t1, t1, t0);
+    fe25519_mul(t1, t1, Dy);
+    if (fe25519_jacobi(t1) != 1) {
+        fe25519_neg(t0, t0);
+    }
+
+    /* 4. K4 = y + s1 (in t0); compute t = 1 / sqrt(K4 * Dy) via pow22523 #2 (in Dy). */
+    fe25519_add(t0, Y, t0);
+    fe25519_mul(t1, t0, Dy);
+    fe25519_pow22523(Dy, t1);
+    fe25519_sq(t2, Dy);
+    fe25519_mul(t1, t1, t2);
+    uECC_vli_clear(t2, uECC_X25519_WORDS);
+    t2[0] = 1u;
+    fe25519_sub(t1, t1, t2);
+    if (!fe25519_is_zero(t1)) {
+        fe25519_add(t1, t1, t2);
+        fe25519_add(t1, t1, t2);
+        if (!fe25519_is_zero(t1)) {
+            return 0; /* K4 * Dy is 0 or non-square: not in 4*M(Fp) */
+        }
+        ed25519_load_rom(t1, ed25519_sqrt_m1);
+        fe25519_mul(Dy, Dy, t1);
+    }
+
+    /* Compute r_half = K4 * t (in t1), 1/Dy = r_half * t (in t0), and u = (1 + y)/Dy (in Y). */
+    fe25519_add(Y, Y, t2);
+    fe25519_mul(t1, t0, Dy);
+    fe25519_mul(t0, t1, Dy);
+    fe25519_mul(Y, Y, t0);
+
+    /* 5. 4-Tate pairing check: legendre((r_half + sqrt(-1)) * (r_half + sqrt(-121666))) == +1. */
+    ed25519_load_rom(t2, ed25519_sqrt_m1);
+    fe25519_add(t2, t1, t2);
+    ed25519_load_rom(t0, ed25519_sqrt_m121666);
+    fe25519_add(t1, t1, t0);
+    fe25519_mul(t1, t1, t2);
+    if (fe25519_jacobi(t1) != 1) {
+        return 0; /* non-trivial order-2 torsion in Q' (P in coset [m]B + T2) */
+    }
+
+    /* 6. Output canonical X25519 u-coordinate. */
+    fe25519_canonical(Y);
+    fe25519_to_bytes(x25519_public_key, Y);
+    return 1;
+#elif uECC_LOW_RAM_CT
     uECC_word_t Ax[uECC_X25519_WORDS], Ay[uECC_X25519_WORDS], At[uECC_X25519_WORDS];
     uECC_word_t Lx[uECC_X25519_WORDS], Ly[uECC_X25519_WORDS], Lz[uECC_X25519_WORDS];
     uint8_t L_bytes[32];

@@ -1285,6 +1285,22 @@
     #error "uECC_ED25519_HALFSIZE_VERIFY must be 0 or 1"
 #endif
 
+/* uECC_ED25519_FAST_SUBGROUP - Enables Divide-and-Pair / point-halving Ed25519
+   prime-order subgroup check (Pornin 2022/1164 & Dai et al. 2026/749) in
+   uECC_ed25519_public_key_to_x25519(). Replaces full Ed25519 decompression,
+   252-bit [L]A scalar multiplication, and final inversion with a projective
+   2-isogeny halving + 4-Tate pairing check requiring only 2 fe25519_pow22523
+   exponentiations, 3 public Jacobi symbols, and 0 inversions, while preserving
+   100% identical acceptance/rejection and X25519 output on all 32-byte inputs.
+   Clean no-op when 0, at L0, or when !uECC_SUPPORTS_ed25519 || !uECC_SUPPORTS_x25519.
+   Default: 0 (opt-in until Pareto sweep). */
+#ifndef uECC_ED25519_FAST_SUBGROUP
+    #define uECC_ED25519_FAST_SUBGROUP 0
+#endif
+#if (uECC_ED25519_FAST_SUBGROUP < 0) || (uECC_ED25519_FAST_SUBGROUP > 1)
+    #error "uECC_ED25519_FAST_SUBGROUP must be 0 or 1"
+#endif
+
 /* uECC_VERIFY_NO_FINAL_INV - If nonzero, uECC_verify() checks the Jacobian result directly
    (X == r * Z^2 or X == (r + n) * Z^2 mod p) instead of computing a final field inversion 1/Z. */
 #ifndef uECC_VERIFY_NO_FINAL_INV
@@ -1853,6 +1869,12 @@
 #define uECC_NEED_X25519_COMB_NEG_B \
     (!uECC_C25519_COMB_ODD || uECC_ED25519_VERIFY_COMB_REUSE || \
      (uECC_ED25519_HALFSIZE_VERIFY && uECC_X25519_COMB))
+
+/* Effective ALGO-10 predicate: active only when uECC_ED25519_FAST_SUBGROUP=1 at L1..L6
+   with both Ed25519 and X25519 enabled (clean no-op at L0 or single-curve builds). */
+#define uECC_USE_ED25519_FAST_SUBGROUP \
+    (uECC_ED25519_FAST_SUBGROUP && (uECC_OPTIMIZATION_LEVEL >= 1) && \
+     uECC_SUPPORTS_ed25519 && uECC_SUPPORTS_x25519)
 
 /* ---- Compile-time diagnostics for broken or strictly-lossy option combinations ---- */
 
