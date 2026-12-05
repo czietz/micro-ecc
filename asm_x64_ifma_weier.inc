@@ -348,6 +348,69 @@ void iw_u52_to_u64_5(uint64_t out[4], const uint64_t in[5]) {
 
 uECC_X64_TARGET_IFMA uECC_INLINE uECC_MAYBE_UNUSED
 void iw_ct_sel_96b(uint64_t out[12], const uint64_t *tbl, uint32_t count, uint32_t idx) {
+#if uECC_USE_X64_FRONTIER_OPT
+    uint64_t pair_tgt = (uint64_t)(idx >> 1);
+    uint64_t one = 1ull;
+    uint32_t is_o = idx & 1u;
+    uint32_t k_odd;
+    uint64_t last_idx = (uint64_t)(count - 1u);
+    uint64_t full_tgt = (uint64_t)idx;
+    const uint64_t *p = tbl;
+    uint32_t pairs = count >> 1;
+    uECC_BARRIER_R(is_o);
+    k_odd = (0u - is_o) & 0x0Fu;
+    __asm__ volatile (
+        "vpxorq        %%zmm0, %%zmm0, %%zmm0\n\t"
+        "vpxorq        %%zmm1, %%zmm1, %%zmm1\n\t"
+        "vpxorq        %%zmm2, %%zmm2, %%zmm2\n\t"
+        "vpbroadcastq  %[ptgt], %%zmm3\n\t"
+        "vpxorq        %%zmm4, %%zmm4, %%zmm4\n\t"
+        "vpbroadcastq  %[one], %%zmm5\n\t"
+        "testl         %[pairs], %[pairs]\n\t"
+        "jz            2f\n\t"
+        ".p2align 4\n\t"
+        "1:\n\t"
+        "vmovdqu64     0(%[p]), %%zmm6\n\t"
+        "vmovdqu64     64(%[p]), %%zmm7\n\t"
+        "vmovdqu64     128(%[p]), %%zmm8\n\t"
+        "vpcmpeqq      %%zmm3, %%zmm4, %%k1\n\t"
+        "vpaddq        %%zmm5, %%zmm4, %%zmm4\n\t"
+        "vmovdqa64     %%zmm6, %%zmm0%{%%k1%}\n\t"
+        "vmovdqa64     %%zmm7, %%zmm1%{%%k1%}\n\t"
+        "vmovdqa64     %%zmm8, %%zmm2%{%%k1%}\n\t"
+        "addq          $192, %[p]\n\t"
+        "decl          %[pairs]\n\t"
+        "jnz           1b\n\t"
+        "2:\n\t"
+        "kmovw         %[kodd], %%k1\n\t"
+        "vextracti64x4 $1, %%zmm0, %%ymm4\n\t"
+        "vextracti64x4 $1, %%zmm1, %%ymm5\n\t"
+        "vextracti64x4 $1, %%zmm2, %%ymm6\n\t"
+        "vmovdqa64     %%ymm5, %%ymm0%{%%k1%}\n\t"
+        "vmovdqa64     %%ymm2, %%ymm4%{%%k1%}\n\t"
+        "vmovdqa64     %%ymm6, %%ymm1%{%%k1%}\n\t"
+        "testl         $1, %[cnt]\n\t"
+        "jz            3f\n\t"
+        "vmovdqu64     0(%[p]), %%ymm6\n\t"
+        "vmovdqu64     32(%[p]), %%ymm7\n\t"
+        "vmovdqu64     64(%[p]), %%ymm8\n\t"
+        "vpbroadcastq  %[ftgt], %%ymm3\n\t"
+        "vpbroadcastq  %[lidx], %%ymm5\n\t"
+        "vpcmpeqq      %%ymm3, %%ymm5, %%k1\n\t"
+        "vmovdqa64     %%ymm6, %%ymm0%{%%k1%}\n\t"
+        "vmovdqa64     %%ymm7, %%ymm4%{%%k1%}\n\t"
+        "vmovdqa64     %%ymm8, %%ymm1%{%%k1%}\n\t"
+        "3:\n\t"
+        "vmovdqu64     %%ymm0, 0(%[out])\n\t"
+        "vmovdqu64     %%ymm4, 32(%[out])\n\t"
+        "vmovdqu64     %%ymm1, 64(%[out])\n\t"
+        : [p] "+&r"(p), [pairs] "+&r"(pairs)
+        : [ptgt] "r"(pair_tgt), [one] "r"(one), [kodd] "r"(k_odd),
+          [cnt] "r"(count), [ftgt] "m"(full_tgt), [lidx] "m"(last_idx), [out] "r"(out)
+        : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5",
+          "zmm6", "zmm7", "zmm8", "k1", "cc", "memory"
+    );
+#else
     uint64_t target = (uint64_t)idx;
     uint64_t one = 1ull;
     const uint64_t *p = tbl;
@@ -375,10 +438,51 @@ void iw_ct_sel_96b(uint64_t out[12], const uint64_t *tbl, uint32_t count, uint32
         : [tgt] "m"(target), [one] "m"(one), [out] "r"(out)
         : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "k1", "cc", "memory"
     );
+#endif
 }
 
 uECC_X64_TARGET_IFMA uECC_INLINE uECC_MAYBE_UNUSED
 void iw_ct_sel_64b(uint64_t out[8], const uint64_t *tbl, uint32_t count, uint32_t idx) {
+#if uECC_USE_X64_FRONTIER_OPT
+    uint64_t target = (uint64_t)idx;
+    uint64_t one = 1ull, two = 2ull;
+    const uint64_t *p = tbl;
+    uint32_t pairs = count >> 1;
+    __asm__ volatile (
+        "vpxorq       %%zmm0, %%zmm0, %%zmm0\n\t"
+        "vpbroadcastq %[tgt], %%zmm1\n\t"
+        "vpxorq       %%zmm2, %%zmm2, %%zmm2\n\t"
+        "vpbroadcastq %[one], %%zmm3\n\t"
+        "vpbroadcastq %[two], %%zmm4\n\t"
+        "testl        %[pairs], %[pairs]\n\t"
+        "jz           2f\n\t"
+        ".p2align 4\n\t"
+        "1:\n\t"
+        "vmovdqu64    0(%[p]), %%zmm5\n\t"
+        "vmovdqu64    64(%[p]), %%zmm6\n\t"
+        "vpcmpeqq     %%zmm1, %%zmm2, %%k1\n\t"
+        "vpaddq       %%zmm3, %%zmm2, %%zmm7\n\t"
+        "vpcmpeqq     %%zmm1, %%zmm7, %%k2\n\t"
+        "vpaddq       %%zmm4, %%zmm2, %%zmm2\n\t"
+        "vmovdqa64    %%zmm5, %%zmm0%{%%k1%}\n\t"
+        "vmovdqa64    %%zmm6, %%zmm0%{%%k2%}\n\t"
+        "addq         $128, %[p]\n\t"
+        "decl         %[pairs]\n\t"
+        "jnz          1b\n\t"
+        "2:\n\t"
+        "testl        $1, %[cnt]\n\t"
+        "jz           3f\n\t"
+        "vmovdqu64    0(%[p]), %%zmm5\n\t"
+        "vpcmpeqq     %%zmm1, %%zmm2, %%k1\n\t"
+        "vmovdqa64    %%zmm5, %%zmm0%{%%k1%}\n\t"
+        "3:\n\t"
+        "vmovdqu64    %%zmm0, 0(%[out])\n\t"
+        : [p] "+&r"(p), [pairs] "+&r"(pairs)
+        : [tgt] "m"(target), [one] "m"(one), [two] "m"(two), [cnt] "r"(count), [out] "r"(out)
+        : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7",
+          "k1", "k2", "cc", "memory"
+    );
+#else
     uint64_t target = (uint64_t)idx;
     uint64_t one = 1ull;
     const uint64_t *p = tbl;
@@ -400,6 +504,7 @@ void iw_ct_sel_64b(uint64_t out[8], const uint64_t *tbl, uint32_t count, uint32_
         : [tgt] "m"(target), [one] "m"(one), [out] "r"(out)
         : "zmm0", "zmm1", "zmm2", "zmm3", "k1", "cc", "memory"
     );
+#endif
 }
 
 uECC_X64_TARGET_IFMA uECC_INLINE uECC_MAYBE_UNUSED

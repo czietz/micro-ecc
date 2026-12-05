@@ -822,7 +822,23 @@ static void x64_x25519_ladder_adx(uint64_t x2[4],
     }
     x64_fe25519_mul_adx(x3, x1, z3);
 
+#if uECC_USE_X64_FRONTIER_OPT
+    /* RFC 7748 clamped scalar (bit 254 = 1, bits 2,1,0 = 0):
+       Bit 254 -> R1 = 2*P in (x2, z2), R0 = P in (x3, z3), swap = 1. */
+    X64_FE_ADDSUB(tmp0, tmp1, x3, z3);
+    X64_FE_SQ_ADX(x2, tmp0);
+    X64_FE_SQ_ADX(z2, tmp1);
+    fe25519_sub(tmp0, x2, z2);
+    x64_fe25519_mul_small(tmp1, tmp0, 121665ull);
+    fe25519_add(tmp1, tmp1, x2);
+    x64_fe25519_mul_adx(x2, x2, z2);
+    x64_fe25519_mul_adx(z2, tmp0, tmp1);
+    swap = 1u;
+
+    for (t = 253; t >= 3; --t) {
+#else
     for (t = 254; t >= 0; --t) {
+#endif
         uint64_t kt = (uint64_t)(((unsigned)k[t >> 3] >> (unsigned)(t & 7)) & 1u);
         uint64_t sw, mask;
         swap ^= kt;
@@ -874,6 +890,20 @@ static void x64_x25519_ladder_adx(uint64_t x2[4],
             z2[i] ^= dz; z3[i] ^= dz;
         }
     }
+#if uECC_USE_X64_FRONTIER_OPT
+    /* Final 3 bits (bits 2, 1, 0 == 0): 3 pure Montgomery doublings on (x2, z2). */
+    for (t = 0; t < 3; ++t) {
+        X64_FE_ADDSUB(tmp0, tmp1, x2, z2);
+        X64_FE_SQ_ADX(x2, tmp0);
+        X64_FE_SQ_ADX(z2, tmp1);
+        fe25519_sub(tmp0, x2, z2);
+        x64_fe25519_mul_small(tmp1, tmp0, 121665ull);
+        fe25519_add(tmp1, tmp1, x2);
+        x64_fe25519_mul_adx(x2, x2, z2);
+        x64_fe25519_mul_adx(z2, tmp0, tmp1);
+    }
+    X64_WIPE(x3); X64_WIPE(z3); X64_WIPE(tmp0); X64_WIPE(tmp1);
+#endif
 }
 #undef X64_FE_SQ_ADX
 #undef X64_FE_ADDSUB

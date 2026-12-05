@@ -13,13 +13,14 @@
 #define _UECC_ASM_X64_SHA_H_
 
 #if (uECC_PLATFORM == uECC_x86_64) && (uECC_WORD_SIZE == 8) && uECC_HAVE_GNU_ASM && \
-    (uECC_X64_ASM || uECC_X25519_X64_ASM) && (uECC_OPTIMIZATION_LEVEL >= 2)
+    (((uECC_X64_ASM || uECC_X25519_X64_ASM) && (uECC_OPTIMIZATION_LEVEL >= 2)) || \
+     uECC_USE_X64_SHA512_OPT)
 
 /* ============================================================================
    SHA-256: Hardware SHA-NI + 8-round-unrolled baseline
    ============================================================================ */
 
-#if uECC_SUPPORTS_SHA256
+#if uECC_SUPPORTS_SHA256 && (uECC_X64_ASM || uECC_X25519_X64_ASM) && (uECC_OPTIMIZATION_LEVEL >= 2)
 
 #if uECC_X64_CAN_SHA
 /* Hardware SHA-NI SHA-256 compression (3-iteration 16-round loop; < 4095-char ISO C99 literal). */
@@ -210,7 +211,9 @@ static void x64_sha256_compress(uint32_t state[8],
    SHA-512: AVX2 vectorized message schedule + 8-round-unrolled compression
    ============================================================================ */
 
-#if uECC_NEED_BUILTIN_SHA512 && (uECC_SHA_COMPACT == 0)
+#if uECC_NEED_BUILTIN_SHA512 && (uECC_SHA_COMPACT == 0) && \
+    (((uECC_X64_ASM || uECC_X25519_X64_ASM) && (uECC_OPTIMIZATION_LEVEL >= 2)) || \
+     (uECC_USE_X64_SHA512_OPT && uECC_X64_CAN_AVX2_BMI2))
 
 #define X64_R64(x, n) (((x) >> (n)) | ((x) << (64u - (n))))
 #define X64_SHA512_STEP(A, B, C, D, E, F, G, H, WK) do { \
@@ -223,7 +226,90 @@ static void x64_sha256_compress(uint32_t state[8],
     (H) = _t1 + _s0 + _mj; \
 } while (0)
 
-#if uECC_X64_CAN_AVX2 && (uECC_OPTIMIZATION_LEVEL >= 5)
+#if uECC_USE_X64_SHA512_OPT && uECC_X64_CAN_AVX2_BMI2
+/* X64-7: Interleaved AVX2+BMI2 (rorx) SHA-512 compression:
+   - Rolling 16-word message schedule in YMM4..YMM7 overlapped with BMI2 scalar rounds
+     and carry-over Maj(a,b,c) = ((a^b)&(b^c))^b.
+   - Uses only an 8-word (64 B) ping-pong WK buffer (+ 16 B pointer slot) on stack,
+     eliminating the 640-byte WK[80] stack array (-560 B stack).
+   - Strictly constant-time; wipes secret YMM0..9 and stack WK buffer + vzeroupper.
+   - Local GAS .macro/.purgem keeps the asm template under ISO C99's 4095-char limit. */
+uECC_MAYBE_UNUSED uECC_NOINLINE uECC_X64_TARGET_AVX2_BMI2
+static void x64_sha512_compress_avx2_bmi2(uint64_t state[8],
+                                          const uint8_t block[128],
+                                          const uint64_t k_tbl[80]) {
+    static const uint8_t bswap64_mask[32] __attribute__((aligned(32))) = {
+         7,  6,  5,  4,  3,  2,  1,  0,  15, 14, 13, 12, 11, 10,  9,  8,
+        23, 22, 21, 20, 19, 18, 17, 16,  31, 30, 29, 28, 27, 26, 25, 24
+    };
+    struct {
+        uint64_t buf[8];
+        uint64_t *st;
+        const uint64_t *kend;
+    } wk __attribute__((aligned(32)));
+    const uint64_t *kp = k_tbl;
+    const uint8_t *bp = block;
+    const uint8_t *sp = bswap64_mask;
+    wk.st = state;
+    wk.kend = k_tbl + 64u;
+
+    __asm__ volatile (
+        ".macro _s5a e,f,g,h,o,t\nadd \\o(%%rdi),\\h\nrorx $14,\\e,%%rax\n.endm\n"
+        ".macro _s5b e,f,g,t\nrorx $18,\\e,%%rbx\nmov \\f,\\t\nxor \\g,\\t\nxor %%rax,%%rbx\nand \\e,\\t\n.endm\n"
+        ".macro _s5c d,e,g,h,t\nrorx $41,\\e,%%rax\nxor \\g,\\t\nxor %%rax,%%rbx\nadd \\t,\\h\nadd %%rbx,\\h\nadd \\h,\\d\n.endm\n"
+        ".macro _s5d a,b,y,t\nrorx $28,\\a,%%rax\nrorx $34,\\a,%%rbx\nmov \\a,\\t\nxor \\b,\\t\nxor %%rax,%%rbx\nand \\t,\\y\n.endm\n"
+        ".macro _s5e a,b,h,y\nrorx $39,\\a,%%rax\nxor \\b,\\y\nxor %%rax,%%rbx\nadd \\y,\\h\nadd %%rbx,\\h\n.endm\n"
+        ".macro _s5x n\nvpsrlq \\n,%%xmm0,%%xmm3\nvpxor %%xmm3,%%xmm2,%%xmm2\n.endm\n"
+        ".macro _s5y n\nvpsrlq \\n,%%ymm0,%%ymm3\nvpxor %%ymm3,%%ymm2,%%ymm2\n.endm\n"
+        ".macro _s5t a,b,c,d,e,f,g,h,o,y,t\n_s5a \\e,\\f,\\g,\\h,\\o,\\t\n_s5b \\e,\\f,\\g,\\t\n_s5c \\d,\\e,\\g,\\h,\\t\n_s5d \\a,\\b,\\y,\\t\n_s5e \\a,\\b,\\h,\\y\n.endm\n"
+        ".macro _s5q a,b,c,d,e,f,g,h,o\n_s5t \\a,\\b,\\c,\\d,\\e,\\f,\\g,\\h,\\o,%%rdx,%%rcx\n_s5t \\h,\\a,\\b,\\c,\\d,\\e,\\f,\\g,\\o+8,%%rcx,%%rdx\n_s5t \\g,\\h,\\a,\\b,\\c,\\d,\\e,\\f,\\o+16,%%rdx,%%rcx\n_s5t \\f,\\g,\\h,\\a,\\b,\\c,\\d,\\e,\\o+24,%%rcx,%%rdx\n.endm\n"
+        ".macro _s5i a,b,c,d,e,f,g,h,cb,nb,nk,w0,x0,w1,w2,w3\n"
+        "_s5a \\e,\\f,\\g,\\h,\\cb+0,%%rcx\nvpaddq \\nk(%%rsi),\\w1,%%ymm0\nvmovdqa %%ymm0,\\nb(%%rdi)\n"
+        "_s5b \\e,\\f,\\g,%%rcx\nvperm2i128 $33,\\w1,\\w0,%%ymm0\nvpalignr $8,\\w0,%%ymm0,%%ymm0\n"
+        "_s5c \\d,\\e,\\g,\\h,%%rcx\nvperm2i128 $33,\\w3,\\w2,%%ymm1\nvpalignr $8,\\w2,%%ymm1,%%ymm1\n"
+        "_s5d \\a,\\b,%%rdx,%%rcx\nvpsrlq $1,%%ymm0,%%ymm2\nvpsllq $63,%%ymm0,%%ymm3\n_s5e \\a,\\b,\\h,%%rdx\n"
+        "_s5a \\d,\\e,\\f,\\g,\\cb+8,%%rdx\nvpxor %%ymm3,%%ymm2,%%ymm2\n_s5y $8\n"
+        "_s5b \\d,\\e,\\f,%%rdx\nvpsllq $56,%%ymm0,%%ymm3\nvpxor %%ymm3,%%ymm2,%%ymm2\n"
+        "_s5c \\c,\\d,\\f,\\g,%%rdx\n_s5y $7\n"
+        "_s5d \\h,\\a,%%rcx,%%rdx\nvpaddq %%ymm1,\\w0,\\w0\n_s5e \\h,\\a,\\g,%%rcx\n"
+        "_s5a \\c,\\d,\\e,\\f,\\cb+16,%%rcx\nvpaddq %%ymm2,\\w0,\\w0\nvextracti128 $1,\\w3,%%xmm0\n"
+        "_s5b \\c,\\d,\\e,%%rcx\nvpsrlq $19,%%xmm0,%%xmm2\nvpsllq $45,%%xmm0,%%xmm3\n"
+        "_s5c \\b,\\c,\\e,\\f,%%rcx\nvpxor %%xmm3,%%xmm2,%%xmm2\n_s5x $61\n"
+        "_s5d \\g,\\h,%%rdx,%%rcx\nvpsllq $3,%%xmm0,%%xmm3\nvpxor %%xmm3,%%xmm2,%%xmm2\n_s5e \\g,\\h,\\f,%%rdx\n"
+        "_s5a \\b,\\c,\\d,\\e,\\cb+24,%%rdx\n_s5x $6\nvextracti128 $1,\\w0,%%xmm1\n"
+        "_s5b \\b,\\c,\\d,%%rdx\nvpaddq %%xmm2,\\x0,%%xmm0\nvpsrlq $19,%%xmm0,%%xmm2\nvpsllq $45,%%xmm0,%%xmm3\n"
+        "_s5c \\a,\\b,\\d,\\e,%%rdx\nvpxor %%xmm3,%%xmm2,%%xmm2\n_s5x $61\nvpsllq $3,%%xmm0,%%xmm3\nvpxor %%xmm3,%%xmm2,%%xmm2\n"
+        "_s5d \\f,\\g,%%rcx,%%rdx\n_s5x $6\nvpaddq %%xmm2,%%xmm1,%%xmm1\nvinserti128 $1,%%xmm1,%%ymm0,\\w0\n_s5e \\f,\\g,\\e,%%rcx\n.endm\n"
+        "vmovdqa (%%rcx),%%ymm0\n"
+        "vmovdqu 0(%%rax),%%ymm4\nvmovdqu 32(%%rax),%%ymm5\nvmovdqu 64(%%rax),%%ymm6\nvmovdqu 96(%%rax),%%ymm7\n"
+        "vpshufb %%ymm0,%%ymm4,%%ymm4\nvpshufb %%ymm0,%%ymm5,%%ymm5\nvpshufb %%ymm0,%%ymm6,%%ymm6\nvpshufb %%ymm0,%%ymm7,%%ymm7\n"
+        "vpaddq 0(%%rsi),%%ymm4,%%ymm0\nvmovdqa %%ymm0,0(%%rdi)\nmov 64(%%rdi),%%rax\n"
+        "mov 0(%%rax),%%r8\nmov 8(%%rax),%%r9\nmov 16(%%rax),%%r10\nmov 24(%%rax),%%r11\n"
+        "mov 32(%%rax),%%r12\nmov 40(%%rax),%%r13\nmov 48(%%rax),%%r14\nmov 56(%%rax),%%r15\n"
+        "mov %%r9,%%rdx\nxor %%r10,%%rdx\n.p2align 4\n1:\n"
+        "_s5i %%r8,%%r9,%%r10,%%r11,%%r12,%%r13,%%r14,%%r15,0,32,32,%%ymm4,%%xmm4,%%ymm5,%%ymm6,%%ymm7\n"
+        "_s5i %%r12,%%r13,%%r14,%%r15,%%r8,%%r9,%%r10,%%r11,32,0,64,%%ymm5,%%xmm5,%%ymm6,%%ymm7,%%ymm4\n"
+        "vmovdqa %%ymm4,%%ymm8\nvmovdqa %%ymm5,%%ymm9\nvmovdqa %%ymm6,%%ymm4\n"
+        "vmovdqa %%ymm7,%%ymm5\nvmovdqa %%ymm8,%%ymm6\nvmovdqa %%ymm9,%%ymm7\n"
+        "add $64,%%rsi\ncmp 72(%%rdi),%%rsi\njb 1b\n"
+        "vpaddq 32(%%rsi),%%ymm5,%%ymm0\nvmovdqa %%ymm0,32(%%rdi)\n"
+        "vpaddq 64(%%rsi),%%ymm6,%%ymm8\nvpaddq 96(%%rsi),%%ymm7,%%ymm9\nxor %%esi,%%esi\n.p2align 4\n2:\n"
+        "_s5q %%r8,%%r9,%%r10,%%r11,%%r12,%%r13,%%r14,%%r15,0\nvmovdqa %%ymm8,0(%%rdi)\n"
+        "_s5q %%r12,%%r13,%%r14,%%r15,%%r8,%%r9,%%r10,%%r11,32\nvmovdqa %%ymm9,32(%%rdi)\n"
+        "xor $1,%%esi\njnz 2b\nmov 64(%%rdi),%%rax\n"
+        "add %%r8,0(%%rax)\nadd %%r9,8(%%rax)\nadd %%r10,16(%%rax)\nadd %%r11,24(%%rax)\n"
+        "add %%r12,32(%%rax)\nadd %%r13,40(%%rax)\nadd %%r14,48(%%rax)\nadd %%r15,56(%%rax)\n"
+        ".irp z,0,1,2,3,4,5,6,7,8,9\nvpxor %%ymm\\z,%%ymm\\z,%%ymm\\z\n.endr\n"
+        "vmovdqa %%ymm0,0(%%rdi)\nvmovdqa %%ymm0,32(%%rdi)\nvzeroupper\n"
+        ".purgem _s5i\n.purgem _s5q\n.purgem _s5t\n.purgem _s5y\n.purgem _s5x\n.purgem _s5e\n.purgem _s5d\n.purgem _s5c\n.purgem _s5b\n.purgem _s5a\n"
+        : "+&S"(kp), "+&a"(bp), "+&c"(sp)
+        : "D"(&wk)
+        : "rbx", "rdx", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15",
+          "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9",
+          "cc", "memory"
+    );
+}
+#elif uECC_X64_CAN_AVX2 && (uECC_OPTIMIZATION_LEVEL >= 5)
 typedef uint64_t x64_sha512_v4 __attribute__((vector_size(32), aligned(32)));
 
 /* Advance 4 words of SHA-512 schedule in YMM registers and store W0 + K to wkp. */
@@ -345,7 +431,9 @@ static void x64_sha512_compress_avx2(uint64_t state[8],
 }
 #endif /* uECC_X64_CAN_AVX2 && (uECC_OPTIMIZATION_LEVEL >= 5) */
 
-#if !uECC_X64_STATIC_AVX2 || (uECC_OPTIMIZATION_LEVEL < 5)
+#if (uECC_USE_X64_SHA512_OPT && uECC_X64_CAN_AVX2_BMI2 && !uECC_X64_STATIC_AVX2_BMI2) || \
+    (!(uECC_USE_X64_SHA512_OPT && uECC_X64_CAN_AVX2_BMI2) && \
+     (!uECC_X64_STATIC_AVX2 || (uECC_OPTIMIZATION_LEVEL < 5)))
 static uint64_t x64_sha512_sched(uint64_t W[16], unsigned idx) {
     uint64_t w15 = W[(idx + 1u) & 15u];
     uint64_t w2  = W[(idx + 14u) & 15u];
@@ -408,7 +496,17 @@ uECC_MAYBE_UNUSED
 static void x64_sha512_compress(uint64_t state[8],
                                 const uint8_t block[128],
                                 const uint64_t k_tbl[80]) {
-#if uECC_X64_CAN_AVX2 && (uECC_OPTIMIZATION_LEVEL >= 5)
+#if uECC_USE_X64_SHA512_OPT && uECC_X64_CAN_AVX2_BMI2
+#if uECC_X64_STATIC_AVX2_BMI2
+    x64_sha512_compress_avx2_bmi2(state, block, k_tbl);
+#else
+    if (uECC_X64_HAS_AVX2_BMI2()) {
+        x64_sha512_compress_avx2_bmi2(state, block, k_tbl);
+        return;
+    }
+    x64_sha512_compress_base(state, block, k_tbl);
+#endif
+#elif uECC_X64_CAN_AVX2 && (uECC_OPTIMIZATION_LEVEL >= 5)
 #if uECC_X64_STATIC_AVX2
     x64_sha512_compress_avx2(state, block, k_tbl);
 #else

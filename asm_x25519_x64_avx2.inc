@@ -467,6 +467,48 @@ uECC_INLINE void x64_avx2_10_to_fe(uint64_t out[4], const uint64_t in[10]) {
    ============================================================================ */
 
 #if uECC_SUPPORTS_x25519
+#if uECC_USE_X64_FRONTIER_OPT
+/* Pure Montgomery doubling on lanes (0, 1) of AVX2 10x25.5 vector: 1 sq4 + 1 mul4. */
+uECC_MAYBE_UNUSED uECC_NOINLINE uECC_X64_TARGET_AVX2
+static void x64_avx2_x25519_dbl(x64_avx2_u64x4 dst[10], const x64_avx2_u64x4 src[10]) {
+    const x64_avx2_u64x4 p2_0 = { X64_AVX2_2P0, X64_AVX2_2P0, X64_AVX2_2P0, X64_AVX2_2P0 };
+    const x64_avx2_u64x4 p2_e = { X64_AVX2_2PE, X64_AVX2_2PE, X64_AVX2_2PE, X64_AVX2_2PE };
+    const x64_avx2_u64x4 p2_o = { X64_AVX2_2PO, X64_AVX2_2PO, X64_AVX2_2PO, X64_AVX2_2PO };
+    x64_avx2_u64x4 ab[10], sq[10], e[10], f[10], op1[10], op2[10];
+#define _AD_AB(k_) do { \
+        x64_avx2_u64x4 p2 = X64_AVX2_2P_VEC(k_); \
+        x64_avx2_u64x4 sw = X64_AVX2_SHUFD(0x4E, src[k_]); \
+        x64_avx2_u64x4 sm = src[k_] + sw; \
+        x64_avx2_u64x4 df = sw + p2 - src[k_]; \
+        ab[k_] = X64_AVX2_BLEND(0x2, sm, df); \
+    } while (0)
+    X64_AVX2_STEP10(_AD_AB);
+#undef _AD_AB
+    x64_avx2_carry_weak(ab);
+    x64_avx2_sq4(sq, ab);
+#define _AD_E(k_) do { \
+        x64_avx2_u64x4 p2 = X64_AVX2_2P_VEC(k_); \
+        x64_avx2_u64x4 sw = X64_AVX2_SHUFD(0x4E, sq[k_]); \
+        e[k_] = sq[k_] + p2 - sw; \
+    } while (0)
+    X64_AVX2_STEP10(_AD_E);
+#undef _AD_E
+    x64_avx2_carry_weak(e);
+    x64_avx2_mul121665_add(f, sq, e);
+#define _AD_OP(k_) do { \
+        x64_avx2_u64x4 sw_sq = X64_AVX2_SHUFD(0x4E, sq[k_]); \
+        x64_avx2_u64x4 sw_e  = X64_AVX2_SHUFD(0x4E, e[k_]); \
+        x64_avx2_u64x4 sw_f  = X64_AVX2_SHUFD(0x4E, f[k_]); \
+        op1[k_] = X64_AVX2_BLEND(0x2, sq[k_], sw_e); \
+        op2[k_] = X64_AVX2_BLEND(0x2, sw_sq, sw_f); \
+    } while (0)
+    X64_AVX2_STEP10(_AD_OP);
+#undef _AD_OP
+    x64_avx2_mul4(dst, op1, op2);
+    X64_WIPE(ab); X64_WIPE(sq); X64_WIPE(e); X64_WIPE(f); X64_WIPE(op1); X64_WIPE(op2);
+}
+#endif /* uECC_USE_X64_FRONTIER_OPT */
+
 uECC_MAYBE_UNUSED uECC_NOINLINE uECC_X64_TARGET_AVX2
 static void x64_x25519_ladder_avx2(uint64_t x2_out[4],
                                    uint64_t z2_out[4],
@@ -488,6 +530,23 @@ static void x64_x25519_ladder_avx2(uint64_t x2_out[4],
     x64_avx2_fe_to_10(x3_10, x3_init);
     x64_avx2_fe_to_10(z3_10, z3_init);
 
+#if uECC_USE_X64_FRONTIER_OPT
+    /* RFC 7748 clamped scalar (bit 254 = 1, bits 2,1,0 = 0):
+       Bit 254 -> R1 = 2*P in lanes (0,1), R0 = P in lanes (2,3), swap = 1. */
+    for (i = 0; i < 10; ++i) {
+        x64_avx2_u64x4 vp = { x3_10[i], z3_10[i], x3_10[i], z3_10[i] };
+        x64_avx2_u64x4 vx = { x1_10[i], x1_10[i], x1_10[i], x1_10[i] };
+        op1[i] = vp;
+        X1[i] = vx;
+    }
+    x64_avx2_x25519_dbl(op2, op1);
+    for (i = 0; i < 10; ++i) {
+        S[i] = X64_AVX2_BLEND(0xC, op2[i], op1[i]);
+    }
+    swap = 1u;
+
+    for (t = 253; t >= 3; --t) {
+#else
     /* Pack S = (x2=z3, z2=0, x3=x1*z3, z3=z3) and broadcast X1 = (x1, x1, x1, x1). */
     for (i = 0; i < 10; ++i) {
         x64_avx2_u64x4 vs = { z3_10[i], 0ull, x3_10[i], z3_10[i] };
@@ -497,6 +556,7 @@ static void x64_x25519_ladder_avx2(uint64_t x2_out[4],
     }
 
     for (t = 254; t >= 0; --t) {
+#endif
         uint64_t kt = (uint64_t)(((unsigned)k[t >> 3] >> (unsigned)(t & 7)) & 1u);
 
         swap ^= kt;
@@ -562,6 +622,12 @@ static void x64_x25519_ladder_avx2(uint64_t x2_out[4],
     }
 
     x64_avx2_cswap_pairs(S, swap);
+#if uECC_USE_X64_FRONTIER_OPT
+    /* Final 3 bits (bits 2, 1, 0 == 0): 3 pure Montgomery doublings on (x2, z2). */
+    x64_avx2_x25519_dbl(S, S);
+    x64_avx2_x25519_dbl(S, S);
+    x64_avx2_x25519_dbl(S, S);
+#endif
 
     {
         uint64_t lanes[4] __attribute__((aligned(32)));

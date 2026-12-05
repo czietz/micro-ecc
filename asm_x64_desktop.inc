@@ -31,6 +31,51 @@ static void x64_dtbl_sel_64b_zmm(uint64_t *ox,
                                  const uint64_t *tbl,
                                  uint32_t count,
                                  uint32_t idx) {
+#if uECC_USE_X64_FRONTIER_OPT
+    uint64_t target = (uint64_t)idx;
+    uint64_t one = 1ull, two = 2ull;
+    const uint64_t *p = tbl;
+    uint32_t pairs = count >> 1;
+    __asm__ volatile (
+        "vpxorq        %%zmm0, %%zmm0, %%zmm0\n\t"
+        "vpbroadcastq  %[tgt], %%zmm2\n\t"
+        "vpxorq        %%zmm3, %%zmm3, %%zmm3\n\t"
+        "vpbroadcastq  %[one], %%zmm4\n\t"
+        "vpbroadcastq  %[two], %%zmm5\n\t"
+        "testl         %[pairs], %[pairs]\n\t"
+        "jz            2f\n\t"
+        ".p2align 4\n\t"
+        "1:\n\t"
+        "vmovdqa64     0(%[p]), %%zmm1\n\t"
+        "vmovdqa64     64(%[p]), %%zmm6\n\t"
+        "vpcmpeqq      %%zmm2, %%zmm3, %%k1\n\t"
+        "vpaddq        %%zmm4, %%zmm3, %%zmm7\n\t"
+        "vpcmpeqq      %%zmm2, %%zmm7, %%k2\n\t"
+        "vpaddq        %%zmm5, %%zmm3, %%zmm3\n\t"
+        "vmovdqa64     %%zmm1, %%zmm0%{%%k1%}\n\t"
+        "vmovdqa64     %%zmm6, %%zmm0%{%%k2%}\n\t"
+        "addq          $128, %[p]\n\t"
+        "decl          %[pairs]\n\t"
+        "jnz           1b\n\t"
+        "2:\n\t"
+        "testl         $1, %[cnt]\n\t"
+        "jz            3f\n\t"
+        "vmovdqa64     0(%[p]), %%zmm1\n\t"
+        "vpcmpeqq      %%zmm2, %%zmm3, %%k1\n\t"
+        "vmovdqa64     %%zmm1, %%zmm0%{%%k1%}\n\t"
+        "3:\n\t"
+        "vmovdqu       %%ymm0, 0(%[ox])\n\t"
+        "vextracti64x4 $1, %%zmm0, 0(%[oy])\n\t"
+        "vpxorq        %%zmm0, %%zmm0, %%zmm0\n\t"
+        "vpxorq        %%zmm1, %%zmm1, %%zmm1\n\t"
+        "vpxorq        %%zmm6, %%zmm6, %%zmm6\n\t"
+        : [p] "+&r"(p), [pairs] "+&r"(pairs)
+        : [tgt] "r"(target), [one] "r"(one), [two] "r"(two), [cnt] "r"(count),
+          [ox] "r"(ox), [oy] "r"(oy)
+        : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7",
+          "k1", "k2", "cc", "memory"
+    );
+#else
     uint64_t out[8] __attribute__((aligned(64)));
     uint64_t target = (uint64_t)idx;
     uint64_t one = 1ull;
@@ -56,6 +101,7 @@ static void x64_dtbl_sel_64b_zmm(uint64_t *ox,
     );
     ox[0] = out[0]; ox[1] = out[1]; ox[2] = out[2]; ox[3] = out[3];
     oy[0] = out[4]; oy[1] = out[5]; oy[2] = out[6]; oy[3] = out[7];
+#endif
 }
 #endif /* uECC_X64_CAN_IFMA */
 
@@ -160,6 +206,81 @@ static void x64_dtbl_sel_96b_zmm(uint64_t *ox,
                                  const uint64_t *tbl,
                                  uint32_t count,
                                  uint32_t idx) {
+#if uECC_USE_X64_FRONTIER_OPT
+    /* Zero-vextracti64x4 pair ZMM scanner: 3 aligned loads + 1 vpcmpeqq per 2 entries,
+       single post-loop even/odd extract, direct store to ox/oy (zero stack bounce). */
+    uint64_t pair_tgt = (uint64_t)(idx >> 1);
+    uint64_t one = 1ull;
+    uint32_t is_o = idx & 1u;
+    uint32_t k_odd;
+    uint64_t last_idx = (uint64_t)(count - 1u);
+    uint64_t full_tgt = (uint64_t)idx;
+    const uint64_t *p = tbl;
+    uint32_t pairs = count >> 1;
+    uECC_BARRIER_R(is_o);
+    k_odd = (0u - is_o) & 0x0Fu;
+    __asm__ volatile (
+        "vpxorq        %%zmm0, %%zmm0, %%zmm0\n\t"
+        "vpxorq        %%zmm1, %%zmm1, %%zmm1\n\t"
+        "vpxorq        %%zmm2, %%zmm2, %%zmm2\n\t"
+        "vpbroadcastq  %[ptgt], %%zmm3\n\t"
+        "vpxorq        %%zmm4, %%zmm4, %%zmm4\n\t"
+        "vpbroadcastq  %[one], %%zmm5\n\t"
+        "testl         %[pairs], %[pairs]\n\t"
+        "jz            2f\n\t"
+        ".p2align 4\n\t"
+        "1:\n\t"
+        "vmovdqa64     0(%[p]), %%zmm6\n\t"
+        "vmovdqa64     64(%[p]), %%zmm7\n\t"
+        "vmovdqa64     128(%[p]), %%zmm8\n\t"
+        "vpcmpeqq      %%zmm3, %%zmm4, %%k1\n\t"
+        "vpaddq        %%zmm5, %%zmm4, %%zmm4\n\t"
+        "vmovdqa64     %%zmm6, %%zmm0%{%%k1%}\n\t"
+        "vmovdqa64     %%zmm7, %%zmm1%{%%k1%}\n\t"
+        "vmovdqa64     %%zmm8, %%zmm2%{%%k1%}\n\t"
+        "addq          $192, %[p]\n\t"
+        "decl          %[pairs]\n\t"
+        "jnz           1b\n\t"
+        "2:\n\t"
+        "kmovw         %[kodd], %%k1\n\t"
+        "vextracti64x4 $1, %%zmm0, %%ymm4\n\t"
+        "vextracti64x4 $1, %%zmm1, %%ymm5\n\t"
+        "vextracti64x4 $1, %%zmm2, %%ymm6\n\t"
+        "vmovdqa64     %%ymm5, %%ymm0%{%%k1%}\n\t"
+        "vmovdqa64     %%ymm2, %%ymm4%{%%k1%}\n\t"
+        "vmovdqa64     %%ymm6, %%ymm1%{%%k1%}\n\t"
+        "testl         $1, %[cnt]\n\t"
+        "jz            3f\n\t"
+        "vmovdqa       0(%[p]), %%ymm6\n\t"
+        "vmovdqa       32(%[p]), %%ymm7\n\t"
+        "vmovdqa       64(%[p]), %%ymm8\n\t"
+        "vpbroadcastq  %[ftgt], %%ymm3\n\t"
+        "vpbroadcastq  %[lidx], %%ymm5\n\t"
+        "vpcmpeqq      %%ymm3, %%ymm5, %%k1\n\t"
+        "vmovdqa64     %%ymm6, %%ymm0%{%%k1%}\n\t"
+        "vmovdqa64     %%ymm7, %%ymm4%{%%k1%}\n\t"
+        "vmovdqa64     %%ymm8, %%ymm1%{%%k1%}\n\t"
+        "3:\n\t"
+        "vmovdqu       %%ymm0, 0(%[ox])\n\t"
+        "vmovdqu       %%xmm4, 32(%[ox])\n\t"
+        "vextracti128  $1, %%ymm4, 0(%[oy])\n\t"
+        "vmovdqu       %%ymm1, 16(%[oy])\n\t"
+        "vpxorq        %%zmm0, %%zmm0, %%zmm0\n\t"
+        "vpxorq        %%zmm1, %%zmm1, %%zmm1\n\t"
+        "vpxorq        %%zmm2, %%zmm2, %%zmm2\n\t"
+        "vpxorq        %%zmm4, %%zmm4, %%zmm4\n\t"
+        "vpxorq        %%zmm5, %%zmm5, %%zmm5\n\t"
+        "vpxorq        %%zmm6, %%zmm6, %%zmm6\n\t"
+        "vpxorq        %%zmm7, %%zmm7, %%zmm7\n\t"
+        "vpxorq        %%zmm8, %%zmm8, %%zmm8\n\t"
+        : [p] "+&r"(p), [pairs] "+&r"(pairs)
+        : [ptgt] "r"(pair_tgt), [one] "r"(one), [kodd] "r"(k_odd),
+          [cnt] "r"(count), [ftgt] "m"(full_tgt), [lidx] "m"(last_idx),
+          [ox] "r"(ox), [oy] "r"(oy)
+        : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5",
+          "zmm6", "zmm7", "zmm8", "k1", "cc", "memory"
+    );
+#else
     uint64_t out[12] __attribute__((aligned(32)));
     uint64_t target = (uint64_t)idx;
     uint64_t one = 1ull;
@@ -220,6 +341,7 @@ static void x64_dtbl_sel_96b_zmm(uint64_t *ox,
     ox[3] = out[3]; ox[4] = out[4]; ox[5] = out[5];
     oy[0] = out[6]; oy[1] = out[7]; oy[2] = out[8];
     oy[3] = out[9]; oy[4] = out[10]; oy[5] = out[11];
+#endif
 }
 #endif /* uECC_X64_CAN_IFMA */
 

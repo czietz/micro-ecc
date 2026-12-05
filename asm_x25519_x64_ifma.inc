@@ -270,6 +270,106 @@ uECC_INLINE void x64_ifma_51_to_fe(uint64_t out[4], const uint64_t in[5]) {
    ============================================================================ */
 
 #if uECC_SUPPORTS_x25519
+#if uECC_USE_X64_FRONTIER_OPT
+#define X64_IFMA_SHUFD(imm_, src_) __extension__ ({ \
+    x64_u64x4 _sd_in = (src_), _sd_out; \
+    __asm__ ("vpshufd $" #imm_ ", %[ss], %[sd]" : [sd] "=v"(_sd_out) : [ss] "v"(_sd_in)); \
+    _sd_out; \
+})
+
+/* Fused out = base + 121665 * a with single parallel carry pass (limbs < 2^51 + 57 < 2^52). */
+uECC_X64_TARGET_IFMA
+uECC_INLINE void x64_ifma_mul121665_add(x64_u64x4 out[5],
+                                        const x64_u64x4 base[5],
+                                        const x64_u64x4 a[5]) {
+    const x64_u64x4 z = { 0, 0, 0, 0 };
+    const x64_u64x4 k = { 121665ull, 121665ull, 121665ull, 121665ull };
+    x64_u64x4 lo0 = x64_ifma_madd52lo(base[0], a[0], k), hi0 = x64_ifma_madd52hi(z, a[0], k);
+    x64_u64x4 lo1 = x64_ifma_madd52lo(base[1], a[1], k), hi1 = x64_ifma_madd52hi(z, a[1], k);
+    x64_u64x4 lo2 = x64_ifma_madd52lo(base[2], a[2], k), hi2 = x64_ifma_madd52hi(z, a[2], k);
+    x64_u64x4 lo3 = x64_ifma_madd52lo(base[3], a[3], k), hi3 = x64_ifma_madd52hi(z, a[3], k);
+    x64_u64x4 lo4 = x64_ifma_madd52lo(base[4], a[4], k), hi4 = x64_ifma_madd52hi(z, a[4], k);
+    out[0] = lo0 + x64_ifma_mul19(hi4 << 1);
+    out[1] = lo1 + (hi0 << 1);
+    out[2] = lo2 + (hi1 << 1);
+    out[3] = lo3 + (hi2 << 1);
+    out[4] = lo4 + (hi3 << 1);
+    x64_ifma_carry_par(out);
+}
+
+/* Pure Montgomery doubling on lanes (0, 1) of S: (x, z) -> 2*(x, z), 1 sq4 + 1 mul4. */
+uECC_MAYBE_UNUSED uECC_NOINLINE uECC_X64_TARGET_IFMA
+static void x64_ifma_x25519_dbl(x64_u64x4 dst[5], const x64_u64x4 src[5]) {
+    const x64_u64x4 p2_0 = { X64_IFMA_2P0, X64_IFMA_2P0, X64_IFMA_2P0, X64_IFMA_2P0 };
+    const x64_u64x4 p2_1 = { X64_IFMA_2P1, X64_IFMA_2P1, X64_IFMA_2P1, X64_IFMA_2P1 };
+    x64_u64x4 ab[5], sq[5], e[5], f[5], op1[5], op2[5];
+#define _D_AB(k_) do { \
+        x64_u64x4 p2 = ((k_) == 0) ? p2_0 : p2_1; \
+        x64_u64x4 sw = X64_IFMA_SHUFD(0x4E, src[k_]); \
+        x64_u64x4 sm = src[k_] + sw; \
+        x64_u64x4 df = sw + p2 - src[k_]; \
+        ab[k_] = X64_IFMA_BLEND(0x2, sm, df); \
+    } while (0)
+    X64_IFMA_STEP5(_D_AB);
+#undef _D_AB
+    x64_ifma_carry_par(ab);
+    x64_ifma_sq4(sq, ab);
+#define _D_E(k_) do { \
+        x64_u64x4 p2 = ((k_) == 0) ? p2_0 : p2_1; \
+        x64_u64x4 sw = X64_IFMA_SHUFD(0x4E, sq[k_]); \
+        e[k_] = sq[k_] + p2 - sw; \
+    } while (0)
+    X64_IFMA_STEP5(_D_E);
+#undef _D_E
+    x64_ifma_carry_par(e);
+    x64_ifma_mul121665_add(f, sq, e);
+#define _D_OP(k_) do { \
+        x64_u64x4 sw_sq = X64_IFMA_SHUFD(0x4E, sq[k_]); \
+        x64_u64x4 sw_e  = X64_IFMA_SHUFD(0x4E, e[k_]); \
+        x64_u64x4 sw_f  = X64_IFMA_SHUFD(0x4E, f[k_]); \
+        op1[k_] = X64_IFMA_BLEND(0x2, sq[k_], sw_e); \
+        op2[k_] = X64_IFMA_BLEND(0x2, sw_sq, sw_f); \
+    } while (0)
+    X64_IFMA_STEP5(_D_OP);
+#undef _D_OP
+    x64_ifma_mul4(dst, op1, op2);
+    X64_WIPE(ab); X64_WIPE(sq); X64_WIPE(e); X64_WIPE(f); X64_WIPE(op1); X64_WIPE(op2);
+}
+
+uECC_X64_TARGET_IFMA
+uECC_INLINE void x64_ifma_wipe_ymm_and_vzeroupper(void) {
+#if uECC_CONSTANT_TIME
+    __asm__ volatile (
+        "vpxorq %%ymm0,  %%ymm0,  %%ymm0\n\t" "vpxorq %%ymm1,  %%ymm1,  %%ymm1\n\t"
+        "vpxorq %%ymm2,  %%ymm2,  %%ymm2\n\t" "vpxorq %%ymm3,  %%ymm3,  %%ymm3\n\t"
+        "vpxorq %%ymm4,  %%ymm4,  %%ymm4\n\t" "vpxorq %%ymm5,  %%ymm5,  %%ymm5\n\t"
+        "vpxorq %%ymm6,  %%ymm6,  %%ymm6\n\t" "vpxorq %%ymm7,  %%ymm7,  %%ymm7\n\t"
+        "vpxorq %%ymm8,  %%ymm8,  %%ymm8\n\t" "vpxorq %%ymm9,  %%ymm9,  %%ymm9\n\t"
+        "vpxorq %%ymm10, %%ymm10, %%ymm10\n\t" "vpxorq %%ymm11, %%ymm11, %%ymm11\n\t"
+        "vpxorq %%ymm12, %%ymm12, %%ymm12\n\t" "vpxorq %%ymm13, %%ymm13, %%ymm13\n\t"
+        "vpxorq %%ymm14, %%ymm14, %%ymm14\n\t" "vpxorq %%ymm15, %%ymm15, %%ymm15\n\t"
+        "vpxorq %%ymm16, %%ymm16, %%ymm16\n\t" "vpxorq %%ymm17, %%ymm17, %%ymm17\n\t"
+        "vpxorq %%ymm18, %%ymm18, %%ymm18\n\t" "vpxorq %%ymm19, %%ymm19, %%ymm19\n\t"
+        "vpxorq %%ymm20, %%ymm20, %%ymm20\n\t" "vpxorq %%ymm21, %%ymm21, %%ymm21\n\t"
+        "vpxorq %%ymm22, %%ymm22, %%ymm22\n\t" "vpxorq %%ymm23, %%ymm23, %%ymm23\n\t"
+        "vpxorq %%ymm24, %%ymm24, %%ymm24\n\t" "vpxorq %%ymm25, %%ymm25, %%ymm25\n\t"
+        "vpxorq %%ymm26, %%ymm26, %%ymm26\n\t" "vpxorq %%ymm27, %%ymm27, %%ymm27\n\t"
+        "vpxorq %%ymm28, %%ymm28, %%ymm28\n\t" "vpxorq %%ymm29, %%ymm29, %%ymm29\n\t"
+        "vpxorq %%ymm30, %%ymm30, %%ymm30\n\t" "vpxorq %%ymm31, %%ymm31, %%ymm31\n\t"
+        "vzeroupper"
+        : :
+        : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7",
+          "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15",
+          "ymm16", "ymm17", "ymm18", "ymm19", "ymm20", "ymm21", "ymm22", "ymm23",
+          "ymm24", "ymm25", "ymm26", "ymm27", "ymm28", "ymm29", "ymm30", "ymm31",
+          "memory"
+    );
+#else
+    __asm__ volatile ("vzeroupper" : : : "memory");
+#endif
+}
+#endif /* uECC_USE_X64_FRONTIER_OPT */
+
 uECC_MAYBE_UNUSED uECC_X64_TARGET_IFMA
 static void x64_x25519_ladder_ifma(uint64_t x2_out[4],
                                    uint64_t z2_out[4],
@@ -299,6 +399,111 @@ static void x64_x25519_ladder_ifma(uint64_t x2_out[4],
         }
     }
 
+#if uECC_USE_X64_FRONTIER_OPT
+    /* RFC 7748 clamped scalar (bit 254 = 1, bits 2,1,0 = 0):
+       Bit 254 -> R1 = 2*P in lanes (0,1), R0 = P in lanes (2,3), swap = 1. */
+    {
+        x64_u64x4 p_vec[5], d_vec[5];
+        for (i = 0; i < 5; ++i) {
+            p_vec[i] = (x64_u64x4){ x3_51[i], z3_51[i], x3_51[i], z3_51[i] };
+            X1[i] = (x64_u64x4){ x1_51[i], x1_51[i], x1_51[i], x1_51[i] };
+        }
+        x64_ifma_x25519_dbl(d_vec, p_vec);
+        for (i = 0; i < 5; ++i) {
+            S[i] = X64_IFMA_BLEND(0xC, d_vec[i], p_vec[i]);
+        }
+        swap = 1u;
+    }
+
+    for (t = 253; t >= 3; --t) {
+        uint64_t kt = (uint64_t)(((unsigned)k[t >> 3] >> (unsigned)(t & 7)) & 1u);
+        x64_u64x4 op1[5], op2[5], m1[5], ste[5], st2[5];
+
+        swap ^= kt;
+        x64_ifma_cswap_pairs(S, swap);
+        swap = kt;
+
+        /* op1 = abcd = (A=x2+z2, B=x2-z2, C=x3+z3, D=x3-z3) via 1-cycle vpshufd */
+#define _L_ABCD(k_) do { \
+            x64_u64x4 p2 = ((k_) == 0) ? p2_0 : p2_1; \
+            x64_u64x4 sw = X64_IFMA_SHUFD(0x4E, S[k_]); \
+            x64_u64x4 sm = S[k_] + sw; \
+            x64_u64x4 df = sw + p2 - S[k_]; \
+            op1[k_] = X64_IFMA_BLEND(0xA, sm, df); \
+        } while (0)
+        X64_IFMA_STEP5(_L_ABCD);
+#undef _L_ABCD
+        x64_ifma_carry_par(op1);
+
+        /* Mul 1: (D*A, C*B, A*A, B*B) = (DA, CB, AA, BB) */
+#define _L_M1(k_) do { \
+            x64_u64x4 ab = op1[k_]; \
+            op1[k_] = X64_IFMA_PERM(0x4B, ab); \
+            op2[k_] = X64_IFMA_PERM(0x44, ab); \
+        } while (0)
+        X64_IFMA_STEP5(_L_M1);
+#undef _L_M1
+        x64_ifma_mul4(m1, op1, op2);
+
+        /* ste = (DA+CB, DA-CB, AA-BB, AA-BB) = (S, T, E, E) via 1-cycle vpshufd */
+#define _L_STE(k_) do { \
+            x64_u64x4 p2 = ((k_) == 0) ? p2_0 : p2_1; \
+            x64_u64x4 sw = X64_IFMA_SHUFD(0x4E, m1[k_]); \
+            x64_u64x4 sm = m1[k_] + sw; \
+            x64_u64x4 df = m1[k_] + p2 - sw; \
+            ste[k_] = X64_IFMA_BLEND(0xE, sm, X64_IFMA_SHUFD(0x44, df)); \
+        } while (0)
+        X64_IFMA_STEP5(_L_STE);
+#undef _L_STE
+        x64_ifma_carry_par(ste);
+
+        /* Sqr: st2 = (S^2=x3', T^2=T2, *, *) and fused op2 = m1 + 121665*ste (lane 2 = F) */
+        x64_ifma_sq4(st2, ste);
+        x64_ifma_mul121665_add(op2, m1, ste);
+
+        /* Mul 2 in natural lanes (zero vpermq!):
+           op1 = (S, T^2, AA, E), op2 = (x1, x1, BB, F) -> S = (*, z3', x2', z2') */
+#define _L_M2(k_) do { \
+            x64_u64x4 o1a = X64_IFMA_BLEND(0x2, ste[k_], st2[k_]); \
+            x64_u64x4 bf  = X64_IFMA_SHUFD(0x4E, X64_IFMA_BLEND(0x8, op2[k_], m1[k_])); \
+            op1[k_] = X64_IFMA_BLEND(0x4, o1a, m1[k_]); \
+            op2[k_] = X64_IFMA_BLEND(0xC, X1[k_], bf); \
+        } while (0)
+        X64_IFMA_STEP5(_L_M2);
+#undef _L_M2
+        x64_ifma_mul4(S, op1, op2);
+
+        /* Pack S_next = (x2', z2', x3'=S^2, z3') via blend(0x1, S, st2) + vpermq $0x4E */
+#define _L_PACK(k_) do { \
+            S[k_] = X64_IFMA_PERM(0x4E, X64_IFMA_BLEND(0x1, S[k_], st2[k_])); \
+        } while (0)
+        X64_IFMA_STEP5(_L_PACK);
+#undef _L_PACK
+    }
+
+    x64_ifma_cswap_pairs(S, swap);
+
+    /* Final 3 bits (bits 2, 1, 0 == 0): 3 pure Montgomery doublings on (x2, z2). */
+    x64_ifma_x25519_dbl(S, S);
+    x64_ifma_x25519_dbl(S, S);
+    x64_ifma_x25519_dbl(S, S);
+
+    {
+        uint64_t x2_51[5], z2_51[5];
+        for (i = 0; i < 5; ++i) {
+            x2_51[i] = S[i][0];
+            z2_51[i] = S[i][1];
+        }
+        x64_ifma_51_to_fe(x2_out, x2_51);
+        x64_ifma_51_to_fe(z2_out, z2_51);
+        X64_WIPE(x2_51);
+        X64_WIPE(z2_51);
+    }
+    X64_WIPE(x1_51); X64_WIPE(x3_51); X64_WIPE(z3_51);
+    X64_WIPE(S); X64_WIPE(X1);
+    x64_ifma_wipe_ymm_and_vzeroupper();
+#undef X64_IFMA_SHUFD
+#else
     /* Pack S = (x2=z3, z2=0, x3=x1*z3, z3=z3) and broadcast X1 = (x1, x1, x1, x1). */
     for (i = 0; i < 5; ++i) {
         S[i] = (x64_u64x4){ z3_51[i], 0ull, x3_51[i], z3_51[i] };
@@ -391,6 +596,7 @@ static void x64_x25519_ladder_ifma(uint64_t x2_out[4],
         x64_ifma_51_to_fe(x2_out, x2_51);
         x64_ifma_51_to_fe(z2_out, z2_51);
     }
+#endif /* uECC_USE_X64_FRONTIER_OPT */
 }
 #endif /* uECC_SUPPORTS_x25519 */
 

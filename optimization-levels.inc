@@ -1639,6 +1639,35 @@
      (uECC_SUPPORTS_secp384r1 || uECC_SUPPORTS_brainpoolP384r1 || \
       uECC_SUPPORTS_secp256r1 || uECC_SUPPORTS_brainpoolP256r1))
 
+/* uECC_X64_FRONTIER_OPT - Enables x86-64 frontier optimizations: vectorized desktop
+   4x64->5x51/10x25.5 Niels conversion & ZMM CT scanners (X64-8), ADX+BMI2 Pornin CT
+   SafeGCD62 modular inversion (X64-6), and X25519 CLAMP_TAIL specialized ladder
+   iterations (X64-9). Default: 0 (opt-in until Pareto sweep). Clean no-op at L0 and
+   on non-x86-64 targets. */
+#ifndef uECC_X64_FRONTIER_OPT
+    #define uECC_X64_FRONTIER_OPT 0
+#endif
+#if (uECC_X64_FRONTIER_OPT < 0) || (uECC_X64_FRONTIER_OPT > 1)
+    #error "uECC_X64_FRONTIER_OPT must be 0 or 1"
+#endif
+#define uECC_USE_X64_FRONTIER_OPT \
+    (uECC_X64_FRONTIER_OPT && (uECC_PLATFORM == uECC_x86_64) && (uECC_WORD_SIZE == 8) && \
+     uECC_HAVE_GNU_ASM && (uECC_OPTIMIZATION_LEVEL >= 1))
+
+/* uECC_X64_SHA512_OPT - Enables interleaved AVX2+BMI2 SHA-512 compression on x86-64
+   (rolling 4xYMM message schedule overlapped with BMI2 rorx scalar rounds, eliminating
+   the 640-byte W[80]/WK[80] stack array). Default: 0 (opt-in until Pareto sweep).
+   Clean no-op at L0, on non-x86-64 targets, or when built-in SHA-512 is disabled. */
+#ifndef uECC_X64_SHA512_OPT
+    #define uECC_X64_SHA512_OPT 0
+#endif
+#if (uECC_X64_SHA512_OPT < 0) || (uECC_X64_SHA512_OPT > 1)
+    #error "uECC_X64_SHA512_OPT must be 0 or 1"
+#endif
+#define uECC_USE_X64_SHA512_OPT \
+    (uECC_X64_SHA512_OPT && (uECC_PLATFORM == uECC_x86_64) && (uECC_WORD_SIZE == 8) && \
+     uECC_HAVE_GNU_ASM && (uECC_OPTIMIZATION_LEVEL >= 1) && uECC_NEED_BUILTIN_SHA512)
+
 /* uECC_X64_RUNTIME_DISPATCH - Enables one-time CPUID/XGETBV dispatch on x86-64 (GCC >= 6
    or Clang) so portable binaries automatically select BMI2+ADX, AVX2, AVX-512 IFMA, and
    SHA-NI kernels at runtime. Default: L2+ when x86-64 GNU assembly is enabled. */
@@ -1646,7 +1675,8 @@
     #if (uECC_PLATFORM == uECC_x86_64) && (uECC_WORD_SIZE == 8) && uECC_HAVE_GNU_ASM && \
         (uECC_OPTIMIZATION_LEVEL >= 2) && \
         (uECC_X64_ASM || uECC_X25519_X64_ASM || uECC_X25519_X64_AVX2 || uECC_USE_X64_P256_POINT_ASM || \
-         uECC_USE_X64_P384_MONT || uECC_USE_X64_MONT6_BASE || uECC_USE_X64_IFMA_WEIER) && \
+         uECC_USE_X64_P384_MONT || uECC_USE_X64_MONT6_BASE || uECC_USE_X64_IFMA_WEIER || \
+         uECC_USE_X64_FRONTIER_OPT || uECC_USE_X64_SHA512_OPT) && \
         (defined(__clang__) || (defined(__GNUC__) && (__GNUC__ >= 6)))
         #define uECC_X64_RUNTIME_DISPATCH 1
     #else

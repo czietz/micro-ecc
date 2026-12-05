@@ -802,6 +802,38 @@ uECC_NOINLINE static void uECC_sha512_builtin_update(uECC_sha512_builtin_ctx *ct
                                                 const uint8_t *data,
                                                 size_t len) {
     ctx->total_bytes += (uint64_t)len;
+#if uECC_USE_X64_SHA512_OPT
+    {
+        unsigned b = ctx->buflen & 127u;
+        if (b != 0u) {
+            unsigned need = 128u - b;
+            if (len < (size_t)need) {
+                while (len > 0u) {
+                    ctx->buf[b++] = *data++;
+                    --len;
+                }
+                ctx->buflen = b;
+                return;
+            }
+            while (b < 128u) {
+                ctx->buf[b++] = *data++;
+            }
+            len -= (size_t)need;
+            sha512_compress(ctx->state, ctx->buf);
+            b = 0u;
+        }
+        while (len >= 128u) {
+            sha512_compress(ctx->state, data);
+            data += 128u;
+            len -= 128u;
+        }
+        while (len > 0u) {
+            ctx->buf[b++] = *data++;
+            --len;
+        }
+        ctx->buflen = b;
+    }
+#else
     while (len > 0) {
         ctx->buf[ctx->buflen++] = *data++;
         --len;
@@ -810,22 +842,41 @@ uECC_NOINLINE static void uECC_sha512_builtin_update(uECC_sha512_builtin_ctx *ct
             ctx->buflen = 0;
         }
     }
+#endif
 }
 
 uECC_NOINLINE static void uECC_sha512_builtin_final(uECC_sha512_builtin_ctx *ctx, uint8_t out[64]) {
     uint8_t len_be[16];
+#if !uECC_USE_X64_SHA512_OPT
     uint8_t pad = 0x80u;
+#endif
     unsigned i;
 
     sha512_store_be64(len_be, ctx->total_bytes >> 61);
     sha512_store_be64(len_be + 8u, ctx->total_bytes << 3);
 
+#if uECC_USE_X64_SHA512_OPT
+    {
+        unsigned b = ctx->buflen & 127u;
+        ctx->buf[b++] = 0x80u;
+        if (b > 112u) {
+            while (b < 128u) { ctx->buf[b++] = 0u; uECC_LOOP_BARRIER(b); }
+            sha512_compress(ctx->state, ctx->buf);
+            b = 0u;
+        }
+        while (b < 112u) { ctx->buf[b++] = 0u; uECC_LOOP_BARRIER(b); }
+        for (i = 0; i < 16u; ++i) { ctx->buf[112u + i] = len_be[i]; }
+        sha512_compress(ctx->state, ctx->buf);
+        ctx->buflen = 0u;
+    }
+#else
     uECC_sha512_builtin_update(ctx, &pad, 1u);
     pad = 0;
     while (ctx->buflen != 112u) {
         uECC_sha512_builtin_update(ctx, &pad, 1u);
     }
     uECC_sha512_builtin_update(ctx, len_be, 16u);
+#endif
 
     for (i = 0; i < 8u; ++i) {
         sha512_store_be64(out + i * 8u, ctx->state[i]);

@@ -593,7 +593,7 @@ static const void *uECC_comb_subtable(const void *base,
 #if (uECC_PLATFORM == uECC_x86_64) && uECC_HAVE_GNU_ASM && (uECC_WORD_SIZE == 8) && \
     (uECC_X64_ASM || uECC_X25519_X64_ASM || uECC_X25519_X64_AVX2 || uECC_X64_SAFEGCD62 || \
      uECC_USE_X64_P256_POINT_ASM || uECC_USE_X64_P384_MONT || uECC_USE_X64_MONT6_BASE || \
-     uECC_USE_X64_IFMA_WEIER)
+     uECC_USE_X64_IFMA_WEIER || uECC_USE_X64_FRONTIER_OPT || uECC_USE_X64_SHA512_OPT)
     #include "asm_x64_cpuid.inc"
 #endif
 
@@ -11134,7 +11134,8 @@ static int uECC_sign_with_hc(const uint8_t *private_key,
 #endif /* uECC_HAS_ECDSA && (uECC_SUPPORTS_SHA256 || uECC_SUPPORTS_SHA512) */
 
 #if (uECC_PLATFORM == uECC_x86_64) && uECC_HAVE_GNU_ASM && (uECC_WORD_SIZE == 8) && \
-    (uECC_X64_ASM || uECC_X25519_X64_ASM) && (uECC_OPTIMIZATION_LEVEL >= 2) && \
+    (((uECC_X64_ASM || uECC_X25519_X64_ASM) && (uECC_OPTIMIZATION_LEVEL >= 2)) || \
+     uECC_USE_X64_SHA512_OPT) && \
     (uECC_SUPPORTS_SHA256 || uECC_NEED_BUILTIN_SHA512)
 #include "asm_x64_sha.inc"
 #elif (uECC_PLATFORM == uECC_arm64) && uECC_HAVE_GNU_ASM && uECC_ARM64_SHA_ASM && \
