@@ -26,7 +26,8 @@
 #define X64_P384_OP_FROM_MONT       5ull
 #define X64_P384_OP_TO_MONT_Q       6ull
 #define uECC_X64_P384_USE_DBLU \
-    (uECC_USE_COZ_DBLU && (uECC_MULT_WINDOW || (uECC_HAS_ECDSA && (uECC_VERIFY_METHOD == 3))))
+    (uECC_USE_COZ_DBLU && (uECC_MULT_WINDOW || (uECC_HAS_ECDSA && (uECC_VERIFY_METHOD == 3)) || \
+     uECC_USE_VERIFY_RECOVERABLE_HALFSIZE))
 #if uECC_X64_P384_USE_DBLU
 #define X64_P384_OP_DBLU            7ull
 #endif

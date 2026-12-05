@@ -193,23 +193,28 @@ static int check_curve_wrappers(const char *name, uECC_Curve curve) {
                 return 0;
             }
             if (!uECC_recover_public_key_sha256(msg, sizeof(msg) - 1u, sig2, recid, rec_pub, curve) ||
-                memcmp(rec_pub, pub, pub_sz) != 0) {
-                printf("FAIL %s: uECC_recover_public_key_sha256\n", name);
+                memcmp(rec_pub, pub, pub_sz) != 0 ||
+                !uECC_verify_recoverable_sha256(pub, msg, sizeof(msg) - 1u, sig2, recid, curve) ||
+                uECC_verify_recoverable_sha256(pub, msg, sizeof(msg) - 1u, sig2, (uint8_t)(recid ^ 1u), curve)) {
+                printf("FAIL %s: uECC_recover/verify_recoverable_sha256\n", name);
                 return 0;
             }
-            if (uECC_recover_public_key_sha256(msg, sizeof(msg) - 1u, sig2, 4u, rec_pub, curve)) {
-                printf("FAIL %s: uECC_recover_public_key_sha256 accepted recid=4\n", name);
+            if (uECC_recover_public_key_sha256(msg, sizeof(msg) - 1u, sig2, 4u, rec_pub, curve) ||
+                uECC_verify_recoverable_sha256(pub, msg, sizeof(msg) - 1u, sig2, 4u, curve)) {
+                printf("FAIL %s: sha256 recovery accepted recid=4\n", name);
                 return 0;
             }
-            if (uECC_recover_public_key_sha256(msg_tampered, sizeof(msg_tampered) - 1u, sig2, recid, rec_pub, curve) &&
-                memcmp(rec_pub, pub, pub_sz) == 0) {
-                printf("FAIL %s: uECC_recover_public_key_sha256 matched pub on tampered msg\n", name);
+            if ((uECC_recover_public_key_sha256(msg_tampered, sizeof(msg_tampered) - 1u, sig2, recid, rec_pub, curve) &&
+                 memcmp(rec_pub, pub, pub_sz) == 0) ||
+                uECC_verify_recoverable_sha256(pub, msg_tampered, sizeof(msg_tampered) - 1u, sig2, recid, curve)) {
+                printf("FAIL %s: sha256 recovery accepted tampered msg\n", name);
                 return 0;
             }
             if (!uECC_sign_recoverable_sha256(priv, (const uint8_t *)0, 0u, sig2, &recid, curve) ||
                 !uECC_recover_public_key_sha256((const uint8_t *)0, 0u, sig2, recid, rec_pub, curve) ||
-                memcmp(rec_pub, pub, pub_sz) != 0) {
-                printf("FAIL %s: uECC_sign/recover_sha256 empty msg\n", name);
+                memcmp(rec_pub, pub, pub_sz) != 0 ||
+                !uECC_verify_recoverable_sha256(pub, (const uint8_t *)0, 0u, sig2, recid, curve)) {
+                printf("FAIL %s: uECC_sign/recover/verify_sha256 empty msg\n", name);
                 return 0;
             }
         }
@@ -268,23 +273,28 @@ static int check_curve_wrappers(const char *name, uECC_Curve curve) {
                 return 0;
             }
             if (!uECC_recover_public_key_sha512(msg, sizeof(msg) - 1u, sig2, recid, rec_pub, curve) ||
-                memcmp(rec_pub, pub, pub_sz) != 0) {
-                printf("FAIL %s: uECC_recover_public_key_sha512\n", name);
+                memcmp(rec_pub, pub, pub_sz) != 0 ||
+                !uECC_verify_recoverable_sha512(pub, msg, sizeof(msg) - 1u, sig2, recid, curve) ||
+                uECC_verify_recoverable_sha512(pub, msg, sizeof(msg) - 1u, sig2, (uint8_t)(recid ^ 1u), curve)) {
+                printf("FAIL %s: uECC_recover/verify_recoverable_sha512\n", name);
                 return 0;
             }
-            if (uECC_recover_public_key_sha512(msg, sizeof(msg) - 1u, sig2, 4u, rec_pub, curve)) {
-                printf("FAIL %s: uECC_recover_public_key_sha512 accepted recid=4\n", name);
+            if (uECC_recover_public_key_sha512(msg, sizeof(msg) - 1u, sig2, 4u, rec_pub, curve) ||
+                uECC_verify_recoverable_sha512(pub, msg, sizeof(msg) - 1u, sig2, 4u, curve)) {
+                printf("FAIL %s: sha512 recovery accepted recid=4\n", name);
                 return 0;
             }
-            if (uECC_recover_public_key_sha512(msg_tampered, sizeof(msg_tampered) - 1u, sig2, recid, rec_pub, curve) &&
-                memcmp(rec_pub, pub, pub_sz) == 0) {
-                printf("FAIL %s: uECC_recover_public_key_sha512 matched pub on tampered msg\n", name);
+            if ((uECC_recover_public_key_sha512(msg_tampered, sizeof(msg_tampered) - 1u, sig2, recid, rec_pub, curve) &&
+                 memcmp(rec_pub, pub, pub_sz) == 0) ||
+                uECC_verify_recoverable_sha512(pub, msg_tampered, sizeof(msg_tampered) - 1u, sig2, recid, curve)) {
+                printf("FAIL %s: sha512 recovery accepted tampered msg\n", name);
                 return 0;
             }
             if (!uECC_sign_recoverable_sha512(priv, (const uint8_t *)0, 0u, sig2, &recid, curve) ||
                 !uECC_recover_public_key_sha512((const uint8_t *)0, 0u, sig2, recid, rec_pub, curve) ||
-                memcmp(rec_pub, pub, pub_sz) != 0) {
-                printf("FAIL %s: uECC_sign/recover_sha512 empty msg\n", name);
+                memcmp(rec_pub, pub, pub_sz) != 0 ||
+                !uECC_verify_recoverable_sha512(pub, (const uint8_t *)0, 0u, sig2, recid, curve)) {
+                printf("FAIL %s: uECC_sign/recover/verify_sha512 empty msg\n", name);
                 return 0;
             }
         }

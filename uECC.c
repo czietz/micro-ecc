@@ -791,7 +791,8 @@ static const void *uECC_comb_subtable(const void *base,
 /* Share word-oriented wMOF scanner between Weierstrass verify and Ed25519 verify on
    confirmed little-endian targets (strict-aliasing-safe, alignment-safe, zero memcpy calls). */
 #if defined(__BYTE_ORDER__) && (__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__) && \
-    uECC_HAS_WEIERSTRASS && uECC_HAS_ECDSA && (uECC_VERIFY_METHOD == 3) && uECC_SUPPORTS_ed25519
+    uECC_HAS_WEIERSTRASS && uECC_HAS_ECDSA && \
+    ((uECC_VERIFY_METHOD == 3) || uECC_USE_VERIFY_RECOVERABLE_HALFSIZE) && uECC_SUPPORTS_ed25519
     #define uECC_USE_SHARED_WMOF_LE 1
 #else
     #define uECC_USE_SHARED_WMOF_LE 0
@@ -3055,7 +3056,8 @@ static void apply_z(uECC_word_t * X1,
 #endif /* uECC_NEED_JACOBIAN_DBL || (uECC_USE_COZ_DBLU && !uECC_HAMBURG_COZ) */
 
 #if uECC_USE_COZ_DBLU && (!uECC_HAMBURG_COZ || uECC_MULT_WINDOW || \
-    (uECC_SUPPORTS_ECDSA && ((uECC_VERIFY_METHOD == 2) || (uECC_VERIFY_METHOD == 3))))
+    (uECC_SUPPORTS_ECDSA && ((uECC_VERIFY_METHOD == 2) || (uECC_VERIFY_METHOD == 3))) || \
+    uECC_USE_VERIFY_RECOVERABLE_HALFSIZE)
 #define uECC_DBLU_NEED_INITIAL_Z \
     ((!uECC_MULT_WINDOW && !uECC_HAMBURG_COZ) || (uECC_MULT_WINDOW && !uECC_PUB_INV_DISTINCT))
 
@@ -6493,6 +6495,33 @@ static int x64_ifma_mult_G_desktop(uECC_word_t *result,
 #define uECC_WEIER_VERIFY_NEED_COMB \
     ((uECC_VERIFY_METHOD == 2) || !uECC_X64_DTBL_ALL_CURVES)
 #endif
+#if uECC_USE_VERIFY_RECOVERABLE_HALFSIZE
+#define uECC_HALF_DTBL_ALL_CURVES \
+    (asm_ecc_mult_G_desktop && \
+     (!uECC_SUPPORTS_secp256r1 || uECC_USE_P256_MONT) && \
+     (!uECC_SUPPORTS_BRAINPOOL || uECC_USE_BRAINPOOL_MONT))
+#define uECC_HALF_NEED_COMB (!uECC_HALF_DTBL_ALL_CURVES)
+#define uECC_HALF_NEED_GENERIC \
+    (uECC_SUPPORTS_secp160r1 || uECC_SUPPORTS_secp192r1 || uECC_SUPPORTS_secp224r1 || \
+     uECC_SUPPORTS_secp256k1 || uECC_SUPPORTS_brainpoolP256r1 || uECC_SUPPORTS_brainpoolP384r1 || \
+     (uECC_SUPPORTS_secp256r1 && !uECC_USE_X64_P256_POINT_ASM) || \
+     (uECC_SUPPORTS_secp384r1 && !uECC_USE_X64_P384_MONT))
+#if (uECC_PLATFORM == uECC_pic18) && uECC_SUPPORTS_384
+    #define uECC_HALF_Q_WINDOW 3
+#else
+    #define uECC_HALF_Q_WINDOW 4
+#endif
+#else
+#define uECC_HALF_DTBL_ALL_CURVES 0
+#define uECC_HALF_NEED_COMB 0
+#define uECC_HALF_NEED_GENERIC 0
+#define uECC_HALF_Q_WINDOW 0
+#endif
+#if uECC_WEIER_VERIFY_COMB_REUSE
+    #define uECC_NEED_VERIFY_COMB_DIGIT (uECC_WEIER_VERIFY_NEED_COMB || uECC_HALF_NEED_COMB)
+#else
+    #define uECC_NEED_VERIFY_COMB_DIGIT uECC_HALF_NEED_COMB
+#endif
 
 #if uECC_FIXED_BASE_COMB
 static int EccPoint_mult_G(uECC_word_t *result,
@@ -8721,8 +8750,7 @@ static void EccPoint_double_mult_jsf(uECC_word_t *rx,
 }
 #endif /* (uECC_VERIFY_METHOD == 1) && uECC_NEED_NON_GLV_VERIFY */
 
-#if uECC_WEIER_VERIFY_COMB_REUSE
-#if uECC_WEIER_VERIFY_NEED_COMB
+#if uECC_NEED_VERIFY_COMB_DIGIT
 /* Public comb column digit for odd scalar k (length nnw words, implicit top bit 1 at
    uECC_COMB_TEETH * d, 0 past nnw). Returns comb index (0..uECC_COMB_PTS-1) in low bits
    and sign bit (0x80 if negative, i.e. b0 == 0) in bit 7. */
@@ -8754,8 +8782,9 @@ static uint8_t verify_comb_digit(const uECC_word_t *k,
     }
     return (uint8_t)((bits >> 1) | 0x80u);
 }
-#endif /* uECC_WEIER_VERIFY_NEED_COMB */
+#endif /* uECC_NEED_VERIFY_COMB_DIGIT */
 
+#if uECC_WEIER_VERIFY_COMB_REUSE
 #if asm_ecc_mult_G_desktop && (uECC_VERIFY_METHOD == 3) && uECC_NEED_NON_GLV_VERIFY
 /* Returns window 0 of x64_dtbl_<curve> ({1, 3, ..., 127} * G, matching verify_G at wG<=8),
    or NULL if curve has no desktop table (e.g. secp256r1 with uECC_P256_MONTGOMERY=0). */
@@ -8826,7 +8855,9 @@ static bitcount_t wnaf4_encode(uint8_t *naf, const uECC_word_t *k, bitcount_t ma
 static uint8_t nibble_get(const uint8_t *buf, bitcount_t i) {
     return (i & 1) ? (uint8_t)(buf[i >> 1] >> 4) : (uint8_t)(buf[i >> 1] & 0x0F);
 }
+#endif /* uECC_VERIFY_METHOD == 2 */
 
+#if (uECC_VERIFY_METHOD == 2) || (uECC_HALF_NEED_GENERIC && (uECC_HALF_Q_WINDOW == 4))
 /* Precompute Co-Z odd multiples {3P, 5P, 7P} into tab[0..2] (each 2*nw words).
    Stores cumulative Z product in z_out and per-step deltas in dz[0..2]. */
 static void precomp_odd3_coz(uECC_word_t *tab,
@@ -8879,7 +8910,9 @@ static void finish_odd3_affine(uECC_word_t *tab,
         }
     }
 }
+#endif /* (uECC_VERIFY_METHOD == 2) || (uECC_HALF_NEED_GENERIC && (uECC_HALF_Q_WINDOW == 4)) */
 
+#if (uECC_VERIFY_METHOD == 2)
 #if uECC_WEIER_VERIFY_COMB_REUSE
 /* Precompute affine {3Q, 5Q, 7Q} only; u1*G reuses curve->comb_G directly. */
 uECC_NOINLINE
@@ -9083,9 +9116,7 @@ static int EccPoint_double_mult_wnaf4(uECC_word_t *rx,
 #endif /* uECC_WEIER_VERIFY_COMB_REUSE */
 #endif /* uECC_VERIFY_METHOD == 2 */
 
-#if (uECC_VERIFY_METHOD == 3)
-#define uECC_VERIFY_Q_EXTRA ((1 << (uECC_VERIFY_Q_WINDOW - 2)) - 1) /* 1, 3 or 7 */
-
+#if (uECC_VERIFY_METHOD == 3) || uECC_HALF_NEED_GENERIC
 /* Complete affine-to-Jacobian mixed addition R += T for public verification points, where
    T = (tx, ty) is an affine point in RAM (clobbered). Handles R == O (z == 0), R == T
    (doubling), and R == -T (cancellation to O). */
@@ -9192,7 +9223,9 @@ static void verify_add_affine_ram(uECC_word_t *rx,
     }
 }
 #endif
+#endif /* (uECC_VERIFY_METHOD == 3) || uECC_HALF_NEED_GENERIC */
 
+#if (uECC_VERIFY_METHOD == 3) || uECC_USE_VERIFY_RECOVERABLE_HALFSIZE
 #if uECC_USE_SHARED_WMOF_LE
 static int8_t wmof_next(const uECC_word_t *k, bitcount_t *pos, uint8_t w, wordcount_t nwords) {
     return wmof_next_le((const uint8_t *)k, pos, w, nwords);
@@ -9296,6 +9329,10 @@ static void verify_cond_neg(uECC_word_t *y, int neg, uECC_Curve curve) {
         uECC_vli_sub(y, curve->p, y, uECC_CURVE_NUM_WORDS(curve));
     }
 }
+#endif /* (uECC_VERIFY_METHOD == 3) || uECC_USE_VERIFY_RECOVERABLE_HALFSIZE */
+
+#if (uECC_VERIFY_METHOD == 3)
+#define uECC_VERIFY_Q_EXTRA ((1 << (uECC_VERIFY_Q_WINDOW - 2)) - 1) /* 1, 3 or 7 */
 
 /* Co-Z chain for the Q table: tab[i] = (2i + 3) * Q in Jacobian coordinates, where tab[i] has
    Z = z_i = z_(i-1) * dz_i. Outputs z = z_last and dz[i - 1] = dz_i for i >= 1. */
@@ -11282,6 +11319,46 @@ int uECC_verify(const uint8_t *public_key,
 }
 
 #if uECC_SUPPORT_RECOVER_PUBKEY
+
+/* Reconstruct affine untwisted R = (x_R, y_R) from (r, recovery_id).
+   Returns 1 if R is a valid curve point with matching y_R parity, 0 otherwise. */
+uECC_NOINLINE
+static int recover_R_point(uECC_word_t *R,
+                           const uECC_word_t *r,
+                           uint8_t recovery_id,
+                           uECC_Curve curve) {
+    uECC_word_t tmp[uECC_MAX_WORDS];
+    uECC_word_t y2[uECC_MAX_WORDS];
+    wordcount_t num_words = uECC_CURVE_NUM_WORDS(curve);
+
+    /* Reconstruct x_R = r + (recovery_id >= 2 ? n : 0) and check x_R < p. */
+    if (recovery_id & 2) {
+        if (uECC_CURVE_NUM_N_BITS(curve) > (bitcount_t)uECC_CURVE_NUM_BYTES(curve) * 8 ||
+                uECC_vli_add(R, r, curve->n, num_words)) {
+            return 0;
+        }
+    } else {
+        uECC_vli_set(R, r, num_words);
+    }
+    if (uECC_vli_cmp_unsafe(curve->p, R, num_words) != 1) {
+        return 0;
+    }
+
+    /* Compute y_R = sqrt(x_R^3 + a*x_R + b) mod p and verify quadratic residuosity. */
+    CURVE_X_SIDE(tmp, R, curve);
+    uECC_vli_set(R + num_words, tmp, num_words);
+    curve_mod_sqrt(R + num_words, curve);
+    vli_field_square(y2, R + num_words, curve);
+    vli_field_to_mont(y2, curve);
+    if (!uECC_vli_equal(y2, tmp, num_words) || uECC_vli_isZero(R + num_words, num_words)) {
+        return 0;
+    }
+    if ((R[num_words] & 1) != (recovery_id & 1)) {
+        uECC_vli_sub(R + num_words, curve->p, R + num_words, num_words);
+    }
+    return 1;
+}
+
 int uECC_recover_public_key(const uint8_t *message_hash,
                             unsigned hash_size,
                             const uint8_t *signature,
@@ -11313,30 +11390,8 @@ int uECC_recover_public_key(const uint8_t *message_hash,
         return 0;
     }
 
-    /* Reconstruct x_R = r + (recovery_id >= 2 ? n : 0) and check x_R < p. */
-    if (recovery_id & 2) {
-        if (uECC_CURVE_NUM_N_BITS(curve) > (bitcount_t)uECC_CURVE_NUM_BYTES(curve) * 8 ||
-                uECC_vli_add(R, r, curve->n, num_words)) {
-            return 0;
-        }
-    } else {
-        uECC_vli_set(R, r, num_words);
-    }
-    if (uECC_vli_cmp_unsafe(curve->p, R, num_words) != 1) {
+    if (!recover_R_point(R, r, recovery_id, curve)) {
         return 0;
-    }
-
-    /* Compute y_R = sqrt(x_R^3 + a*x_R + b) mod p and verify quadratic residuosity. */
-    CURVE_X_SIDE(rx, R, curve);
-    uECC_vli_set(R + num_words, rx, num_words);
-    curve_mod_sqrt(R + num_words, curve);
-    vli_field_square(z, R + num_words, curve);
-    vli_field_to_mont(z, curve);
-    if (!uECC_vli_equal(z, rx, num_words) || uECC_vli_isZero(R + num_words, num_words)) {
-        return 0;
-    }
-    if ((R[num_words] & 1) != (recovery_id & 1)) {
-        uECC_vli_sub(R + num_words, curve->p, R + num_words, num_words);
     }
 
     /* Compute Q = (-e * r^-1 mod n) * G + (s * r^-1 mod n) * R. */
@@ -11357,6 +11412,1514 @@ int uECC_recover_public_key(const uint8_t *message_hash,
     uECC_vli_nativeToBytes(public_key, uECC_CURVE_NUM_BYTES(curve), rx);
     uECC_vli_nativeToBytes(public_key + uECC_CURVE_NUM_BYTES(curve), uECC_CURVE_NUM_BYTES(curve), ry);
     return 1;
+}
+
+#if uECC_USE_VERIFY_RECOVERABLE_HALFSIZE
+/* ---- ALGO-14: Antipa 2005 / Pornin 2020/454 Half-Size Recoverable ECDSA Verification ---- */
+
+#define uECC_WEIER_LAT_MAX_WORDS (uECC_MAX_WORDS + 1)
+
+/* Use widening-multiply fused q*2^bs steps on 32-bit targets and 16-bit HW-mult targets. */
+#define uECC_WEIER_LAT_MUL_SHL \
+    (!((uECC_WORD_SIZE == 8) && SUPPORTS_INT128) && \
+     ((uECC_WORD_SIZE == 4) || \
+      ((uECC_WORD_SIZE == 2) && \
+       ((uECC_PLATFORM != uECC_msp430) || uECC_MSP430_HWMULT))))
+
+static unsigned weier_lat_wbitlen(uECC_word_t w) {
+#if (uECC_WORD_SIZE == 8) && (defined(__GNUC__) || defined(__clang__))
+    return (unsigned)(64 - __builtin_clzll((unsigned long long)w));
+#elif (uECC_WORD_SIZE == 8)
+    unsigned b = 1u;
+    if (w >= 0x100000000ull) { w >>= 32; b += 32u; }
+    if (w >= 0x10000ull)     { w >>= 16; b += 16u; }
+    if (w >= 0x100ull)       { w >>= 8;  b += 8u;  }
+    if (w >= 0x10ull)        { w >>= 4;  b += 4u;  }
+    if (w >= 0x4ull)         { w >>= 2;  b += 2u;  }
+    if (w >= 0x2ull)         { b += 1u; }
+    return b;
+#elif (uECC_WORD_SIZE == 4) && (defined(__GNUC__) || defined(__clang__))
+    return (unsigned)(sizeof(unsigned) * 8u - (unsigned)__builtin_clz((unsigned)w));
+#elif (uECC_WORD_SIZE == 4)
+    unsigned b = 1u;
+    if (w >= 0x10000ul) { w >>= 16; b += 16u; }
+    if (w >= 0x100ul)   { w >>= 8;  b += 8u;  }
+    if (w >= 0x10ul)    { w >>= 4;  b += 4u;  }
+    if (w >= 0x4ul)     { w >>= 2;  b += 2u;  }
+    if (w >= 0x2ul)     { b += 1u; }
+    return b;
+#elif (uECC_WORD_SIZE == 2)
+    unsigned b = 1u;
+    if (w >= 0x100u) { w = (uECC_word_t)(w >> 8); b += 8u; }
+    if (w >= 0x10u)  { w = (uECC_word_t)(w >> 4); b += 4u; }
+    if (w >= 0x4u)   { w = (uECC_word_t)(w >> 2); b += 2u; }
+    if (w >= 0x2u)   { b += 1u; }
+    return b;
+#else /* uECC_WORD_SIZE == 1 */
+    unsigned b = 1u;
+    if (w >= 0x10u) { w = (uECC_word_t)(w >> 4); b += 4u; }
+    if (w >= 0x4u)  { w = (uECC_word_t)(w >> 2); b += 2u; }
+    if (w >= 0x2u)  { b += 1u; }
+    return b;
+#endif
+}
+
+#if !((uECC_WORD_SIZE == 8) && SUPPORTS_INT128)
+static unsigned weier_lat_bl32(uint32_t x) {
+    if (x == 0u) {
+        return 0u;
+    }
+#if (uECC_WORD_SIZE >= 4) && (defined(__GNUC__) || defined(__clang__))
+    return (unsigned)(sizeof(unsigned) * 8u - (unsigned)__builtin_clz((unsigned)x));
+#elif (uECC_WORD_SIZE == 4)
+    return weier_lat_wbitlen((uECC_word_t)x);
+#elif (uECC_WORD_SIZE == 2)
+    {
+        uint16_t hi = (uint16_t)(x >> 16);
+        return hi ? (16u + weier_lat_wbitlen(hi)) : weier_lat_wbitlen((uint16_t)x);
+    }
+#elif (uECC_WORD_SIZE == 1)
+    {
+        uint16_t hi = (uint16_t)(x >> 16);
+        uint8_t b3 = (uint8_t)(hi >> 8);
+        uint8_t b2 = (uint8_t)hi;
+        uint8_t b1 = (uint8_t)(x >> 8);
+        if (b3) { return 24u + weier_lat_wbitlen(b3); }
+        if (b2) { return 16u + weier_lat_wbitlen(b2); }
+        if (b1) { return 8u + weier_lat_wbitlen(b1); }
+        return weier_lat_wbitlen((uint8_t)x);
+    }
+#else
+    return weier_lat_wbitlen((uECC_word_t)x);
+#endif
+}
+#endif
+
+/* Signed bit-length upper bound in [bl(|x|), bl(|x|) + 1] (0 iff x == 0). */
+static unsigned weier_lat_sbitlen(const uECC_word_t *x, unsigned lw) {
+    uECC_word_t neg = (uECC_word_t)(x[lw - 1u] >> (uECC_WORD_BITS - 1));
+    uECC_word_t mask = (uECC_word_t)0 - neg;
+    unsigned i;
+    for (i = lw; i > 0u; --i) {
+        uECC_word_t w = (uECC_word_t)(x[i - 1u] ^ mask);
+        if (w != 0u) {
+            return (i - 1u) * (unsigned)uECC_WORD_BITS +
+                   weier_lat_wbitlen(w) + (unsigned)neg;
+        }
+    }
+    return (unsigned)neg;
+}
+
+#if !((uECC_WORD_SIZE == 8) && SUPPORTS_INT128)
+/* Exact signed arithmetic right shift (x >> sh) for sh >= max(0, bu - 14),
+   returning a value in [-8192, +16383]. */
+static int16_t weier_lat_top14(const uECC_word_t *x, unsigned sh, unsigned lw) {
+    unsigned ws = sh / (unsigned)uECC_WORD_BITS;
+    unsigned bs = sh % (unsigned)uECC_WORD_BITS;
+    uECC_word_t fill = (uECC_word_t)0 - (uECC_word_t)(x[lw - 1u] >> (uECC_WORD_BITS - 1));
+    uint16_t r;
+#if (uECC_WORD_SIZE == 8) || (uECC_WORD_SIZE == 4)
+    uECC_word_t lo = (ws < lw) ? x[ws] : fill;
+    uECC_word_t hi = (ws + 1u < lw) ? x[ws + 1u] : fill;
+    uECC_word_t w = (bs == 0u) ? lo : (uECC_word_t)((lo >> bs) | (hi << ((unsigned)uECC_WORD_BITS - bs)));
+    r = (uint16_t)w;
+#elif (uECC_WORD_SIZE == 2)
+    uint16_t lo = (ws < lw) ? x[ws] : fill;
+    uint16_t hi = (ws + 1u < lw) ? x[ws + 1u] : fill;
+    if (bs == 0u) {
+        r = lo;
+    } else {
+#if uECC_WEIER_LAT_MUL_SHL
+        uint16_t rmul = (uint16_t)(1u << (16u - bs));
+        r = (uint16_t)((uint16_t)(((uint32_t)lo * rmul) >> 16) | (uint16_t)(hi * rmul));
+#else
+        r = (uint16_t)((lo >> bs) | (uint16_t)((unsigned)hi << (16u - bs)));
+#endif
+    }
+#else /* uECC_WORD_SIZE == 1 */
+    unsigned w0 = (ws < lw) ? (unsigned)x[ws] : (unsigned)fill;
+    unsigned w1 = (ws + 1u < lw) ? (unsigned)x[ws + 1u] : (unsigned)fill;
+    unsigned w2 = (ws + 2u < lw) ? (unsigned)x[ws + 2u] : (unsigned)fill;
+    r = (bs == 0u)
+        ? (uint16_t)(w0 | (w1 << 8))
+        : (uint16_t)((w0 >> bs) | (w1 << (8u - bs)) | (w2 << (16u - bs)));
+#endif
+    return (int16_t)r;
+}
+#endif
+
+#if uECC_WEIER_LAT_MUL_SHL
+/* Two's-complement u = do_sub ? (u - mul * (v << (ws*W))) : (u + mul * (v << (ws*W))). */
+static void weier_lat_addsub_mul_shl(uECC_word_t *u,
+                                     const uECC_word_t *v,
+                                     unsigned ws,
+                                     uECC_word_t mul,
+                                     int do_sub,
+                                     unsigned lw) {
+    uECC_word_t prev = 0u;
+    uECC_word_t cb = 0u;
+    unsigned i;
+
+    if (ws >= lw) {
+        return;
+    }
+    for (i = ws; i < lw; ++i) {
+        uECC_dword_t prod = (uECC_dword_t)v[i - ws] * (uECC_dword_t)mul + (uECC_dword_t)prev;
+        uECC_word_t vw = (uECC_word_t)prod;
+        prev = (uECC_word_t)(prod >> uECC_WORD_BITS);
+        if (do_sub) {
+            uECC_word_t d1 = (uECC_word_t)(u[i] - vw);
+            uECC_word_t b1 = (uECC_word_t)(d1 > u[i]);
+            uECC_word_t d2 = (uECC_word_t)(d1 - cb);
+            cb = (uECC_word_t)(b1 | (uECC_word_t)(d2 > d1));
+            u[i] = d2;
+        } else {
+            uECC_word_t s1 = (uECC_word_t)(u[i] + vw);
+            uECC_word_t c1 = (uECC_word_t)(s1 < u[i]);
+            uECC_word_t s2 = (uECC_word_t)(s1 + cb);
+            cb = (uECC_word_t)(c1 | (uECC_word_t)(s2 < s1));
+            u[i] = s2;
+        }
+    }
+}
+#else
+/* Two's-complement u = do_sub ? (u - (v << s)) : (u + (v << s)). */
+static void weier_lat_addsub_shl(uECC_word_t *u,
+                                 const uECC_word_t *v,
+                                 unsigned s,
+                                 int do_sub,
+                                 unsigned lw) {
+    unsigned ws = s / (unsigned)uECC_WORD_BITS;
+    unsigned bs = s % (unsigned)uECC_WORD_BITS;
+    uECC_word_t prev_hi = 0u;
+    uECC_word_t cb = 0u;
+    unsigned i;
+
+    if (ws >= lw) {
+        return;
+    }
+    for (i = ws; i < lw; ++i) {
+        uECC_word_t cur = v[i - ws];
+        uECC_word_t vw;
+        if (bs == 0u) {
+            vw = cur;
+        } else {
+            vw = (uECC_word_t)((cur << bs) | prev_hi);
+            prev_hi = (uECC_word_t)(cur >> ((unsigned)uECC_WORD_BITS - bs));
+        }
+        if (do_sub) {
+            uECC_word_t d1 = (uECC_word_t)(u[i] - vw);
+            uECC_word_t b1 = (uECC_word_t)(d1 > u[i]);
+            uECC_word_t d2 = (uECC_word_t)(d1 - cb);
+            cb = (uECC_word_t)(b1 | (uECC_word_t)(d2 > d1));
+            u[i] = d2;
+        } else {
+            uECC_word_t s1 = (uECC_word_t)(u[i] + vw);
+            uECC_word_t c1 = (uECC_word_t)(s1 < u[i]);
+            uECC_word_t s2 = (uECC_word_t)(s1 + cb);
+            cb = (uECC_word_t)(c1 | (uECC_word_t)(s2 < s1));
+            u[i] = s2;
+        }
+    }
+}
+#endif
+
+static int weier_lat_abs_check(uECC_word_t *a,
+                               unsigned *bl_out,
+                               const uECC_word_t *x,
+                               unsigned lw,
+                               unsigned max_bits) {
+    uECC_word_t neg = (uECC_word_t)(x[lw - 1u] >> (uECC_WORD_BITS - 1));
+    unsigned i;
+    if (neg) {
+        uECC_word_t carry = 1u;
+        for (i = 0u; i < lw; ++i) {
+            uECC_word_t inv = (uECC_word_t)(~x[i]);
+            uECC_word_t sum = (uECC_word_t)(inv + carry);
+            carry = (uECC_word_t)(sum < inv);
+            a[i] = sum;
+        }
+    } else {
+        for (i = 0u; i < lw; ++i) {
+            a[i] = x[i];
+        }
+    }
+    for (i = lw; i > 0u; --i) {
+        uECC_word_t w = a[i - 1u];
+        if (w != 0u) {
+            *bl_out = (i - 1u) * (unsigned)uECC_WORD_BITS + weier_lat_wbitlen(w);
+            return (*bl_out <= max_bits);
+        }
+    }
+    *bl_out = 0u;
+    return 1;
+}
+
+static void weier_lat_try_cand(uECC_word_t *v0_out,
+                               uECC_word_t *v1_out,
+                               int *v1_neg_out,
+                               unsigned *best_bl,
+                               const uECC_word_t *c0,
+                               const uECC_word_t *c1,
+                               unsigned lw,
+                               wordcount_t nnw,
+                               unsigned max_bits) {
+    uECC_word_t a0[uECC_WEIER_LAT_MAX_WORDS];
+    uECC_word_t a1[uECC_WEIER_LAT_MAX_WORDS];
+    unsigned bl0, bl1, bl;
+    int neg0, neg1;
+
+    if (!weier_lat_abs_check(a0, &bl0, c0, lw, max_bits) || bl0 == 0u) {
+        return; /* Require 0 < |v0| <= 2^max_bits < n so v0 != 0 (mod n). */
+    }
+    if (!weier_lat_abs_check(a1, &bl1, c1, lw, max_bits)) {
+        return;
+    }
+    bl = (bl0 > bl1) ? bl0 : bl1;
+    if (bl < *best_bl) {
+        neg0 = (int)(c0[lw - 1u] >> (uECC_WORD_BITS - 1));
+        neg1 = (int)(c1[lw - 1u] >> (uECC_WORD_BITS - 1));
+        uECC_vli_set(v0_out, a0, nnw);
+        uECC_vli_set(v1_out, a1, nnw);
+        *v1_neg_out = (bl1 != 0u) ? (neg0 ^ neg1) : 0;
+        *best_bl = bl;
+    }
+}
+
+#if (uECC_WORD_SIZE == 8) && SUPPORTS_INT128
+static int64_t weier_lat_top64(const uint64_t *x, unsigned sh, unsigned lw) {
+    unsigned ws = sh >> 6;
+    unsigned bs = sh & 63u;
+    uint64_t fill = (uint64_t)0 - (x[lw - 1u] >> 63);
+    uint64_t lo = (ws < lw) ? x[ws] : fill;
+    uint64_t hi = (ws + 1u < lw) ? x[ws + 1u] : fill;
+    uint64_t r = (bs == 0u) ? lo : ((lo >> bs) | (hi << (64u - bs)));
+    return (int64_t)r;
+}
+
+uECC_CT_NOINLINE
+static void weier_lat_lincomb(uint64_t *out,
+                              int64_t a, const uint64_t *u,
+                              int64_t b, const uint64_t *v,
+                              unsigned lw) {
+    __int128 carry = 0;
+    unsigned i;
+    for (i = 0u; i < lw; ++i) {
+        __int128 acc = carry + (__int128)a * (__int128)u[i] +
+                               (__int128)b * (__int128)v[i];
+        out[i] = (uint64_t)acc;
+        carry = acc >> 64;
+    }
+}
+
+static unsigned weier_lat_bl64(uint64_t x) {
+    if (x == 0ull) {
+        return 0u;
+    }
+#if defined(__GNUC__) || defined(__clang__)
+    return (unsigned)(64 - __builtin_clzll((unsigned long long)x));
+#else
+    return weier_lat_wbitlen(x);
+#endif
+}
+
+/* 2D Lagrange lattice reduction mod n for 1 <= u2 < n (Pornin 2020/454, Lehmer 2x2).
+   Finds v0 > 0 and signed v1 = (-1)^(*v1_neg_out) * |v1| with v0 * u2 == v1 (mod n)
+   and max(bl(v0), bl(|v1|)) <= half_bits + 4 < num_n_bits.
+   Returns 1 on success, 0 to trigger full-size fallback. */
+uECC_CT_NOINLINE
+static int weier_lattice_reduce_n(uECC_word_t *v0_out,
+                                  uECC_word_t *v1_out,
+                                  int *v1_neg_out,
+                                  const uECC_word_t *u2,
+                                  uECC_Curve curve) {
+    uint64_t u0[uECC_WEIER_LAT_MAX_WORDS];
+    uint64_t u1[uECC_WEIER_LAT_MAX_WORDS];
+    uint64_t v0[uECC_WEIER_LAT_MAX_WORDS];
+    uint64_t v1[uECC_WEIER_LAT_MAX_WORDS];
+    uint64_t *pu0 = u0, *pu1 = u1, *pv0 = v0, *pv1 = v1;
+    unsigned nnw_u = (unsigned)BITS_TO_WORDS(uECC_CURVE_NUM_N_BITS(curve));
+    wordcount_t nnw = (wordcount_t)nnw_u;
+    unsigned lw = nnw_u + 1u;
+    unsigned half_bits = (unsigned)((uECC_CURVE_NUM_N_BITS(curve) + 1) / 2);
+    unsigned max_bits = half_bits + 4u;
+    unsigned best_bl = max_bits + 1u;
+    unsigned iter, i;
+
+    /* Initial basis of {(c0, c1) : c0 * u2 == c1 (mod n)}: u = (0, n), v = (1, u2). */
+    uECC_vli_clear(u0, (wordcount_t)lw);
+    uECC_vli_clear(u1, (wordcount_t)lw);
+    uECC_vli_set(u1, curve->n, nnw);
+    uECC_vli_clear(v0, (wordcount_t)lw);
+    v0[0] = 1ull;
+    uECC_vli_clear(v1, (wordcount_t)lw);
+    uECC_vli_set(v1, u2, nnw);
+
+    for (iter = 0u; iter < 120u; ++iter) {
+        unsigned bu0 = weier_lat_sbitlen(pu0, lw);
+        unsigned bu1 = weier_lat_sbitlen(pu1, lw);
+        unsigned bv0 = weier_lat_sbitlen(pv0, lw);
+        unsigned bv1 = weier_lat_sbitlen(pv1, lw);
+        unsigned bu = (bu0 > bu1) ? bu0 : bu1;
+        unsigned bv = (bv0 > bv1) ? bv0 : bv1;
+        unsigned sh;
+        int64_t hu0, hu1, hv0, hv1;
+        int64_t a00 = 1, a01 = 0, a10 = 0, a11 = 1;
+        int did_inner = 0;
+
+        if (bu + 1u < bv) {
+            uint64_t *tmp = pu0; pu0 = pv0; pv0 = tmp;
+            tmp = pu1; pu1 = pv1; pv1 = tmp;
+            { unsigned bt = bu; bu = bv; bv = bt; }
+        } else if (bv + 1u >= bu) {
+            unsigned mb = (bu > bv) ? bu : bv;
+            unsigned sc = (mb > 29u) ? (mb - 29u) : 0u;
+            int64_t cu0 = weier_lat_top64(pu0, sc, lw);
+            int64_t cu1 = weier_lat_top64(pu1, sc, lw);
+            int64_t cv0 = weier_lat_top64(pv0, sc, lw);
+            int64_t cv1 = weier_lat_top64(pv1, sc, lw);
+            if ((uint64_t)(cu0 * cu0 + cu1 * cu1) < (uint64_t)(cv0 * cv0 + cv1 * cv1)) {
+                uint64_t *tmp = pu0; pu0 = pv0; pv0 = tmp;
+                tmp = pu1; pu1 = pv1; pv1 = tmp;
+                { unsigned bt = bu; bu = bv; bv = bt; }
+            }
+        }
+
+        if (bv <= half_bits && !uECC_vli_isZero(pv0, (wordcount_t)lw)) {
+            break;
+        }
+
+        sh = (bu > 58u) ? (bu - 58u) : 0u;
+        hu0 = weier_lat_top64(pu0, sh, lw);
+        hu1 = weier_lat_top64(pu1, sh, lw);
+        hv0 = weier_lat_top64(pv0, sh, lw);
+        hv1 = weier_lat_top64(pv1, sh, lw);
+
+        for (;;) {
+            uint64_t au0 = (uint64_t)(hu0 < 0 ? -hu0 : hu0);
+            uint64_t au1 = (uint64_t)(hu1 < 0 ? -hu1 : hu1);
+            uint64_t av0 = (uint64_t)(hv0 < 0 ? -hv0 : hv0);
+            uint64_t av1 = (uint64_t)(hv1 < 0 ? -hv1 : hv1);
+            uint64_t mu = (au0 > au1) ? au0 : au1;
+            uint64_t mv = (av0 > av1) ? av0 : av1;
+            unsigned bhu, bhv, su, sv;
+            int64_t tu0, tu1, tv0, tv1, p, qs, na00, na01;
+            uint64_t ap, nv, q;
+            int diff;
+
+            if (mv < (1ull << 30)) {
+                break;
+            }
+            if (mu < mv) {
+                int64_t t;
+                t = hu0; hu0 = hv0; hv0 = t;
+                t = hu1; hu1 = hv1; hv1 = t;
+                t = a00; a00 = a10; a10 = t;
+                t = a01; a01 = a11; a11 = t;
+                { uint64_t mt = mu; mu = mv; mv = mt; }
+            }
+            bhu = weier_lat_bl64(mu);
+            bhv = weier_lat_bl64(mv);
+            if (bhv < 30u) {
+                break;
+            }
+            su = (bhu > 29u) ? (bhu - 29u) : 0u;
+            sv = (bhv > 29u) ? (bhv - 29u) : 0u;
+            tu0 = hu0 >> su; tu1 = hu1 >> su;
+            tv0 = hv0 >> sv; tv1 = hv1 >> sv;
+            p = tu0 * tv0 + tu1 * tv1;
+            nv = (uint64_t)(tv0 * tv0 + tv1 * tv1);
+            if (nv == 0ull || p == 0) {
+                break;
+            }
+            ap = (uint64_t)(p < 0 ? -p : p);
+            diff = (int)su - (int)sv;
+            if (diff <= 0) {
+                uint64_t denom = nv << (unsigned)(-diff);
+                if ((ap << 1) <= denom + (denom >> 4)) {
+                    break;
+                }
+                q = (ap + (denom >> 1)) / denom;
+                if (q == 0ull) { q = 1ull; }
+            } else {
+                unsigned ab = weier_lat_bl64(ap);
+                unsigned k_sh = (ab < 62u) ? (62u - ab) : 0u;
+                unsigned s;
+                if (k_sh > (unsigned)diff) { k_sh = (unsigned)diff; }
+                s = (unsigned)diff - k_sh;
+                if (s >= 28u) { break; }
+                q = ((ap << k_sh) + (nv >> 1)) / nv;
+                if (q == 0ull || (weier_lat_bl64(q) + s) > 27u) { break; }
+                q <<= s;
+            }
+            if (q > (1ull << 27) || (weier_lat_bl64(q) + bhv) > 61u) {
+                break;
+            }
+            qs = (p < 0) ? -(int64_t)q : (int64_t)q;
+            na00 = a00 - qs * a10;
+            na01 = a01 - qs * a11;
+            if ((uint64_t)(na00 < 0 ? -na00 : na00) >= (1ull << 27) ||
+                (uint64_t)(na01 < 0 ? -na01 : na01) >= (1ull << 27)) {
+                break;
+            }
+            hu0 -= qs * hv0;
+            hu1 -= qs * hv1;
+            a00 = na00;
+            a01 = na01;
+            did_inner = 1;
+        }
+
+        if (did_inner) {
+            uint64_t nu0[uECC_WEIER_LAT_MAX_WORDS], nu1[uECC_WEIER_LAT_MAX_WORDS];
+            uint64_t nv0[uECC_WEIER_LAT_MAX_WORDS], nv1[uECC_WEIER_LAT_MAX_WORDS];
+            weier_lat_lincomb(nu0, a00, pu0, a01, pv0, lw);
+            weier_lat_lincomb(nu1, a00, pu1, a01, pv1, lw);
+            weier_lat_lincomb(nv0, a10, pu0, a11, pv0, lw);
+            weier_lat_lincomb(nv1, a10, pu1, a11, pv1, lw);
+            for (i = 0u; i < lw; ++i) {
+                pu0[i] = nu0[i]; pu1[i] = nu1[i];
+                pv0[i] = nv0[i]; pv1[i] = nv1[i];
+            }
+            continue;
+        }
+
+        /* Single exact outer step. */
+        {
+            unsigned su = (bu > 29u) ? (bu - 29u) : 0u;
+            unsigned sv = (bv > 29u) ? (bv - 29u) : 0u;
+            int64_t tu0 = weier_lat_top64(pu0, su, lw);
+            int64_t tu1 = weier_lat_top64(pu1, su, lw);
+            int64_t tv0 = weier_lat_top64(pv0, sv, lw);
+            int64_t tv1 = weier_lat_top64(pv1, sv, lw);
+            int64_t p = tu0 * tv0 + tu1 * tv1;
+            uint64_t nv = (uint64_t)(tv0 * tv0 + tv1 * tv1);
+            uint64_t ap, q;
+            unsigned s;
+            int diff;
+            if (nv == 0ull || p == 0) {
+                break;
+            }
+            ap = (uint64_t)(p < 0 ? -p : p);
+            diff = (int)su - (int)sv;
+            if (diff <= 0) {
+                uint64_t denom = nv << (unsigned)(-diff);
+                if ((ap << 1) <= denom + (denom >> 4)) {
+                    break;
+                }
+                q = (ap + (denom >> 1)) / denom;
+                if (q == 0ull) { q = 1ull; }
+                s = 0u;
+            } else {
+                unsigned ab = weier_lat_bl64(ap);
+                unsigned k_sh = (ab < 62u) ? (62u - ab) : 0u;
+                uint64_t num;
+                if (k_sh > (unsigned)diff) { k_sh = (unsigned)diff; }
+                s = (unsigned)diff - k_sh;
+                num = ap << k_sh;
+                if (s == 0u) {
+                    if (num <= (nv >> 1) + (nv >> 4)) { break; }
+                    q = (num + (nv >> 1)) / nv;
+                    if (q == 0ull) { q = 1ull; }
+                } else {
+                    q = num / nv;
+                    if (q == 0ull) {
+                        --s;
+                        q = ((num << 1) + (nv >> 1)) / nv;
+                        if (q == 0ull) { q = 1ull; }
+                    }
+                }
+            }
+            if (q >= (1ull << 28)) {
+                unsigned shq = weier_lat_bl64(q) - 27u;
+                q >>= shq;
+                s += shq;
+            }
+            if (bv + s + weier_lat_bl64(q) >= lw * 64u - 4u) {
+                break;
+            }
+            {
+                uint64_t v0s[uECC_WEIER_LAT_MAX_WORDS], v1s[uECC_WEIER_LAT_MAX_WORDS];
+                uint64_t out0[uECC_WEIER_LAT_MAX_WORDS], out1[uECC_WEIER_LAT_MAX_WORDS];
+                unsigned ws = s >> 6, bs = s & 63u;
+                int64_t qs = (p > 0) ? -(int64_t)q : (int64_t)q;
+                uint64_t ph0 = 0ull, ph1 = 0ull;
+                for (i = 0u; i < lw; ++i) {
+                    if (i < ws) {
+                        v0s[i] = 0ull; v1s[i] = 0ull;
+                    } else if (bs == 0u) {
+                        v0s[i] = pv0[i - ws]; v1s[i] = pv1[i - ws];
+                    } else {
+                        uint64_t c0 = pv0[i - ws], c1 = pv1[i - ws];
+                        v0s[i] = (c0 << bs) | ph0; ph0 = c0 >> (64u - bs);
+                        v1s[i] = (c1 << bs) | ph1; ph1 = c1 >> (64u - bs);
+                    }
+                }
+                weier_lat_lincomb(out0, 1, pu0, qs, v0s, lw);
+                weier_lat_lincomb(out1, 1, pu1, qs, v1s, lw);
+                for (i = 0u; i < lw; ++i) { pu0[i] = out0[i]; pu1[i] = out1[i]; }
+            }
+        }
+    }
+
+    weier_lat_try_cand(v0_out, v1_out, v1_neg_out, &best_bl, pv0, pv1, lw, nnw, max_bits);
+    if (best_bl > half_bits) {
+        weier_lat_try_cand(v0_out, v1_out, v1_neg_out, &best_bl, pu0, pu1, lw, nnw, max_bits);
+        weier_lat_addsub_shl(pu0, pv0, 0u, 0, lw);
+        weier_lat_addsub_shl(pu1, pv1, 0u, 0, lw);
+        weier_lat_try_cand(v0_out, v1_out, v1_neg_out, &best_bl, pu0, pu1, lw, nnw, max_bits);
+        weier_lat_addsub_shl(pu0, pv0, 1u, 1, lw);
+        weier_lat_addsub_shl(pu1, pv1, 1u, 1, lw);
+        weier_lat_try_cand(v0_out, v1_out, v1_neg_out, &best_bl, pu0, pu1, lw, nnw, max_bits);
+    }
+    return (best_bl <= max_bits);
+}
+#else /* !((uECC_WORD_SIZE == 8) && SUPPORTS_INT128) */
+/* Portable 2D Lagrange lattice reduction mod n for 1 <= u2 < n (Pornin 2020/454).
+   Outlined so its stack frame is reclaimed before MSM (fits PIC18 256 B RAM banks). */
+uECC_CT_NOINLINE
+static int weier_lattice_reduce_n(uECC_word_t *v0_out,
+                                  uECC_word_t *v1_out,
+                                  int *v1_neg_out,
+                                  const uECC_word_t *u2,
+                                  uECC_Curve curve) {
+    uECC_word_t u0[uECC_WEIER_LAT_MAX_WORDS];
+    uECC_word_t u1[uECC_WEIER_LAT_MAX_WORDS];
+    uECC_word_t v0[uECC_WEIER_LAT_MAX_WORDS];
+    uECC_word_t v1[uECC_WEIER_LAT_MAX_WORDS];
+    uECC_word_t *pu0 = u0, *pu1 = u1, *pv0 = v0, *pv1 = v1;
+    unsigned nnw_u = (unsigned)BITS_TO_WORDS(uECC_CURVE_NUM_N_BITS(curve));
+    wordcount_t nnw = (wordcount_t)nnw_u;
+    unsigned lw = nnw_u + 1u;
+    unsigned half_bits = (unsigned)((uECC_CURVE_NUM_N_BITS(curve) + 1) / 2);
+    unsigned max_bits = half_bits + 4u;
+    unsigned best_bl = max_bits + 1u;
+    unsigned bu, bv, iter;
+
+    /* Initial basis of {(c0, c1) : c0 * u2 == c1 (mod n)}: u = (0, n), v = (1, u2). */
+    uECC_vli_clear(u0, (wordcount_t)lw);
+    uECC_vli_clear(u1, (wordcount_t)lw);
+    uECC_vli_set(u1, curve->n, nnw);
+    uECC_vli_clear(v0, (wordcount_t)lw);
+    v0[0] = 1u;
+    uECC_vli_clear(v1, (wordcount_t)lw);
+    uECC_vli_set(v1, u2, nnw);
+
+    bu = (unsigned)uECC_CURVE_NUM_N_BITS(curve);
+    bv = weier_lat_sbitlen(v1, lw);
+    if (bv < 1u) {
+        bv = 1u;
+    }
+
+    for (iter = 0u; iter < 320u; ++iter) {
+        unsigned su, sv, s;
+        int16_t hu0, hu1, hv0, hv1;
+        int32_t p;
+        uint32_t ap, nv, lhs, rhs;
+        int diff, d, e;
+#if uECC_WEIER_LAT_MUL_SHL
+        uint16_t q;
+#endif
+
+        if (bu + 1u < bv) {
+            uECC_word_t *tmp = pu0; pu0 = pv0; pv0 = tmp;
+            tmp = pu1; pu1 = pv1; pv1 = tmp;
+            { unsigned bt = bu; bu = bv; bv = bt; }
+        }
+        su = (bu > 14u) ? (bu - 14u) : 0u;
+        sv = (bv > 14u) ? (bv - 14u) : 0u;
+        hu0 = weier_lat_top14(pu0, su, lw);
+        hu1 = weier_lat_top14(pu1, su, lw);
+        hv0 = weier_lat_top14(pv0, sv, lw);
+        hv1 = weier_lat_top14(pv1, sv, lw);
+        nv = (uint32_t)((int32_t)hv0 * hv0 + (int32_t)hv1 * hv1);
+        if (bv + 1u >= bu) {
+            uint32_t nu = (uint32_t)((int32_t)hu0 * hu0 + (int32_t)hu1 * hu1);
+            int do_swap = (su == sv) ? (nu < nv)
+                        : ((su > sv) ? ((nu << 2) < nv) : (nu < (nv << 2)));
+            if (do_swap) {
+                uECC_word_t *tmp = pu0; pu0 = pv0; pv0 = tmp;
+                tmp = pu1; pu1 = pv1; pv1 = tmp;
+                { unsigned bt = bu; bu = bv; bv = bt; }
+                { unsigned st = su; su = sv; sv = st; }
+                { int16_t ht = hu0; hu0 = hv0; hv0 = ht; }
+                { int16_t ht = hu1; hu1 = hv1; hv1 = ht; }
+                nv = nu;
+            }
+        }
+
+        if (bv <= half_bits && !uECC_vli_isZero(pv0, (wordcount_t)lw)) {
+            break;
+        }
+
+        p = (int32_t)hu0 * hv0 + (int32_t)hu1 * hv1;
+        if (nv == 0u || p == 0) {
+            break;
+        }
+        ap = (uint32_t)((p < 0) ? -p : p);
+        diff = (int)su - (int)sv;
+        d = (int)weier_lat_bl32(ap) - (int)weier_lat_bl32(nv);
+        e = diff + d;
+        if (e < -1) {
+            break;
+        }
+        if (d >= 0) {
+            lhs = ap;
+            rhs = nv << (unsigned)d;
+        } else {
+            lhs = ap << (unsigned)(-d);
+            rhs = nv;
+        }
+#if uECC_WEIER_LAT_MUL_SHL
+        if (lhs < rhs) {
+            lhs <<= 1;
+            --e;
+        }
+        if (e < -1) {
+            break;
+        }
+        if (e == -1) {
+            if (lhs > rhs + (rhs >> 3)) {
+                q = 1u;
+                s = 0u;
+            } else {
+                break;
+            }
+        } else {
+            unsigned nb = (e < 5) ? (unsigned)e : 5u;
+            unsigned j;
+            uint32_t rem = lhs - rhs;
+            q = 1u;
+            for (j = 0u; j < nb; ++j) {
+                rem <<= 1;
+                q = (uint16_t)(q << 1);
+                if (rem >= rhs) {
+                    q |= 1u;
+                    rem -= rhs;
+                }
+            }
+            if ((rem << 1) >= rhs) {
+                ++q;
+            }
+            s = (unsigned)e - nb;
+            while ((q & 1u) == 0u) {
+                q >>= 1;
+                ++s;
+            }
+        }
+        while (((s & ((unsigned)uECC_WORD_BITS - 1u)) + weier_lat_wbitlen((uECC_word_t)q)) >
+               (unsigned)uECC_WORD_BITS) {
+            q = (uint16_t)((q + 1u) >> 1);
+            ++s;
+        }
+        if (bv + s + weier_lat_wbitlen((uECC_word_t)q) >=
+            lw * (unsigned)uECC_WORD_BITS - 2u) {
+            break;
+        }
+        {
+            unsigned ws = s / (unsigned)uECC_WORD_BITS;
+            uECC_word_t mul = (uECC_word_t)((uECC_word_t)q << (s % (unsigned)uECC_WORD_BITS));
+            weier_lat_addsub_mul_shl(pu0, pv0, ws, mul, (p > 0), lw);
+            weier_lat_addsub_mul_shl(pu1, pv1, ws, mul, (p > 0), lw);
+        }
+#else
+        if (e == -1) {
+            if (lhs > rhs + (rhs >> 3)) {
+                s = 0u;
+            } else {
+                break;
+            }
+        } else if (e == 0) {
+            s = (lhs >= rhs + (rhs >> 1)) ? 1u : 0u;
+        } else {
+            if (lhs >= rhs + (rhs >> 1)) {
+                s = (unsigned)(e + 1);
+            } else if (lhs >= rhs - (rhs >> 2)) {
+                s = (unsigned)e;
+            } else {
+                s = (unsigned)(e - 1);
+            }
+        }
+        if (bv + s >= lw * (unsigned)uECC_WORD_BITS - 2u) {
+            break;
+        }
+        weier_lat_addsub_shl(pu0, pv0, s, (p > 0), lw);
+        weier_lat_addsub_shl(pu1, pv1, s, (p > 0), lw);
+#endif
+        {
+            unsigned bu0 = weier_lat_sbitlen(pu0, lw);
+            unsigned bu1 = weier_lat_sbitlen(pu1, lw);
+            bu = (bu0 > bu1) ? bu0 : bu1;
+        }
+    }
+
+    weier_lat_try_cand(v0_out, v1_out, v1_neg_out, &best_bl, pv0, pv1, lw, nnw, max_bits);
+    if (best_bl > half_bits) {
+        weier_lat_try_cand(v0_out, v1_out, v1_neg_out, &best_bl, pu0, pu1, lw, nnw, max_bits);
+#if uECC_WEIER_LAT_MUL_SHL
+        weier_lat_addsub_mul_shl(pu0, pv0, 0u, (uECC_word_t)1u, 0, lw);
+        weier_lat_addsub_mul_shl(pu1, pv1, 0u, (uECC_word_t)1u, 0, lw);
+        weier_lat_try_cand(v0_out, v1_out, v1_neg_out, &best_bl, pu0, pu1, lw, nnw, max_bits);
+        weier_lat_addsub_mul_shl(pu0, pv0, 0u, (uECC_word_t)2u, 1, lw);
+        weier_lat_addsub_mul_shl(pu1, pv1, 0u, (uECC_word_t)2u, 1, lw);
+#else
+        weier_lat_addsub_shl(pu0, pv0, 0u, 0, lw);
+        weier_lat_addsub_shl(pu1, pv1, 0u, 0, lw);
+        weier_lat_try_cand(v0_out, v1_out, v1_neg_out, &best_bl, pu0, pu1, lw, nnw, max_bits);
+        weier_lat_addsub_shl(pu0, pv0, 1u, 1, lw);
+        weier_lat_addsub_shl(pu1, pv1, 1u, 1, lw);
+#endif
+        weier_lat_try_cand(v0_out, v1_out, v1_neg_out, &best_bl, pu0, pu1, lw, nnw, max_bits);
+    }
+    return (best_bl <= max_bits);
+}
+#endif /* (uECC_WORD_SIZE == 8) && SUPPORTS_INT128 */
+
+#if uECC_USE_X64_P256_POINT_ASM && uECC_SUPPORTS_secp256r1
+/* Half-size verification [w]G + [v1]Q + [v0]R == O on secp256r1 using x64 P-256 point engine.
+   Q and R are already in P-256 Montgomery domain with signs applied (Q = +-Q, R = -R). */
+uECC_CT_NOINLINE
+static int x64_p256_verify_halfsize(uECC_word_t *w,
+                                    const uECC_word_t *v1,
+                                    const uECC_word_t *v0,
+                                    const uECC_word_t *Q,
+                                    const uECC_word_t *R,
+                                    uECC_Curve curve) {
+    uint64_t tabQ[3 * 8];
+    uint64_t tabR[3 * 8];
+    uint64_t dzQ[2 * 4], dzR[2 * 4];
+    uint64_t zQ[4], zR[4], zAll[4], zInv[4];
+    x64_p256_ws ws __attribute__((aligned(32)));
+    x64_p256_engine_fn_t engine = x64_p256_get_engine();
+    bitcount_t qpos = uECC_vli_numBits(v1, 4);
+    bitcount_t rpos = uECC_vli_numBits(v0, 4);
+    int8_t qd = wmof_next(v1, &qpos, 4, 4);
+    int8_t rd = wmof_next(v0, &rpos, 4, 4);
+    int w_nz = !uECC_vli_isZero(w, 4);
+    int w_even = 0;
+    int z_zero = 1;
+    bitcount_t i;
+
+    x64_p256_precomp_coz(tabQ, dzQ, zQ, Q, 0, 3u, engine);
+    x64_p256_precomp_coz(tabR, dzR, zR, R, 0, 3u, engine);
+    vli_field_mult(zAll, zQ, zR, curve);
+    if ((zAll[0] | zAll[1] | zAll[2] | zAll[3]) == 0ull) {
+        return 0;
+    }
+    vli_field_inv_pub(zAll, curve);
+    vli_field_mult(zInv, zAll, zR, curve);
+    x64_p256_precomp_apply_z(tabQ, dzQ, zInv, 3u, engine);
+    vli_field_mult(zInv, zAll, zQ, curve);
+    x64_p256_precomp_apply_z(tabR, dzR, zInv, 3u, engine);
+
+    if (w_nz && !(w[0] & 1ull)) {
+        w_even = 1;
+        uECC_vli_sub(w, curve->n, w, 4);
+    }
+
+#if uECC_X64_DESKTOP_TABLES && uECC_WEIER_DESKTOP_ACTIVE
+    i = smax(qpos, rpos);
+    while (i >= 0) {
+        bitcount_t next = smax(qpos, rpos);
+        int nd;
+        if (next < 0) {
+            if (!z_zero) {
+                ws.n_dbl = (uint64_t)(i + 1);
+                ws.op = X64_P256_OP_DBL_N;
+                engine(&ws);
+            }
+            break;
+        }
+        nd = (int)(i - next + 1);
+        i = next;
+        if (i == qpos) {
+            uint8_t idx = (uint8_t)((qd < 0 ? -qd : qd) >> 1);
+            const uint64_t *pt = (idx == 0) ? Q : (tabQ + (size_t)(idx - 1u) * 8u);
+            x64_p256_verify_add_pt(&ws, &z_zero, &nd, pt, qd < 0, engine);
+            --qpos;
+            qd = wmof_next(v1, &qpos, 4, 4);
+        }
+        if (i == rpos) {
+            uint8_t idx = (uint8_t)((rd < 0 ? -rd : rd) >> 1);
+            const uint64_t *pt = (idx == 0) ? R : (tabR + (size_t)(idx - 1u) * 8u);
+            x64_p256_verify_add_pt(&ws, &z_zero, &nd, pt, rd < 0, engine);
+            --rpos;
+            rd = wmof_next(v0, &rpos, 4, 4);
+        }
+        --i;
+    }
+    if (w_nz) {
+        uint32_t j;
+        for (j = 0u; j < uECC_X64_DTBL_W_secp256r1; ++j) {
+            unsigned b0 = j * 7u + 1u;
+            unsigned wi = b0 >> 6;
+            unsigned sh = b0 & 63u;
+            uint64_t wv = (wi < 4u) ? (w[wi] >> sh) : 0ull;
+            uint8_t raw, c_next, raw_neg, idx;
+            int nd = 0;
+            const uint64_t *pt;
+            if (sh > 58u && (wi + 1u) < 4u) {
+                wv |= w[wi + 1u] << (64u - sh);
+            }
+            raw = (uint8_t)(wv & 63u);
+            if (j == uECC_X64_DTBL_W_secp256r1 - 1u) {
+                c_next = 1u;
+            } else {
+                unsigned bc = (j + 1u) * 7u;
+                c_next = (uint8_t)((w[bc >> 6] >> (bc & 63u)) & 1u);
+            }
+            raw_neg = (uint8_t)(c_next ^ 1u);
+            idx = (uint8_t)(raw ^ ((uint8_t)(0u - raw_neg) & 63u));
+            pt = x64_dtbl_secp256r1 + ((size_t)j * 64u + (size_t)idx) * 8u;
+            x64_p256_verify_add_pt(&ws, &z_zero, &nd, pt, (int)(raw_neg ^ (uint8_t)w_even), engine);
+        }
+    }
+#else /* comb_G interleaved in bottom cols iterations */
+    {
+        bitcount_t d = uECC_CURVE_COMB_D(curve);
+        bitcount_t cols = (bitcount_t)(d / uECC_COMB_TABLES);
+        unsigned tbl_words = (unsigned)uECC_COMB_PTS * 8u;
+        i = smax(w_nz ? (bitcount_t)(cols - 1) : (bitcount_t)-1, smax(qpos, rpos));
+        while (i >= 0) {
+            bitcount_t gnext = w_nz ? ((i < cols) ? i : (bitcount_t)(cols - 1)) : (bitcount_t)-1;
+            bitcount_t next = smax(gnext, smax(qpos, rpos));
+            int nd;
+            if (next < 0) {
+                if (!z_zero) {
+                    ws.n_dbl = (uint64_t)(i + 1);
+                    ws.op = X64_P256_OP_DBL_N;
+                    engine(&ws);
+                }
+                break;
+            }
+            nd = (int)(i - next + 1);
+            i = next;
+            if (w_nz && i < cols) {
+                const uint64_t *tbl = (const uint64_t *)curve->comb_G;
+                bitcount_t col;
+                for (col = i; col < d; col = (bitcount_t)(col + cols), tbl += tbl_words) {
+                    uint8_t dig = verify_comb_digit(w, col, d, 4);
+                    int neg = ((dig & 0x80u) != 0) ^ w_even;
+                    const uint64_t *pt = tbl + (size_t)(dig & 0x7fu) * 8u;
+                    x64_p256_verify_add_pt(&ws, &z_zero, &nd, pt, neg, engine);
+                }
+            }
+            if (i == qpos) {
+                uint8_t idx = (uint8_t)((qd < 0 ? -qd : qd) >> 1);
+                const uint64_t *pt = (idx == 0) ? Q : (tabQ + (size_t)(idx - 1u) * 8u);
+                x64_p256_verify_add_pt(&ws, &z_zero, &nd, pt, qd < 0, engine);
+                --qpos;
+                qd = wmof_next(v1, &qpos, 4, 4);
+            }
+            if (i == rpos) {
+                uint8_t idx = (uint8_t)((rd < 0 ? -rd : rd) >> 1);
+                const uint64_t *pt = (idx == 0) ? R : (tabR + (size_t)(idx - 1u) * 8u);
+                x64_p256_verify_add_pt(&ws, &z_zero, &nd, pt, rd < 0, engine);
+                --rpos;
+                rd = wmof_next(v0, &rpos, 4, 4);
+            }
+            --i;
+        }
+    }
+#endif
+    return z_zero;
+}
+#endif /* uECC_USE_X64_P256_POINT_ASM && uECC_SUPPORTS_secp256r1 */
+
+#if uECC_USE_X64_P384_MONT && uECC_SUPPORTS_secp384r1
+/* Half-size verification [w]G + [v1]Q + [v0]R == O on secp384r1 using x64 P-384 Mont engine.
+   Q and R are in standard domain with signs applied (Q = +-Q, R = -R). */
+uECC_CT_NOINLINE
+static int x64_p384_verify_halfsize(uECC_word_t *w,
+                                    const uECC_word_t *v1,
+                                    const uECC_word_t *v0,
+                                    const uECC_word_t *Q,
+                                    const uECC_word_t *R,
+                                    uECC_Curve curve) {
+    uint64_t Qm[12], Rm[12];
+    uint64_t tabQ[3 * 12], tabR[3 * 12];
+    uint64_t dzQ[2 * 6], dzR[2 * 6];
+    uint64_t zQ[6], zR[6], zAll[6], zInv[6];
+    x64_p384_ws ws __attribute__((aligned(32)));
+    x64_p384_engine_fn_t engine = x64_p384_get_engine();
+    bitcount_t qpos = uECC_vli_numBits(v1, 6);
+    bitcount_t rpos = uECC_vli_numBits(v0, 6);
+    int8_t qd = wmof_next(v1, &qpos, 4, 6);
+    int8_t rd = wmof_next(v0, &rpos, 4, 6);
+    int w_nz = !uECC_vli_isZero(w, 6);
+    int w_even = 0;
+    int z_zero = 1;
+    bitcount_t i;
+
+    x64_p384_to_mont(Qm, Q);
+    x64_p384_to_mont(Qm + 6u, Q + 6u);
+    x64_p384_precomp_coz(tabQ, dzQ, zQ, Qm, 0, 3u, engine);
+    x64_p384_to_mont(Rm, R);
+    x64_p384_to_mont(Rm + 6u, R + 6u);
+    x64_p384_precomp_coz(tabR, dzR, zR, Rm, 0, 3u, engine);
+    x64_p384_mont_redc_6(zQ, zQ);
+    x64_p384_mont_redc_6(zR, zR);
+    vli_field_mult(zAll, zQ, zR, curve);
+    if (uECC_vli_isZero(zAll, 6)) {
+        return 0;
+    }
+    vli_field_inv_pub(zAll, curve);
+    vli_field_mult(zInv, zAll, zR, curve);
+    x64_p384_to_mont(zInv, zInv);
+    x64_p384_precomp_apply_z(tabQ, dzQ, zInv, 3u, engine);
+    vli_field_mult(zInv, zAll, zQ, curve);
+    x64_p384_to_mont(zInv, zInv);
+    x64_p384_precomp_apply_z(tabR, dzR, zInv, 3u, engine);
+
+    if (w_nz && !(w[0] & 1ull)) {
+        w_even = 1;
+        uECC_vli_sub(w, curve->n, w, 6);
+    }
+
+#if uECC_X64_DESKTOP_TABLES && uECC_WEIER_DESKTOP_ACTIVE
+    i = smax(qpos, rpos);
+    while (i >= 0) {
+        bitcount_t next = smax(qpos, rpos);
+        int nd;
+        if (next < 0) {
+            if (!z_zero) {
+                ws.n_dbl = (uint64_t)(i + 1);
+                ws.op = X64_P384_OP_DBL_N;
+                engine(&ws);
+            }
+            break;
+        }
+        nd = (int)(i - next + 1);
+        i = next;
+        if (i == qpos) {
+            uint8_t idx = (uint8_t)((qd < 0 ? -qd : qd) >> 1);
+            const uint64_t *pt = (idx == 0) ? Qm : (tabQ + (size_t)(idx - 1u) * 12u);
+            x64_p384_verify_add_pt(&ws, &z_zero, &nd, pt, qd < 0, 0, engine);
+            --qpos;
+            qd = wmof_next(v1, &qpos, 4, 6);
+        }
+        if (i == rpos) {
+            uint8_t idx = (uint8_t)((rd < 0 ? -rd : rd) >> 1);
+            const uint64_t *pt = (idx == 0) ? Rm : (tabR + (size_t)(idx - 1u) * 12u);
+            x64_p384_verify_add_pt(&ws, &z_zero, &nd, pt, rd < 0, 0, engine);
+            --rpos;
+            rd = wmof_next(v0, &rpos, 4, 6);
+        }
+        --i;
+    }
+    if (w_nz) {
+        uint32_t j;
+        for (j = 0u; j < uECC_X64_DTBL_W_secp384r1; ++j) {
+            unsigned b0 = j * 7u + 1u;
+            unsigned wi = b0 >> 6;
+            unsigned sh = b0 & 63u;
+            uint64_t wv = (wi < 6u) ? (w[wi] >> sh) : 0ull;
+            uint8_t raw, c_next, raw_neg, idx;
+            int nd = 0;
+            const uint64_t *pt;
+            if (sh > 58u && (wi + 1u) < 6u) {
+                wv |= w[wi + 1u] << (64u - sh);
+            }
+            raw = (uint8_t)(wv & 63u);
+            if (j == uECC_X64_DTBL_W_secp384r1 - 1u) {
+                c_next = 1u;
+            } else {
+                unsigned bc = (j + 1u) * 7u;
+                c_next = (uint8_t)((w[bc >> 6] >> (bc & 63u)) & 1u);
+            }
+            raw_neg = (uint8_t)(c_next ^ 1u);
+            idx = (uint8_t)(raw ^ ((uint8_t)(0u - raw_neg) & 63u));
+            pt = x64_dtbl_secp384r1 + ((size_t)j * 64u + (size_t)idx) * 12u;
+            x64_p384_verify_add_pt(&ws, &z_zero, &nd, pt, (int)(raw_neg ^ (uint8_t)w_even), 1, engine);
+        }
+    }
+#else /* comb_G interleaved in bottom cols iterations */
+    {
+        bitcount_t d = uECC_CURVE_COMB_D(curve);
+        bitcount_t cols = (bitcount_t)(d / uECC_COMB_TABLES);
+        unsigned tbl_words = (unsigned)uECC_COMB_PTS * 12u;
+        i = smax(w_nz ? (bitcount_t)(cols - 1) : (bitcount_t)-1, smax(qpos, rpos));
+        while (i >= 0) {
+            bitcount_t gnext = w_nz ? ((i < cols) ? i : (bitcount_t)(cols - 1)) : (bitcount_t)-1;
+            bitcount_t next = smax(gnext, smax(qpos, rpos));
+            int nd;
+            if (next < 0) {
+                if (!z_zero) {
+                    ws.n_dbl = (uint64_t)(i + 1);
+                    ws.op = X64_P384_OP_DBL_N;
+                    engine(&ws);
+                }
+                break;
+            }
+            nd = (int)(i - next + 1);
+            i = next;
+            if (w_nz && i < cols) {
+                const uint64_t *tbl = (const uint64_t *)curve->comb_G;
+                bitcount_t col;
+                for (col = i; col < d; col = (bitcount_t)(col + cols), tbl += tbl_words) {
+                    uint8_t dig = verify_comb_digit(w, col, d, 6);
+                    int neg = ((dig & 0x80u) != 0) ^ w_even;
+                    const uint64_t *pt = tbl + (size_t)(dig & 0x7fu) * 12u;
+                    x64_p384_verify_add_pt(&ws, &z_zero, &nd, pt, neg, 1, engine);
+                }
+            }
+            if (i == qpos) {
+                uint8_t idx = (uint8_t)((qd < 0 ? -qd : qd) >> 1);
+                const uint64_t *pt = (idx == 0) ? Qm : (tabQ + (size_t)(idx - 1u) * 12u);
+                x64_p384_verify_add_pt(&ws, &z_zero, &nd, pt, qd < 0, 0, engine);
+                --qpos;
+                qd = wmof_next(v1, &qpos, 4, 6);
+            }
+            if (i == rpos) {
+                uint8_t idx = (uint8_t)((rd < 0 ? -rd : rd) >> 1);
+                const uint64_t *pt = (idx == 0) ? Rm : (tabR + (size_t)(idx - 1u) * 12u);
+                x64_p384_verify_add_pt(&ws, &z_zero, &nd, pt, rd < 0, 0, engine);
+                --rpos;
+                rd = wmof_next(v0, &rpos, 4, 6);
+            }
+            --i;
+        }
+    }
+#endif
+    return z_zero;
+}
+#endif /* uECC_USE_X64_P384_MONT && uECC_SUPPORTS_secp384r1 */
+
+#if uECC_HALF_NEED_GENERIC
+#define uECC_HALF_Q_EXTRA ((1 << (uECC_HALF_Q_WINDOW - 2)) - 1) /* 1 or 3 */
+
+/* Precompute affine odd multiples for both Q and R using a single batch vli_field_inv_pub().
+   Kept out-of-line so dz/temp buffers do not overlap with the MSM loop stack frame. */
+uECC_NOINLINE
+static int precomp_halfsize_qr_tables(uECC_word_t *tabQ,
+                                      uECC_word_t *tabR,
+                                      const uECC_word_t *Q,
+                                      const uECC_word_t *R,
+                                      uECC_Curve curve) {
+    uECC_word_t zQ[uECC_MAX_WORDS], zR[uECC_MAX_WORDS];
+    uECC_word_t zAll[uECC_MAX_WORDS], zInv[uECC_MAX_WORDS];
+    wordcount_t nw = uECC_CURVE_NUM_WORDS(curve);
+#if (uECC_HALF_Q_WINDOW == 4)
+    uECC_word_t dzQ[3 * uECC_MAX_WORDS];
+    uECC_word_t dzR[3 * uECC_MAX_WORDS];
+
+    precomp_odd3_coz(tabQ, dzQ, zQ, Q, curve);
+    precomp_odd3_coz(tabR, dzR, zR, R, curve);
+    vli_field_mult(zAll, zQ, zR, curve);
+    if (uECC_vli_isZero(zAll, nw)) {
+        return 0;
+    }
+    vli_field_inv_pub(zAll, curve);
+    vli_field_mult(zInv, zAll, zR, curve);
+    finish_odd3_affine(tabQ, dzQ, zInv, curve);
+    vli_field_mult(zInv, zAll, zQ, curve);
+    finish_odd3_affine(tabR, dzR, zInv, curve);
+    return 1;
+#else /* uECC_HALF_Q_WINDOW == 3: {3Q} and {3R} only (fits PIC18 256 B RAM bank for 384-bit) */
+    uECC_word_t x2[uECC_MAX_WORDS], y2[uECC_MAX_WORDS], sub[uECC_MAX_WORDS];
+    uint8_t k;
+
+    for (k = 0u; k < 2u; ++k) {
+        const uECC_word_t *P = k ? R : Q;
+        uECC_word_t *dst = k ? tabR : tabQ;
+        uECC_word_t *z_out = k ? zR : zQ;
+        uECC_vli_set(x2, P, nw);
+        uECC_vli_set(y2, P + nw, nw);
+#if uECC_USE_COZ_DBLU
+        XYcZ_dblu(x2, y2, dst, dst + nw, z_out, 0, curve);
+#else
+        vli_field_set_one(z_out, curve);
+        curve_double_jacobian(x2, y2, z_out, curve);
+        uECC_vli_set(dst, P, nw);
+        uECC_vli_set(dst + nw, P + nw, nw);
+        apply_z(dst, dst + nw, z_out, curve);
+#endif
+        uECC_vli_modSub(sub, dst, x2, curve->p, nw);
+        vli_field_mult(z_out, z_out, sub, curve);
+        XYcZ_add(x2, y2, dst, dst + nw, sub, curve);
+    }
+    vli_field_mult(zAll, zQ, zR, curve);
+    if (uECC_vli_isZero(zAll, nw)) {
+        return 0;
+    }
+    vli_field_inv_pub(zAll, curve);
+    vli_field_mult(zInv, zAll, zR, curve);
+    apply_z(tabQ, tabQ + nw, zInv, curve);
+    vli_field_mult(zInv, zAll, zQ, curve);
+    apply_z(tabR, tabR + nw, zInv, curve);
+    return 1;
+#endif
+}
+
+uECC_NOINLINE
+static int EccPoint_verify_halfsize_loop(uECC_word_t *w,
+                                         const uECC_word_t *v1,
+                                         const uECC_word_t *v0,
+                                         const uECC_word_t *Q,
+                                         const uECC_word_t *R,
+                                         const uECC_word_t *tabQ,
+                                         const uECC_word_t *tabR,
+                                         uECC_Curve curve) {
+    uECC_word_t rx[uECC_MAX_WORDS], ry[uECC_MAX_WORDS], z[uECC_MAX_WORDS];
+    uECC_word_t tx[uECC_MAX_WORDS], ty[uECC_MAX_WORDS];
+    wordcount_t nw = uECC_CURVE_NUM_WORDS(curve);
+    wordcount_t nnw = (wordcount_t)BITS_TO_WORDS(uECC_CURVE_NUM_N_BITS(curve));
+    bitcount_t qpos = uECC_vli_numBits(v1, nnw);
+    bitcount_t rpos = uECC_vli_numBits(v0, nnw);
+    int8_t qd = wmof_next(v1, &qpos, (uint8_t)uECC_HALF_Q_WINDOW, nnw);
+    int8_t rd = wmof_next(v0, &rpos, (uint8_t)uECC_HALF_Q_WINDOW, nnw);
+    int w_nz = !uECC_vli_isZero(w, nnw);
+    int w_even = 0;
+
+    if (w_nz && !(w[0] & 1u)) {
+        w_even = 1;
+        uECC_vli_sub(w, curve->n, w, nnw);
+    }
+
+#if asm_ecc_mult_G_desktop
+    {
+        uint32_t num_win = 0u, top_cnt = 0u;
+#if uECC_PACK32_64
+        const void *dtbl = uECC_dtbl_lookup(curve, &num_win, &top_cnt);
+#else
+        const uint64_t *dtbl = uECC_dtbl_lookup(curve, &num_win, &top_cnt);
+#endif
+        (void)top_cnt;
+#if !uECC_HALF_DTBL_ALL_CURVES
+        if (dtbl)
+#endif
+        {
+            bitcount_t i = smax(qpos, rpos);
+            uECC_vli_clear(z, nw);
+            for (; i >= 0; --i) {
+#if asm_double_jacobian_n_brainpool
+                if (uECC_IS_BRAINPOOL(curve)) {
+                    bitcount_t next = smax(qpos, rpos);
+                    bitcount_t target = (next >= 0) ? next : (bitcount_t)0;
+                    if (!uECC_vli_isZero(z, nw)) {
+                        x64_double_jacobian_n_brainpool(rx, ry, z, (int)(i - target + 1), curve);
+                    }
+                    i = target;
+                } else
+#endif
+                {
+                    uECC_VERIFY_DBL(rx, ry, z, curve);
+                }
+                if (i == qpos) {
+                    uint8_t idx = (uint8_t)((qd < 0 ? -qd : qd) >> 1);
+                    const uECC_word_t *pt =
+                        (idx == 0) ? Q : (tabQ + (unsigned)(idx - 1) * 2u * (unsigned)nw);
+                    uECC_vli_set(tx, pt, nw);
+                    uECC_vli_set(ty, pt + nw, nw);
+                    verify_cond_neg(ty, qd < 0, curve);
+                    verify_add_affine_ram(rx, ry, z, tx, ty, curve);
+                    --qpos;
+                    qd = wmof_next(v1, &qpos, (uint8_t)uECC_HALF_Q_WINDOW, nnw);
+                }
+                if (i == rpos) {
+                    uint8_t idx = (uint8_t)((rd < 0 ? -rd : rd) >> 1);
+                    const uECC_word_t *pt =
+                        (idx == 0) ? R : (tabR + (unsigned)(idx - 1) * 2u * (unsigned)nw);
+                    uECC_vli_set(tx, pt, nw);
+                    uECC_vli_set(ty, pt + nw, nw);
+                    verify_cond_neg(ty, rd < 0, curve);
+                    verify_add_affine_ram(rx, ry, z, tx, ty, curve);
+                    --rpos;
+                    rd = wmof_next(v0, &rpos, (uint8_t)uECC_HALF_Q_WINDOW, nnw);
+                }
+            }
+            if (w_nz) {
+                uint32_t j;
+                unsigned nnw_u = (unsigned)nnw;
+                for (j = 0u; j < num_win; ++j) {
+                    unsigned b0 = j * 7u + 1u;
+                    unsigned wi = b0 >> 6;
+                    unsigned sh = b0 & 63u;
+                    uint64_t wv = (wi < nnw_u) ? (w[wi] >> sh) : 0ull;
+                    uint8_t raw, c_next, raw_neg, idx;
+                    if (sh > 58u && (wi + 1u) < nnw_u) {
+                        wv |= w[wi + 1u] << (64u - sh);
+                    }
+                    raw = (uint8_t)(wv & 63u);
+                    if (j == num_win - 1u) {
+                        c_next = 1u;
+                    } else {
+                        unsigned bc = (j + 1u) * 7u;
+                        c_next = (uint8_t)((w[bc >> 6] >> (bc & 63u)) & 1u);
+                    }
+                    raw_neg = (uint8_t)(c_next ^ 1u);
+                    idx = (uint8_t)(raw ^ ((uint8_t)(0u - raw_neg) & 63u));
+#if uECC_PACK32_64
+                    {
+                        const void *win_ptr = uECC_IS_PACK32_CURVE(curve)
+                            ? (const void *)((const uint32_t *)dtbl + (size_t)j * 64u * (size_t)(2u * uECC_PACK32_N32(curve)))
+                            : (const void *)((const uint64_t *)dtbl + (size_t)j * 64u * 2u * (size_t)nw);
+                        uECC_rom_load_point(tx, ty, win_ptr, (unsigned)idx, nw, curve);
+                    }
+#else
+                    {
+                        const uint64_t *pt = dtbl + ((size_t)j * 64u + (size_t)idx) * 2u * (size_t)nw;
+                        uECC_vli_set(tx, pt, nw);
+                        uECC_vli_set(ty, pt + nw, nw);
+                    }
+#endif
+                    verify_cond_neg(ty, (int)(raw_neg ^ (uint8_t)w_even), curve);
+                    verify_add_affine_ram(rx, ry, z, tx, ty, curve);
+                }
+            }
+            return (int)uECC_vli_isZero(z, nw);
+        }
+    }
+#endif /* asm_ecc_mult_G_desktop */
+#if !uECC_HALF_DTBL_ALL_CURVES
+    {
+        bitcount_t d = uECC_CURVE_COMB_D(curve);
+        bitcount_t cols = (bitcount_t)(d / uECC_COMB_TABLES);
+        unsigned tbl_words = (unsigned)uECC_COMB_PTS * 2u * (unsigned)nw;
+        bitcount_t i = smax(w_nz ? (bitcount_t)(cols - 1) : (bitcount_t)-1, smax(qpos, rpos));
+
+        uECC_vli_clear(z, nw);
+        for (; i >= 0; --i) {
+#if asm_double_jacobian_n_brainpool
+            if (uECC_IS_BRAINPOOL(curve)) {
+                bitcount_t gnext = w_nz ? ((i < cols) ? i : (bitcount_t)(cols - 1)) : (bitcount_t)-1;
+                bitcount_t next = smax(gnext, smax(qpos, rpos));
+                bitcount_t target = (next >= 0) ? next : (bitcount_t)0;
+                if (!uECC_vli_isZero(z, nw)) {
+                    x64_double_jacobian_n_brainpool(rx, ry, z, (int)(i - target + 1), curve);
+                }
+                i = target;
+            } else
+#endif
+            {
+                uECC_VERIFY_DBL(rx, ry, z, curve);
+            }
+            if (w_nz && i < cols) {
+#if uECC_PACK32_64
+                unsigned t_idx = 0u;
+                bitcount_t col;
+                (void)tbl_words;
+                for (col = i; col < d; col = (bitcount_t)(col + cols), ++t_idx) {
+                    uint8_t dig = verify_comb_digit(w, col, d, nnw);
+                    int neg = ((dig & 0x80u) != 0) ^ w_even;
+                    const void *tbl = uECC_comb_subtable(curve->comb_G, t_idx, nw, curve);
+                    uECC_rom_load_point(tx, ty, tbl, (unsigned)(dig & 0x7fu), nw, curve);
+#else
+                const uECC_word_t *tbl = curve->comb_G;
+                bitcount_t col;
+                for (col = i; col < d; col = (bitcount_t)(col + cols), tbl += tbl_words) {
+                    uint8_t dig = verify_comb_digit(w, col, d, nnw);
+                    int neg = ((dig & 0x80u) != 0) ^ w_even;
+                    const uECC_word_t *pt = tbl + (unsigned)(dig & 0x7fu) * 2u * (unsigned)nw;
+                    wordcount_t j;
+                    for (j = 0; j < nw; ++j) {
+                        tx[j] = uECC_COMB_READ_WORD(pt + j);
+                        ty[j] = uECC_COMB_READ_WORD(pt + nw + j);
+                    }
+#endif
+#if uECC_USE_UNIFIED_MONT
+                    mont_rom_point_to_domain(tx, ty, curve);
+#endif
+                    verify_cond_neg(ty, neg, curve);
+                    verify_add_affine_ram(rx, ry, z, tx, ty, curve);
+                    uECC_LOOP_BARRIER(col);
+                }
+            }
+            if (i == qpos) {
+                uint8_t idx = (uint8_t)((qd < 0 ? -qd : qd) >> 1);
+                const uECC_word_t *pt =
+                    (idx == 0) ? Q : (tabQ + (unsigned)(idx - 1) * 2u * (unsigned)nw);
+                uECC_vli_set(tx, pt, nw);
+                uECC_vli_set(ty, pt + nw, nw);
+                verify_cond_neg(ty, qd < 0, curve);
+                verify_add_affine_ram(rx, ry, z, tx, ty, curve);
+                --qpos;
+                qd = wmof_next(v1, &qpos, (uint8_t)uECC_HALF_Q_WINDOW, nnw);
+            }
+            if (i == rpos) {
+                uint8_t idx = (uint8_t)((rd < 0 ? -rd : rd) >> 1);
+                const uECC_word_t *pt =
+                    (idx == 0) ? R : (tabR + (unsigned)(idx - 1) * 2u * (unsigned)nw);
+                uECC_vli_set(tx, pt, nw);
+                uECC_vli_set(ty, pt + nw, nw);
+                verify_cond_neg(ty, rd < 0, curve);
+                verify_add_affine_ram(rx, ry, z, tx, ty, curve);
+                --rpos;
+                rd = wmof_next(v0, &rpos, (uint8_t)uECC_HALF_Q_WINDOW, nnw);
+            }
+        }
+        return (int)uECC_vli_isZero(z, nw);
+    }
+#endif /* !uECC_HALF_DTBL_ALL_CURVES */
+}
+
+uECC_NOINLINE
+static int EccPoint_verify_halfsize_generic(uECC_word_t *w,
+                                            const uECC_word_t *v1,
+                                            const uECC_word_t *v0,
+                                            const uECC_word_t *Q,
+                                            const uECC_word_t *R,
+                                            uECC_Curve curve) {
+    uECC_word_t tabQ[uECC_HALF_Q_EXTRA * 2 * uECC_MAX_WORDS];
+    uECC_word_t tabR[uECC_HALF_Q_EXTRA * 2 * uECC_MAX_WORDS];
+
+    if (!precomp_halfsize_qr_tables(tabQ, tabR, Q, R, curve)) {
+        return 0;
+    }
+    return EccPoint_verify_halfsize_loop(w, v1, v0, Q, R, tabQ, tabR, curve);
+}
+#endif /* uECC_HALF_NEED_GENERIC */
+
+static int EccPoint_verify_halfsize(uECC_word_t *w,
+                                    const uECC_word_t *v1,
+                                    const uECC_word_t *v0,
+                                    const uECC_word_t *Q,
+                                    const uECC_word_t *R,
+                                    uECC_Curve curve) {
+#if uECC_ACTIVE_X64_IFMA_WEIER && (uECC_SUPPORTS_secp384r1 || uECC_SUPPORTS_brainpoolP384r1)
+    if (uECC_X64_HAS_IFMA()) {
+        int handled = 0;
+        int ok = x64_ifma_verify_halfsize(&handled, w, v1, v0, Q, R, curve);
+        if (handled) {
+            return ok;
+        }
+    }
+#endif
+#if uECC_USE_X64_P256_POINT_ASM && uECC_SUPPORTS_secp256r1
+    if (uECC_IS_SECP256R1(curve)) {
+        return x64_p256_verify_halfsize(w, v1, v0, Q, R, curve);
+    }
+#endif
+#if uECC_USE_X64_P384_MONT && uECC_SUPPORTS_secp384r1
+    if (uECC_IS_SECP384R1(curve)) {
+        return x64_p384_verify_halfsize(w, v1, v0, Q, R, curve);
+    }
+#endif
+#if uECC_HALF_NEED_GENERIC
+    return EccPoint_verify_halfsize_generic(w, v1, v0, Q, R, curve);
+#else
+    (void)w; (void)v1; (void)v0; (void)Q; (void)R; (void)curve;
+    return 0;
+#endif
+}
+#endif /* uECC_USE_VERIFY_RECOVERABLE_HALFSIZE */
+
+int uECC_verify_recoverable(const uint8_t *public_key,
+                            const uint8_t *message_hash,
+                            unsigned hash_size,
+                            const uint8_t *signature,
+                            uint8_t recovery_id,
+                            uECC_Curve curve_in) {
+    uECC_Curve curve = uECC_LOAD_CURVE(curve_in);
+    uECC_word_t u1[uECC_MAX_WORDS], u2[uECC_MAX_WORDS];
+    uECC_word_t z[uECC_MAX_WORDS];
+    uECC_word_t r[uECC_MAX_WORDS], s[uECC_MAX_WORDS];
+    uECC_word_t _public[uECC_MAX_WORDS * 2];
+    uECC_word_t R[uECC_MAX_WORDS * 2];
+    wordcount_t num_words = uECC_CURVE_NUM_WORDS(curve);
+    wordcount_t num_n_words = (wordcount_t)BITS_TO_WORDS(uECC_CURVE_NUM_N_BITS(curve));
+
+    if (recovery_id > 3) {
+        return 0;
+    }
+
+    r[num_n_words - 1] = 0;
+    s[num_n_words - 1] = 0;
+    uECC_vli_bytesToNative(r, signature, uECC_CURVE_NUM_BYTES(curve));
+    uECC_vli_bytesToNative(s, signature + uECC_CURVE_NUM_BYTES(curve), uECC_CURVE_NUM_BYTES(curve));
+
+    /* r, s must be in [1, n - 1]. */
+    if (uECC_vli_isZero(r, num_words) || uECC_vli_isZero(s, num_words) ||
+            uECC_vli_cmp_unsafe(curve->n, r, num_n_words) != 1 ||
+            uECC_vli_cmp_unsafe(curve->n, s, num_n_words) != 1) {
+        return 0;
+    }
+
+    uECC_LOAD_POINT(_public, public_key, curve);
+    if (!VALID_POINT_LOADED(_public, curve)) {
+        return 0;
+    }
+
+    if (!recover_R_point(R, r, recovery_id, curve)) {
+        return 0;
+    }
+
+#if uECC_USE_VERIFY_RECOVERABLE_HALFSIZE
+#if uECC_USE_SECP256K1_GLV
+    /* When GLV endomorphism is active (L6 secp256k1), EccPoint_double_mult_glv already
+       splits both scalars to 128 bits with 1-mul phi(Q) and zero Lagrange/R-table work. */
+    if (uECC_IS_SECP256K1(curve)) {
+        ecdsa_verify_u1_u2(u1, u2, z, r, s, message_hash, hash_size, num_n_words, curve);
+    } else
+#endif
+    {
+        int v1_neg = 0;
+#if !uECC_MODN_GENERIC
+        MODN_DECL_INV
+        MODN_SETUP(curve, num_n_words);
+        /* Compute z = R_n^2 / s (mod n) so u2 = r / s and w = (v0 * e) / s cancel R_n cleanly. */
+        vli_montReduceN(u1, s, curve, num_n_words);                  /* u1 = s / R_n */
+#if uECC_SAFEGCD_HAS_SCALED && !uECC_MODINV_PUB_BINARY
+        if (curve->n[num_n_words - 1] & HIGH_BIT_SET) {
+            uECC_vli_clear(u2, num_n_words);
+            uECC_vli_sub(u2, u2, curve->n, num_n_words);             /* R_n mod n */
+            vli_modInv_pub_scaled(z, u1, u2, curve->n, num_n_words); /* z = R_n^2 / s */
+        } else {
+            vli_montReduceN(u1, u1, curve, num_n_words);             /* u1 = s / R_n^2 */
+            vli_modInv_pub(z, u1, curve->n, num_n_words);            /* z = R_n^2 / s */
+        }
+#else
+        vli_montReduceN(u1, u1, curve, num_n_words);                 /* u1 = s / R_n^2 */
+        vli_modInv_pub(z, u1, curve->n, num_n_words);                /* z = R_n^2 / s */
+#endif
+        vli_montMultN(u2, r, z, curve, num_n_words);                 /* u2 = r * R_n / s */
+        vli_montReduceN(u2, u2, curve, num_n_words);                 /* u2 = r / s */
+#else
+        vli_modInv_pub(z, s, curve->n, num_n_words);                 /* z = 1 / s */
+        uECC_vli_modMult(u2, r, z, curve->n, num_n_words);           /* u2 = r / s */
+#endif
+
+        /* Reuse r (v0) and s (v1) buffers for the reduced half-size scalars. */
+        if (weier_lattice_reduce_n(r, s, &v1_neg, u2, curve)) {
+            bits2int(u1, message_hash, hash_size, curve);
+#if !uECC_MODN_GENERIC
+            vli_montMultN(u1, u1, r, curve, num_n_words);            /* e * v0 / R_n */
+            vli_montMultN(u1, u1, z, curve, num_n_words);            /* w = e * v0 / s */
+#else
+            uECC_vli_modMult(u1, u1, z, curve->n, num_n_words);      /* e / s */
+            uECC_vli_modMult(u1, u1, r, curve->n, num_n_words);      /* w = e * v0 / s */
+#endif
+            vli_field_point_to_mont(_public, curve);
+            vli_field_point_to_mont(R, curve);
+            verify_cond_neg(_public + num_words, v1_neg, curve);
+            verify_cond_neg(R + num_words, 1, curve);
+            return EccPoint_verify_halfsize(u1, s, r, _public, R, curve);
+        }
+
+        /* Rare fallback if Lagrange fails to meet the half-size bound: compute u1 = e / s. */
+        bits2int(u1, message_hash, hash_size, curve);
+#if !uECC_MODN_GENERIC
+        vli_montMultN(u1, u1, z, curve, num_n_words);                /* e * R_n / s */
+        vli_montReduceN(u1, u1, curve, num_n_words);                 /* u1 = e / s */
+#else
+        uECC_vli_modMult(u1, u1, z, curve->n, num_n_words);          /* u1 = e / s */
+#endif
+    }
+#else
+    ecdsa_verify_u1_u2(u1, u2, z, r, s, message_hash, hash_size, num_n_words, curve);
+#endif /* uECC_USE_VERIFY_RECOVERABLE_HALFSIZE */
+
+    /* Baseline / fallback verification: check Jacobian [u1]G + [u2]Q == R (0 final inversion). */
+    {
+        uECC_word_t rx[uECC_MAX_WORDS], ry[uECC_MAX_WORDS];
+        if (!EccPoint_verify_mult(rx, ry, z, u1, u2, _public, curve) ||
+                uECC_vli_isZero(z, num_words)) {
+            return 0;
+        }
+        vli_field_point_to_mont(R, curve);
+        apply_z(R, R + num_words, z, curve);
+        return (int)(uECC_vli_equal(rx, R, num_words) &&
+                     uECC_vli_equal(ry, R + num_words, num_words));
+    }
 }
 #endif /* uECC_SUPPORT_RECOVER_PUBKEY */
 

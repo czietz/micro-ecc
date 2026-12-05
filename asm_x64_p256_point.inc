@@ -30,7 +30,8 @@
 #define X64_P256_OP_COZ_STEP    3ull /* T0 = Qx - X; Z *= T0; XYcZ_add((X,Y),(Qx,Qy)) */
 #define X64_P256_OP_FROM_MONT   4ull /* X = mont_red(X), Y = mont_red(Y) */
 #define uECC_X64_P256_USE_DBLU \
-    (uECC_USE_COZ_DBLU && (uECC_MULT_WINDOW || (uECC_HAS_ECDSA && (uECC_VERIFY_METHOD == 3))))
+    (uECC_USE_COZ_DBLU && (uECC_MULT_WINDOW || (uECC_HAS_ECDSA && (uECC_VERIFY_METHOD == 3)) || \
+     uECC_USE_VERIFY_RECOVERABLE_HALFSIZE))
 #if uECC_X64_P256_USE_DBLU
 #define X64_P256_OP_DBLU        5ull /* DBLU (2M+4S, Z'=y): (X,Y)=2P, (Qx,Qy)=P', Z=y */
 #endif

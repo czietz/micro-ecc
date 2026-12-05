@@ -2423,7 +2423,7 @@ static void x64_ifma_mult_comb_G_##C(uECC_word_t *result, \
 
 /* ---------- 4. ECDSA Verify (YMM-only Shamir wMOF: wG=8 desktop window 0 at L6,
    curve->verify_G at L3-L5, or comb_G + wMOF when uECC_WEIER_VERIFY_COMB_REUSE=1) ---------- */
-#if uECC_NEED_NON_GLV_VERIFY && (uECC_VERIFY_METHOD == 3)
+#if (uECC_NEED_NON_GLV_VERIFY && (uECC_VERIFY_METHOD == 3)) || uECC_USE_VERIFY_RECOVERABLE_HALFSIZE
 
 #if uECC_SUPPORT_RECOVER_PUBKEY
     #define IW_STORE_RY(NL, U52_TO_U64, ry_, tmp_) do { \
@@ -2477,6 +2477,9 @@ static void x64_ifma_mult_comb_G_##C(uECC_word_t *result, \
     } \
 } while (0)
 
+#endif /* (uECC_NEED_NON_GLV_VERIFY && (uECC_VERIFY_METHOD == 3)) || uECC_USE_VERIFY_RECOVERABLE_HALFSIZE */
+
+#if uECC_NEED_NON_GLV_VERIFY && (uECC_VERIFY_METHOD == 3)
 #if (uECC_X64_DESKTOP_TABLES && uECC_WEIER_DESKTOP_ACTIVE) || !uECC_WEIER_VERIFY_COMB_REUSE
 #if uECC_X64_DESKTOP_TABLES && uECC_WEIER_DESKTOP_ACTIVE
     #define IW_VER_G_TBL(DTBL_SYM) (DTBL_SYM)
@@ -2664,6 +2667,196 @@ static int x64_ifma_verify_##C(uECC_word_t *rx, uECC_RY_PARAM uECC_word_t *z, \
 #define IW_DEF_VERIFY_BODY(C, NL, NW, IS_A3, FE_STRIDE, U64_TO_52, U52_TO_U64, DTBL_SYM, DTBL_W, DTBL_TOP, NBITS, TBL_IS_SM)
 #endif /* uECC_NEED_NON_GLV_VERIFY && (uECC_VERIFY_METHOD == 3) */
 
+#if uECC_USE_VERIFY_RECOVERABLE_HALFSIZE
+#if uECC_X64_DESKTOP_TABLES && uECC_WEIER_DESKTOP_ACTIVE
+#define IW_VERIFY_HALFSIZE_LOOP(C, NL, NW, IS_A3, FE_STRIDE, U64_TO_52, DTBL_SYM, DTBL_W) \
+    { \
+        bitcount_t qpos = uECC_vli_numBits(v1, (NW)); \
+        bitcount_t rpos = uECC_vli_numBits(v0, (NW)); \
+        int8_t qd = wmof_next(v1, &qpos, 4, (NW)); \
+        int8_t rd = wmof_next(v0, &rpos, 4, (NW)); \
+        bitcount_t i = smax(qpos, rpos); \
+        int nd = 0, hd = 0; \
+        while (i >= 0) { \
+            bitcount_t next = smax(qpos, rpos); \
+            if (next < 0) { \
+                if (!z_zero) { iw_##C##_dbln4(S, (int)(i + 1), hd); } \
+                break; \
+            } \
+            nd += (int)(i - next + 1); \
+            i = next; \
+            if (i == qpos) { \
+                int neg = (qd < 0); \
+                unsigned idx = (unsigned)((neg ? -qd : qd) >> 1); \
+                const uint64_t *pt = tabQ + (size_t)idx * (FE_STRIDE); \
+                IW_PACK_L0_4(Qxv, pt, NL); \
+                IW_PACK_L0_4(Qyv, pt + NL, NL); \
+                if (neg) { iw_fe##NL##_cneg_4(Qyv, Qyv, iw_set1_4(~0ull), iw_p_##C); } \
+                IW_VERIFY_ADD_PUB(C, NL, IS_A3, S, &z_zero, &nd, &hd, Qxv, Qyv); \
+                --qpos; \
+                qd = wmof_next(v1, &qpos, 4, (NW)); \
+            } \
+            if (i == rpos) { \
+                int neg = (rd < 0); \
+                unsigned idx = (unsigned)((neg ? -rd : rd) >> 1); \
+                const uint64_t *pt = tabR + (size_t)idx * (FE_STRIDE); \
+                IW_PACK_L0_4(Qxv, pt, NL); \
+                IW_PACK_L0_4(Qyv, pt + NL, NL); \
+                if (neg) { iw_fe##NL##_cneg_4(Qyv, Qyv, iw_set1_4(~0ull), iw_p_##C); } \
+                IW_VERIFY_ADD_PUB(C, NL, IS_A3, S, &z_zero, &nd, &hd, Qxv, Qyv); \
+                --rpos; \
+                rd = wmof_next(v0, &rpos, 4, (NW)); \
+            } \
+            --i; \
+        } \
+        if (w_nz) { \
+            uint32_t j; \
+            hd = 0; \
+            for (j = 0u; j < (DTBL_W); ++j) { \
+                unsigned b0 = j * 7u + 1u; \
+                unsigned wi = b0 >> 6; \
+                unsigned sh = b0 & 63u; \
+                uint64_t wv = (wi < (NW)) ? (w[wi] >> sh) : 0ull; \
+                uint8_t raw, c_next, raw_neg, idx; \
+                const uint64_t *pt; \
+                uint64_t gx52[NL], gy52[NL]; \
+                if (sh > 58u && (wi + 1u) < (NW)) { \
+                    wv |= w[wi + 1u] << (64u - sh); \
+                } \
+                raw = (uint8_t)(wv & 63u); \
+                if (j == (DTBL_W) - 1u) { \
+                    c_next = 1u; \
+                } else { \
+                    unsigned bc = (j + 1u) * 7u; \
+                    c_next = (uint8_t)((w[bc >> 6] >> (bc & 63u)) & 1u); \
+                } \
+                raw_neg = (uint8_t)(c_next ^ 1u); \
+                idx = (uint8_t)(raw ^ ((uint8_t)(0u - raw_neg) & 63u)); \
+                pt = (DTBL_SYM) + ((size_t)j * 64u + (size_t)idx) * (2u * (NW)); \
+                U64_TO_52(gx52, pt); \
+                U64_TO_52(gy52, pt + (NW)); \
+                IW_PACK_4LANES(lhs, gx52, gy52, gx52, gy52, NL); \
+                iw_mul_##C##_4(tmp, lhs, FinG); \
+                IW_PERM4_ARR(Qxv, tmp, 0x00, NL); \
+                IW_PERM4_ARR(Qyv, tmp, 0x55, NL); \
+                if ((raw_neg ^ (uint8_t)w_even) != 0u) { \
+                    iw_fe##NL##_cneg_4(Qyv, Qyv, iw_set1_4(~0ull), iw_p_##C); \
+                } \
+                nd = 0; \
+                IW_VERIFY_ADD_PUB(C, NL, IS_A3, S, &z_zero, &nd, &hd, Qxv, Qyv); \
+            } \
+        } \
+    }
+#else
+#define IW_VERIFY_HALFSIZE_LOOP(C, NL, NW, IS_A3, FE_STRIDE, U64_TO_52, DTBL_SYM, DTBL_W) \
+    { \
+        bitcount_t d = uECC_CURVE_COMB_D(curve); \
+        bitcount_t cols = (bitcount_t)(d / uECC_COMB_TABLES); \
+        unsigned tbl_words = (unsigned)uECC_COMB_PTS * (2u * (NW)); \
+        bitcount_t qpos = uECC_vli_numBits(v1, (NW)); \
+        bitcount_t rpos = uECC_vli_numBits(v0, (NW)); \
+        int8_t qd = wmof_next(v1, &qpos, 4, (NW)); \
+        int8_t rd = wmof_next(v0, &rpos, 4, (NW)); \
+        bitcount_t i = smax(w_nz ? (bitcount_t)(cols - 1) : (bitcount_t)-1, smax(qpos, rpos)); \
+        int nd = 0, hd = 0; \
+        while (i >= 0) { \
+            bitcount_t gnext = w_nz ? ((i < cols) ? i : (bitcount_t)(cols - 1)) : (bitcount_t)-1; \
+            bitcount_t next = smax(gnext, smax(qpos, rpos)); \
+            if (next < 0) { \
+                if (!z_zero) { iw_##C##_dbln4(S, (int)(i + 1), hd); } \
+                break; \
+            } \
+            nd += (int)(i - next + 1); \
+            i = next; \
+            if (w_nz && i < cols) { \
+                const uint64_t *tbl = (const uint64_t *)curve->comb_G; \
+                bitcount_t col; \
+                for (col = i; col < d; col = (bitcount_t)(col + cols), tbl += tbl_words) { \
+                    uint8_t dig = verify_comb_digit(w, col, d, (NW)); \
+                    int neg = ((dig & 0x80u) != 0) ^ w_even; \
+                    const uint64_t *pt = tbl + (size_t)(dig & 0x7fu) * (2u * (NW)); \
+                    uint64_t gx52[NL], gy52[NL]; \
+                    U64_TO_52(gx52, pt); \
+                    U64_TO_52(gy52, pt + (NW)); \
+                    IW_PACK_4LANES(lhs, gx52, gy52, gx52, gy52, NL); \
+                    iw_mul_##C##_4(tmp, lhs, FinG); \
+                    IW_PERM4_ARR(Qxv, tmp, 0x00, NL); \
+                    IW_PERM4_ARR(Qyv, tmp, 0x55, NL); \
+                    if (neg) { iw_fe##NL##_cneg_4(Qyv, Qyv, iw_set1_4(~0ull), iw_p_##C); } \
+                    IW_VERIFY_ADD_PUB(C, NL, IS_A3, S, &z_zero, &nd, &hd, Qxv, Qyv); \
+                } \
+            } \
+            if (i == qpos) { \
+                int neg = (qd < 0); \
+                unsigned idx = (unsigned)((neg ? -qd : qd) >> 1); \
+                const uint64_t *pt = tabQ + (size_t)idx * (FE_STRIDE); \
+                IW_PACK_L0_4(Qxv, pt, NL); \
+                IW_PACK_L0_4(Qyv, pt + NL, NL); \
+                if (neg) { iw_fe##NL##_cneg_4(Qyv, Qyv, iw_set1_4(~0ull), iw_p_##C); } \
+                IW_VERIFY_ADD_PUB(C, NL, IS_A3, S, &z_zero, &nd, &hd, Qxv, Qyv); \
+                --qpos; \
+                qd = wmof_next(v1, &qpos, 4, (NW)); \
+            } \
+            if (i == rpos) { \
+                int neg = (rd < 0); \
+                unsigned idx = (unsigned)((neg ? -rd : rd) >> 1); \
+                const uint64_t *pt = tabR + (size_t)idx * (FE_STRIDE); \
+                IW_PACK_L0_4(Qxv, pt, NL); \
+                IW_PACK_L0_4(Qyv, pt + NL, NL); \
+                if (neg) { iw_fe##NL##_cneg_4(Qyv, Qyv, iw_set1_4(~0ull), iw_p_##C); } \
+                IW_VERIFY_ADD_PUB(C, NL, IS_A3, S, &z_zero, &nd, &hd, Qxv, Qyv); \
+                --rpos; \
+                rd = wmof_next(v0, &rpos, 4, (NW)); \
+            } \
+            --i; \
+        } \
+    }
+#endif
+
+#define IW_DEF_VERIFY_HALFSIZE_BODY(C, NL, NW, IS_A3, FE_STRIDE, U64_TO_52, DTBL_SYM, DTBL_W, TBL_IS_SM) \
+IW_NOINLINE uECC_MAYBE_UNUSED uECC_X64_TARGET_IFMA \
+static int x64_ifma_verify_halfsize_##C(uECC_word_t *w, \
+                                        const uECC_word_t *v1, \
+                                        const uECC_word_t *v0, \
+                                        const uECC_word_t *Q, \
+                                        const uECC_word_t *R, \
+                                        uECC_Curve curve) { \
+    iw_u64x4 S[NL], Qxv[NL], Qyv[NL], Fin4[NL], FinG[NL], lhs[NL], tmp[NL]; \
+    uint64_t tabQ[4 * (FE_STRIDE)] __attribute__((aligned(32))); \
+    uint64_t tabR[4 * (FE_STRIDE)] __attribute__((aligned(32))); \
+    uint64_t qx52[NL], qy52[NL], rx52[NL], ry52[NL]; \
+    int is_mont = IW_CURVE_IS_MONT(curve); \
+    int w_nz = !uECC_vli_isZero(w, (NW)); \
+    int w_even = 0; \
+    int z_zero = 1; \
+    IW_LOAD_CONST4(Fin4, is_mont ? iw_Ffrom_sm_##C : iw_R2_##C, NL); \
+    IW_LOAD_CONST4(FinG, (TBL_IS_SM) ? iw_Ffrom_sm_##C : iw_R2_##C, NL); \
+    U64_TO_52(qx52, Q); \
+    U64_TO_52(qy52, Q + (NW)); \
+    U64_TO_52(rx52, R); \
+    U64_TO_52(ry52, R + (NW)); \
+    IW_PACK_4LANES(lhs, qx52, qy52, rx52, ry52, NL); \
+    iw_mul_##C##_4(tmp, lhs, Fin4); \
+    IW_UNPACK_LANE4(qx52, tmp, 0, NL); \
+    IW_UNPACK_LANE4(qy52, tmp, 1, NL); \
+    IW_UNPACK_LANE4(rx52, tmp, 2, NL); \
+    IW_UNPACK_LANE4(ry52, tmp, 3, NL); \
+    if (!iw_##C##_precomp_coz(tabQ, qx52, qy52, 4u, 1, curve) || \
+        !iw_##C##_precomp_coz(tabR, rx52, ry52, 4u, 1, curve)) { \
+        return 0; \
+    } \
+    if (w_nz && !(w[0] & 1ull)) { \
+        w_even = 1; \
+        uECC_vli_sub(w, curve->n, w, (NW)); \
+    } \
+    IW_VERIFY_HALFSIZE_LOOP(C, NL, NW, IS_A3, FE_STRIDE, U64_TO_52, DTBL_SYM, DTBL_W) \
+    return z_zero; \
+}
+#else
+#define IW_DEF_VERIFY_HALFSIZE_BODY(C, NL, NW, IS_A3, FE_STRIDE, U64_TO_52, DTBL_SYM, DTBL_W, TBL_IS_SM)
+#endif /* uECC_USE_VERIFY_RECOVERABLE_HALFSIZE */
+
+
 #define IW_DEF_CURVE_ENGINE(C, NL, NW, IS_A3, SEL_DTBL_FN, SEL_COMB_FN, SEL_FE_FN, FE_STRIDE, \
                             U64_TO_52, U52_TO_U64, DTBL_SYM, DTBL_W, DTBL_TOP, NBITS, WIN_W, TBL_IS_SM) \
     IW_DEF_MADD4_##NL(C) \
@@ -2673,7 +2866,8 @@ static int x64_ifma_verify_##C(uECC_word_t *rx, uECC_RY_PARAM uECC_word_t *z, \
     IW_DEF_DESKTOP_##C(C, NL, NW, SEL_DTBL_FN, U64_TO_52, DTBL_SYM, DTBL_W, DTBL_TOP, TBL_IS_SM) \
     IW_DEF_WINDOWED_##C(C, NL, NW, IS_A3, SEL_FE_FN, FE_STRIDE, U64_TO_52, NBITS, WIN_W) \
     IW_DEF_COMB_##C(C, NL, NW, IS_A3, SEL_COMB_FN, U64_TO_52, TBL_IS_SM) \
-    IW_DEF_VERIFY_##C(C, NL, NW, IS_A3, FE_STRIDE, U64_TO_52, U52_TO_U64, DTBL_SYM, DTBL_W, DTBL_TOP, NBITS, TBL_IS_SM)
+    IW_DEF_VERIFY_##C(C, NL, NW, IS_A3, FE_STRIDE, U64_TO_52, U52_TO_U64, DTBL_SYM, DTBL_W, DTBL_TOP, NBITS, TBL_IS_SM) \
+    IW_DEF_VERIFY_HALFSIZE_##C(C, NL, NW, IS_A3, FE_STRIDE, U64_TO_52, DTBL_SYM, DTBL_W, TBL_IS_SM)
 
 /* 256-bit curves: scalar 4x64 BMI2+ADX beats single-lane 5x52 IFMA on ECDH,
    L5 Comb, and Verify, while 8-way zmm IFMA beats scalar ADX by -18% to -35%
@@ -2698,6 +2892,7 @@ static int x64_ifma_verify_##C(uECC_word_t *rx, uECC_RY_PARAM uECC_word_t *z, \
 #define IW_DEF_WINDOWED_secp384r1 IW_DEF_WINDOWED_BODY
 #define IW_DEF_COMB_secp384r1     IW_DEF_COMB_BODY
 #define IW_DEF_VERIFY_secp384r1   IW_DEF_VERIFY_BODY
+#define IW_DEF_VERIFY_HALFSIZE_secp384r1 IW_DEF_VERIFY_HALFSIZE_BODY
 #define IW_VERIFY_LOOP_secp384r1  IW_VERIFY_LOOP_BODY
 IW_DEF_DBL_A3_8(secp384r1)
 IW_DEF_CURVE_ENGINE(secp384r1, 8, 6, 1, iw_ct_sel_96b, iw_ct_sel_96b, iw_ct_sel_128b_ymm, 16u,
@@ -2711,6 +2906,7 @@ IW_DEF_CURVE_ENGINE(secp384r1, 8, 6, 1, iw_ct_sel_96b, iw_ct_sel_96b, iw_ct_sel_
 #define IW_DEF_WINDOWED_brainpoolP384r1 IW_DEF_WINDOWED_BODY
 #define IW_DEF_COMB_brainpoolP384r1     IW_DEF_COMB_BODY
 #define IW_DEF_VERIFY_brainpoolP384r1   IW_DEF_VERIFY_BODY
+#define IW_DEF_VERIFY_HALFSIZE_brainpoolP384r1 IW_DEF_VERIFY_HALFSIZE_BODY
 #define IW_VERIFY_LOOP_brainpoolP384r1  IW_VERIFY_LOOP_BODY
 #if uECC_USE_BRAINPOOL_TWIST
 IW_DEF_DBL_A3_8(brainpoolP384r1)
@@ -2870,6 +3066,33 @@ static int x64_ifma_verify_wmof(int *handled,
     return 0;
 }
 #endif
+
+#if uECC_USE_VERIFY_RECOVERABLE_HALFSIZE
+uECC_MAYBE_UNUSED
+static int x64_ifma_verify_halfsize(int *handled,
+                                    uECC_word_t *w,
+                                    const uECC_word_t *v1,
+                                    const uECC_word_t *v0,
+                                    const uECC_word_t *Q,
+                                    const uECC_word_t *R,
+                                    uECC_Curve curve) {
+#if uECC_SUPPORTS_secp384r1
+    if (uECC_IS_SECP384R1(curve)) {
+        *handled = 1;
+        return x64_ifma_verify_halfsize_secp384r1(w, v1, v0, Q, R, curve);
+    }
+#endif
+#if uECC_SUPPORTS_brainpoolP384r1
+    if (IW_IS_BP384(curve)) {
+        *handled = 1;
+        return x64_ifma_verify_halfsize_brainpoolP384r1(w, v1, v0, Q, R, curve);
+    }
+#endif
+    *handled = 0;
+    (void)w; (void)v1; (void)v0; (void)Q; (void)R; (void)curve;
+    return 0;
+}
+#endif /* uECC_USE_VERIFY_RECOVERABLE_HALFSIZE */
 
 #endif /* uECC_ACTIVE_X64_IFMA_WEIER */
 #endif /* _UECC_ASM_X64_IFMA_WEIER_H_ */

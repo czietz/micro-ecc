@@ -197,7 +197,15 @@ static int test_curve(const char *name, uECC_Curve curve, const uECC_HashContext
             printf("FAIL %s: recovered key mismatch (random, i=%d)\n", name, i);
             return 0;
         }
-        /* Flipping y-parity must recover a different point (not equal to pub) */
+        if (!uECC_verify_recoverable(pub, hash, comp_sz, sig, recid, curve)) {
+            printf("FAIL %s: verify_recoverable (random, i=%d)\n", name, i);
+            return 0;
+        }
+        /* Flipping y-parity must recover a different point (not equal to pub) and fail verify_recoverable */
+        if (uECC_verify_recoverable(pub, hash, comp_sz, sig, (uint8_t)(recid ^ 1u), curve)) {
+            printf("FAIL %s: verify_recoverable accepted wrong recid (i=%d)\n", name, i);
+            return 0;
+        }
         if (uECC_recover_public_key(hash, comp_sz, sig, (uint8_t)(recid ^ 1u), rec, curve) &&
                 memcmp(rec, pub, pub_sz) == 0) {
             printf("FAIL %s: wrong recid unexpectedly recovered same pubkey\n", name);
@@ -223,6 +231,10 @@ static int test_curve(const char *name, uECC_Curve curve, const uECC_HashContext
         if (!uECC_recover_public_key(hash, comp_sz, sig, recid_det, rec, curve) ||
                 memcmp(rec, pub, pub_sz) != 0) {
             printf("FAIL %s: recover_public_key (deterministic, i=%d)\n", name, i);
+            return 0;
+        }
+        if (!uECC_verify_recoverable(pub, hash, comp_sz, sig, recid_det, curve)) {
+            printf("FAIL %s: verify_recoverable (deterministic, i=%d)\n", name, i);
             return 0;
         }
 #else
@@ -295,6 +307,10 @@ static int test_curve(const char *name, uECC_Curve curve, const uECC_HashContext
                 printf("FAIL %s: recover after normalize mismatch (i=%d)\n", name, i);
                 return 0;
             }
+            if (!uECC_verify_recoverable(pub, hash, comp_sz, sig2, recid_norm, curve)) {
+                printf("FAIL %s: verify_recoverable after normalize (i=%d)\n", name, i);
+                return 0;
+            }
 #endif
         }
 #endif
@@ -342,18 +358,21 @@ static int test_curve(const char *name, uECC_Curve curve, const uECC_HashContext
 
 #if uECC_SUPPORT_RECOVER_PUBKEY
     /* Negative recovery checks: invalid recid, zero r/s, r/s >= n, non-residue x */
-    if (uECC_recover_public_key(hash, comp_sz, sig, 4, rec, curve)) {
-        printf("FAIL %s: recover accepted recid=4\n", name);
+    if (uECC_recover_public_key(hash, comp_sz, sig, 4, rec, curve) ||
+            uECC_verify_recoverable(pub, hash, comp_sz, sig, 4, curve)) {
+        printf("FAIL %s: accepted recid=4\n", name);
         return 0;
     }
     memset(sig2, 0, sig_sz);
-    if (uECC_recover_public_key(hash, comp_sz, sig2, 0, rec, curve)) {
-        printf("FAIL %s: recover accepted zero sig\n", name);
+    if (uECC_recover_public_key(hash, comp_sz, sig2, 0, rec, curve) ||
+            uECC_verify_recoverable(pub, hash, comp_sz, sig2, 0, curve)) {
+        printf("FAIL %s: accepted zero sig\n", name);
         return 0;
     }
     memset(sig2, 0xFF, sig_sz);
-    if (uECC_recover_public_key(hash, comp_sz, sig2, 0, rec, curve)) {
-        printf("FAIL %s: recover accepted r,s >= n\n", name);
+    if (uECC_recover_public_key(hash, comp_sz, sig2, 0, rec, curve) ||
+            uECC_verify_recoverable(pub, hash, comp_sz, sig2, 0, curve)) {
+        printf("FAIL %s: accepted r,s >= n\n", name);
         return 0;
     }
     /* Probe small r = 1..64 so we hit both quadratic residues and non-residues (incl. secp224r1). */
@@ -367,11 +386,17 @@ static int test_curve(const char *name, uECC_Curve curve, const uECC_HashContext
             sig2[comp_sz - 1] = (uint8_t)rx_try;
             if (uECC_recover_public_key(hash, comp_sz, sig2, 0, rec, curve)) {
                 if (!uECC_valid_public_key(rec, curve) ||
-                        !uECC_verify(rec, hash, comp_sz, sig2, curve)) {
+                        !uECC_verify(rec, hash, comp_sz, sig2, curve) ||
+                        !uECC_verify_recoverable(rec, hash, comp_sz, sig2, 0, curve) ||
+                        uECC_verify_recoverable(rec, hash, comp_sz, sig2, 1, curve)) {
                     printf("FAIL %s: recovered key for r=%u did not verify\n", name, rx_try);
                     return 0;
                 }
             } else {
+                if (uECC_verify_recoverable(pub, hash, comp_sz, sig2, 0, curve)) {
+                    printf("FAIL %s: verify_recoverable accepted non-residue r=%u\n", name, rx_try);
+                    return 0;
+                }
                 saw_nonres = 1;
             }
         }
@@ -397,13 +422,17 @@ static int test_curve(const char *name, uECC_Curve curve, const uECC_HashContext
                     uint64_t rec3_buf[12] = {0};
                     uint8_t *rec3 = (uint8_t *)rec3_buf;
                     if (!uECC_valid_public_key(rec, curve) ||
-                            !uECC_verify(rec, hash, comp_sz, sig2, curve)) {
+                            !uECC_verify(rec, hash, comp_sz, sig2, curve) ||
+                            !uECC_verify_recoverable(rec, hash, comp_sz, sig2, 2, curve) ||
+                            uECC_verify_recoverable(rec, hash, comp_sz, sig2, 0, curve)) {
                         printf("FAIL %s: recid=2 recovered key did not verify\n", name);
                         return 0;
                     }
                     if (!uECC_recover_public_key(hash, comp_sz, sig2, 3, rec3, curve) ||
                             !uECC_valid_public_key(rec3, curve) ||
                             !uECC_verify(rec3, hash, comp_sz, sig2, curve) ||
+                            !uECC_verify_recoverable(rec3, hash, comp_sz, sig2, 3, curve) ||
+                            uECC_verify_recoverable(rec3, hash, comp_sz, sig2, 2, curve) ||
                             memcmp(rec, rec3, pub_sz) == 0) {
                         printf("FAIL %s: recid=3 recovered key check failed\n", name);
                         return 0;

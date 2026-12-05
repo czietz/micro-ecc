@@ -460,6 +460,18 @@ int uECC_recover_public_key_sha256(const uint8_t *message,
     return uECC_recover_public_key(digest, uECC_SHA256_RESULT_SIZE,
                                    signature, recovery_id, public_key, curve);
 }
+
+int uECC_verify_recoverable_sha256(const uint8_t *public_key,
+                                   const uint8_t *message,
+                                   size_t message_size,
+                                   const uint8_t *signature,
+                                   uint8_t recovery_id,
+                                   uECC_Curve curve) {
+    uint8_t digest[uECC_SHA256_RESULT_SIZE];
+    uECC_sha256_hash_message(message, message_size, digest);
+    return uECC_verify_recoverable(public_key, digest, uECC_SHA256_RESULT_SIZE,
+                                   signature, recovery_id, curve);
+}
 #endif
 #endif /* uECC_HAS_ECDSA */
 

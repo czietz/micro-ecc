@@ -176,9 +176,9 @@ native width (see types.h). */
     #define uECC_SUPPORT_COMPRESSED_POINT 1
 #endif
 
-/* Specifies whether ECDSA recoverable signing and public key recovery
-   (uECC_sign_recoverable, uECC_sign_deterministic_recoverable, and
-   uECC_recover_public_key) are compiled in.
+/* Specifies whether ECDSA recoverable signing, public key recovery, and recoverable
+   verification (uECC_sign_recoverable, uECC_sign_deterministic_recoverable,
+   uECC_recover_public_key, and uECC_verify_recoverable) are compiled in.
    Disabled by default to avoid code-size overhead when unused. Set to 1 to enable. */
 #ifndef uECC_SUPPORT_RECOVER_PUBKEY
     #define uECC_SUPPORT_RECOVER_PUBKEY 0
@@ -720,6 +720,28 @@ int uECC_recover_public_key(const uint8_t *message_hash,
                             uint8_t recovery_id,
                             uint8_t *public_key,
                             uECC_Curve curve);
+
+/* uECC_verify_recoverable() function.
+Verify an ECDSA recoverable signature (signature, recovery_id) against a known uncompressed
+public key and message hash. Returns 1 if and only if uECC_recover_public_key() succeeds
+and produces the exact same uncompressed public key bytes as public_key.
+Validates recovery_id (0..3), signature (1 <= r, s < n), and public_key internally.
+
+Inputs:
+    public_key   - The signer's uncompressed public key (2 * curve size bytes).
+    message_hash - The hash of the signed data.
+    hash_size    - The size of message_hash in bytes.
+    signature    - The signature value (r || s).
+    recovery_id  - Raw recovery ID in the range 0..3.
+
+Returns 1 if the recoverable signature is valid for public_key, 0 otherwise.
+*/
+int uECC_verify_recoverable(const uint8_t *public_key,
+                            const uint8_t *message_hash,
+                            unsigned hash_size,
+                            const uint8_t *signature,
+                            uint8_t recovery_id,
+                            uECC_Curve curve);
 #endif /* uECC_SUPPORT_RECOVER_PUBKEY */
 
 #if uECC_SUPPORTS_SHA256
@@ -787,6 +809,17 @@ int uECC_recover_public_key_sha256(const uint8_t *message,
                                    const uint8_t *signature,
                                    uint8_t recovery_id,
                                    uint8_t *public_key,
+                                   uECC_Curve curve);
+
+/* uECC_verify_recoverable_sha256() function.
+Hash a raw message with SHA-256 and verify a recoverable ECDSA signature (signature,
+recovery_id) against public_key (see uECC_verify_recoverable()).
+*/
+int uECC_verify_recoverable_sha256(const uint8_t *public_key,
+                                   const uint8_t *message,
+                                   size_t message_size,
+                                   const uint8_t *signature,
+                                   uint8_t recovery_id,
                                    uECC_Curve curve);
 #endif /* uECC_SUPPORT_RECOVER_PUBKEY */
 #endif /* uECC_SUPPORTS_SHA256 */
@@ -856,6 +889,17 @@ int uECC_recover_public_key_sha512(const uint8_t *message,
                                    const uint8_t *signature,
                                    uint8_t recovery_id,
                                    uint8_t *public_key,
+                                   uECC_Curve curve);
+
+/* uECC_verify_recoverable_sha512() function.
+Hash a raw message with SHA-512 and verify a recoverable ECDSA signature (signature,
+recovery_id) against public_key (see uECC_verify_recoverable()).
+*/
+int uECC_verify_recoverable_sha512(const uint8_t *public_key,
+                                   const uint8_t *message,
+                                   size_t message_size,
+                                   const uint8_t *signature,
+                                   uint8_t recovery_id,
                                    uECC_Curve curve);
 #endif /* uECC_SUPPORT_RECOVER_PUBKEY */
 #endif /* uECC_SUPPORTS_SHA512 */

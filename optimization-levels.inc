@@ -1315,6 +1315,21 @@
     #error "uECC_ED25519_FAST_SUBGROUP must be 0 or 1"
 #endif
 
+/* uECC_VERIFY_RECOVERABLE_HALFSIZE - Enables Antipa 2005 / Pornin ePrint 2020/454
+   half-size scalar recoverable ECDSA verification in uECC_verify_recoverable() via 2D
+   Lagrange lattice reduction mod n. Replaces full-size N-doubling [u1]G + [u2]Q == R
+   with ~N/2-doubling [w]G + [v1]Q - [v0]R == O, interleaving existing fixed-base comb
+   tables (or 0-doubling desktop tables) for [w]G with 0 extra ROM tables while
+   preserving exact equivalence with uECC_recover_public_key() + public-key compare.
+   Clean no-op when 0, at L0, or when !uECC_SUPPORT_RECOVER_PUBKEY || !uECC_HAS_ECDSA
+   || !uECC_FIXED_BASE_COMB. Default: 0 (opt-in until Pareto sweep). */
+#ifndef uECC_VERIFY_RECOVERABLE_HALFSIZE
+    #define uECC_VERIFY_RECOVERABLE_HALFSIZE 0
+#endif
+#if (uECC_VERIFY_RECOVERABLE_HALFSIZE < 0) || (uECC_VERIFY_RECOVERABLE_HALFSIZE > 1)
+    #error "uECC_VERIFY_RECOVERABLE_HALFSIZE must be 0 or 1"
+#endif
+
 /* uECC_VERIFY_NO_FINAL_INV - If nonzero, uECC_verify() checks the Jacobian result directly
    (X == r * Z^2 or X == (r + n) * Z^2 mod p) instead of computing a final field inversion 1/Z. */
 #ifndef uECC_VERIFY_NO_FINAL_INV
@@ -1894,6 +1909,16 @@
    one Weierstrass curve enabled (clean no-op at L0 or Curve25519-only builds). */
 #define uECC_USE_COZ_DBLU \
     (uECC_COZ_DBLU && (uECC_OPTIMIZATION_LEVEL >= 1) && uECC_HAS_WEIERSTRASS)
+
+/* Effective ALGO-14 predicate: active only when uECC_VERIFY_RECOVERABLE_HALFSIZE=1
+   at L1..L6 with ECDSA, recoverable public-key support, a fixed-base comb table
+   (L3..L6 by default; L0-L2 have no fixed-base table for [w]G), and at least one
+   non-GLV curve (when secp256k1 GLV is active at L6, GLV already achieves 128 doublings
+   without 2D Lagrange reduction or R precomputation). */
+#define uECC_USE_VERIFY_RECOVERABLE_HALFSIZE \
+    (uECC_VERIFY_RECOVERABLE_HALFSIZE && (uECC_OPTIMIZATION_LEVEL >= 1) && \
+     uECC_HAS_ECDSA && uECC_SUPPORT_RECOVER_PUBKEY && uECC_FIXED_BASE_COMB && \
+     uECC_NEED_NON_GLV_VERIFY)
 
 /* ---- Compile-time diagnostics for broken or strictly-lossy option combinations ---- */
 
