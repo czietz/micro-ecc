@@ -178,10 +178,772 @@ uECC_VLI_MAYBE_UNUSED uECC_VLI_API void uECC_vli_rshift1(uECC_word_t *vli, wordc
 #define asm_rshift1 1
 
 /* ============================================================================
-   Modular addition and subtraction (constant-time in-place when CT=1)
+   Modular addition and subtraction (constant-time in-place when CT=1, or
+   1-pass register-resident CT when uECC_RV_CT_MODADDSUB=1)
    ============================================================================ */
 
-#if uECC_CONSTANT_TIME
+#if uECC_RV_CT_MODADDSUB
+#if uECC_HAS_WEIERSTRASS || uECC_ENABLE_VLI_API
+
+#define uECC_RV32_MODADDSUB_NEED_5 (uECC_SUPPORTS_160 || uECC_ENABLE_VLI_API)
+#define uECC_RV32_MODADDSUB_NEED_6 (uECC_SUPPORTS_160 || uECC_SUPPORTS_192 || uECC_ENABLE_VLI_API)
+#define uECC_RV32_MODADDSUB_NEED_7 (uECC_SUPPORTS_224 || uECC_ENABLE_VLI_API)
+#define uECC_RV32_MODADDSUB_NEED_8 (uECC_SUPPORTS_256 || uECC_ENABLE_VLI_API)
+#define uECC_RV32_MODADDSUB_NEED_12 (uECC_SUPPORTS_384 || uECC_ENABLE_VLI_API)
+#define uECC_RV32_MODADDSUB_NEED_GENERIC (uECC_ENABLE_VLI_API)
+#define uECC_RV32_MODADDSUB_MULTI \
+    ((uECC_RV32_MODADDSUB_NEED_5 + uECC_RV32_MODADDSUB_NEED_6 + \
+      uECC_RV32_MODADDSUB_NEED_7 + uECC_RV32_MODADDSUB_NEED_8 + \
+      uECC_RV32_MODADDSUB_NEED_12 + uECC_RV32_MODADDSUB_NEED_GENERIC) > 1)
+
+#define uECC_RV32_MA_ADD(dst, off) \
+    "lw   t5, " #off "(a1) \n\t" \
+    "lw   t6, " #off "(a2) \n\t" \
+    "add  " dst ", t5, t4 \n\t" \
+    "sltu t4, " dst ", t4 \n\t" \
+    "add  " dst ", " dst ", t6 \n\t" \
+    "sltu t0, " dst ", t6 \n\t" \
+    "or   t4, t4, t0 \n\t"
+
+#define uECC_RV32_MA_SUB(dst, s, off) \
+    "lw   t6, " #off "(a3) \n\t" \
+    "sltu a1, " s ", t6 \n\t" \
+    "sub  " dst ", " s ", t6 \n\t" \
+    "sltu t6, " dst ", t5 \n\t" \
+    "sub  " dst ", " dst ", t5 \n\t" \
+    "or   t5, a1, t6 \n\t"
+
+#if uECC_RV_HAS_ZBB
+#define uECC_RV32_MA_SEL_SW(s, d, off) \
+    "and  " d ", " d ", t4 \n\t" \
+    "andn " s ", " s ", t4 \n\t" \
+    "or   " s ", " s ", " d " \n\t" \
+    "sw   " s ", " #off "(a0) \n\t"
+#else
+#define uECC_RV32_MA_SEL_SW(s, d, off) \
+    "xor  t6, " d ", " s " \n\t" \
+    "and  t6, t6, t4 \n\t" \
+    "xor  " s ", " s ", t6 \n\t" \
+    "sw   " s ", " #off "(a0) \n\t"
+#endif
+
+#define uECC_RV32_MS_SUB(dst, off) \
+    "lw   t5, " #off "(a1) \n\t" \
+    "lw   t6, " #off "(a2) \n\t" \
+    "sltu t0, t5, t6 \n\t" \
+    "sub  " dst ", t5, t6 \n\t" \
+    "sltu t1, " dst ", t4 \n\t" \
+    "sub  " dst ", " dst ", t4 \n\t" \
+    "or   t4, t0, t1 \n\t"
+
+#define uECC_RV32_MS_ADD(d, off) \
+    "lw   t6, " #off "(a3) \n\t" \
+    "and  t6, t6, t4 \n\t" \
+    "add  " d ", " d ", t5 \n\t" \
+    "sltu t5, " d ", t5 \n\t" \
+    "add  " d ", " d ", t6 \n\t" \
+    "sltu t0, " d ", t6 \n\t" \
+    "or   t5, t5, t0 \n\t" \
+    "sw   " d ", " #off "(a0) \n\t"
+
+#define uECC_RV32_MS_ADD_LAST(d, off) \
+    "lw   t6, " #off "(a3) \n\t" \
+    "and  t6, t6, t4 \n\t" \
+    "add  " d ", " d ", t5 \n\t" \
+    "add  " d ", " d ", t6 \n\t" \
+    "sw   " d ", " #off "(a0) \n\t"
+
+#define uECC_RV32_MA12_BR(s, off) \
+    "lw   t6, " #off "(a3) \n\t" \
+    "sltu a1, " s ", t6 \n\t" \
+    "sub  t0, " s ", t6 \n\t" \
+    "sltu t6, t0, t5 \n\t" \
+    "or   t5, a1, t6 \n\t"
+
+#define uECC_RV32_MA12_MSUB(s, off) \
+    "lw   t6, " #off "(a3) \n\t" \
+    "and  t6, t6, t4 \n\t" \
+    "sltu t0, " s ", t6 \n\t" \
+    "sub  " s ", " s ", t6 \n\t" \
+    "sltu t1, " s ", t5 \n\t" \
+    "sub  " s ", " s ", t5 \n\t" \
+    "or   t5, t0, t1 \n\t" \
+    "sw   " s ", " #off "(a0) \n\t"
+
+#if uECC_RV32_MODADDSUB_NEED_5
+uECC_NOINLINE
+static void rv32_vli_modAdd_5(uECC_word_t *result,
+                              const uECC_word_t *left,
+                              const uECC_word_t *right,
+                              const uECC_word_t *mod) {
+    register uECC_word_t *a0 __asm__("a0") = result;
+    register const uECC_word_t *a1 __asm__("a1") = left;
+    register const uECC_word_t *a2 __asm__("a2") = right;
+    register const uECC_word_t *a3 __asm__("a3") = mod;
+    __asm__ volatile (
+        "lw   t5, 0(a1) \n\t"
+        "lw   t6, 0(a2) \n\t"
+        "add  a4, t5, t6 \n\t"
+        "sltu t4, a4, t6 \n\t"
+        uECC_RV32_MA_ADD("a5", 4)
+        uECC_RV32_MA_ADD("a6", 8)
+        uECC_RV32_MA_ADD("a7", 12)
+        uECC_RV32_MA_ADD("s1", 16)
+        "lw   t6, 0(a3) \n\t"
+        "sltu t5, a4, t6 \n\t"
+        "sub  t0, a4, t6 \n\t"
+        uECC_RV32_MA_SUB("t1", "a5", 4)
+        uECC_RV32_MA_SUB("t2", "a6", 8)
+        uECC_RV32_MA_SUB("t3", "a7", 12)
+        uECC_RV32_MA_SUB("s2", "s1", 16)
+        "xori t5, t5, 1 \n\t"
+        "or   t4, t4, t5 \n\t"
+        "sub  t4, zero, t4 \n\t"
+        uECC_RV32_MA_SEL_SW("a4", "t0", 0)
+        uECC_RV32_MA_SEL_SW("a5", "t1", 4)
+        uECC_RV32_MA_SEL_SW("a6", "t2", 8)
+        uECC_RV32_MA_SEL_SW("a7", "t3", 12)
+        uECC_RV32_MA_SEL_SW("s1", "s2", 16)
+        : "+r" (a0), "+r" (a1), "+r" (a2), "+r" (a3)
+        :
+        : "a4", "a5", "a6", "a7", "t0", "t1", "t2", "t3", "t4", "t5", "t6",
+          "s1", "s2", "memory"
+    );
+}
+
+uECC_NOINLINE
+static void rv32_vli_modSub_5(uECC_word_t *result,
+                              const uECC_word_t *left,
+                              const uECC_word_t *right,
+                              const uECC_word_t *mod) {
+    register uECC_word_t *a0 __asm__("a0") = result;
+    register const uECC_word_t *a1 __asm__("a1") = left;
+    register const uECC_word_t *a2 __asm__("a2") = right;
+    register const uECC_word_t *a3 __asm__("a3") = mod;
+    __asm__ volatile (
+        "lw   t5, 0(a1) \n\t"
+        "lw   t6, 0(a2) \n\t"
+        "sltu t4, t5, t6 \n\t"
+        "sub  a4, t5, t6 \n\t"
+        uECC_RV32_MS_SUB("a5", 4)
+        uECC_RV32_MS_SUB("a6", 8)
+        uECC_RV32_MS_SUB("a7", 12)
+        uECC_RV32_MS_SUB("s1", 16)
+        "sub  t4, zero, t4 \n\t"
+        "lw   t6, 0(a3) \n\t"
+        "and  t6, t6, t4 \n\t"
+        "add  a4, a4, t6 \n\t"
+        "sltu t5, a4, t6 \n\t"
+        "sw   a4, 0(a0) \n\t"
+        uECC_RV32_MS_ADD("a5", 4)
+        uECC_RV32_MS_ADD("a6", 8)
+        uECC_RV32_MS_ADD("a7", 12)
+        uECC_RV32_MS_ADD_LAST("s1", 16)
+        : "+r" (a0), "+r" (a1), "+r" (a2), "+r" (a3)
+        :
+        : "a4", "a5", "a6", "a7", "t0", "t1", "t4", "t5", "t6", "s1", "memory"
+    );
+}
+#endif /* uECC_RV32_MODADDSUB_NEED_5 */
+
+#if uECC_RV32_MODADDSUB_NEED_6
+uECC_NOINLINE
+static void rv32_vli_modAdd_6(uECC_word_t *result,
+                              const uECC_word_t *left,
+                              const uECC_word_t *right,
+                              const uECC_word_t *mod) {
+    register uECC_word_t *a0 __asm__("a0") = result;
+    register const uECC_word_t *a1 __asm__("a1") = left;
+    register const uECC_word_t *a2 __asm__("a2") = right;
+    register const uECC_word_t *a3 __asm__("a3") = mod;
+    __asm__ volatile (
+        "lw   t5, 0(a1) \n\t"
+        "lw   t6, 0(a2) \n\t"
+        "add  a4, t5, t6 \n\t"
+        "sltu t4, a4, t6 \n\t"
+        uECC_RV32_MA_ADD("a5", 4)
+        uECC_RV32_MA_ADD("a6", 8)
+        uECC_RV32_MA_ADD("a7", 12)
+        uECC_RV32_MA_ADD("s1", 16)
+        uECC_RV32_MA_ADD("s2", 20)
+        "lw   t6, 0(a3) \n\t"
+        "sltu t5, a4, t6 \n\t"
+        "sub  t0, a4, t6 \n\t"
+        uECC_RV32_MA_SUB("t1", "a5", 4)
+        uECC_RV32_MA_SUB("t2", "a6", 8)
+        uECC_RV32_MA_SUB("t3", "a7", 12)
+        uECC_RV32_MA_SUB("s3", "s1", 16)
+        uECC_RV32_MA_SUB("s4", "s2", 20)
+        "xori t5, t5, 1 \n\t"
+        "or   t4, t4, t5 \n\t"
+        "sub  t4, zero, t4 \n\t"
+        uECC_RV32_MA_SEL_SW("a4", "t0", 0)
+        uECC_RV32_MA_SEL_SW("a5", "t1", 4)
+        uECC_RV32_MA_SEL_SW("a6", "t2", 8)
+        uECC_RV32_MA_SEL_SW("a7", "t3", 12)
+        uECC_RV32_MA_SEL_SW("s1", "s3", 16)
+        uECC_RV32_MA_SEL_SW("s2", "s4", 20)
+        : "+r" (a0), "+r" (a1), "+r" (a2), "+r" (a3)
+        :
+        : "a4", "a5", "a6", "a7", "t0", "t1", "t2", "t3", "t4", "t5", "t6",
+          "s1", "s2", "s3", "s4", "memory"
+    );
+}
+
+uECC_NOINLINE
+static void rv32_vli_modSub_6(uECC_word_t *result,
+                              const uECC_word_t *left,
+                              const uECC_word_t *right,
+                              const uECC_word_t *mod) {
+    register uECC_word_t *a0 __asm__("a0") = result;
+    register const uECC_word_t *a1 __asm__("a1") = left;
+    register const uECC_word_t *a2 __asm__("a2") = right;
+    register const uECC_word_t *a3 __asm__("a3") = mod;
+    __asm__ volatile (
+        "lw   t5, 0(a1) \n\t"
+        "lw   t6, 0(a2) \n\t"
+        "sltu t4, t5, t6 \n\t"
+        "sub  a4, t5, t6 \n\t"
+        uECC_RV32_MS_SUB("a5", 4)
+        uECC_RV32_MS_SUB("a6", 8)
+        uECC_RV32_MS_SUB("a7", 12)
+        uECC_RV32_MS_SUB("s1", 16)
+        uECC_RV32_MS_SUB("s2", 20)
+        "sub  t4, zero, t4 \n\t"
+        "lw   t6, 0(a3) \n\t"
+        "and  t6, t6, t4 \n\t"
+        "add  a4, a4, t6 \n\t"
+        "sltu t5, a4, t6 \n\t"
+        "sw   a4, 0(a0) \n\t"
+        uECC_RV32_MS_ADD("a5", 4)
+        uECC_RV32_MS_ADD("a6", 8)
+        uECC_RV32_MS_ADD("a7", 12)
+        uECC_RV32_MS_ADD("s1", 16)
+        uECC_RV32_MS_ADD_LAST("s2", 20)
+        : "+r" (a0), "+r" (a1), "+r" (a2), "+r" (a3)
+        :
+        : "a4", "a5", "a6", "a7", "t0", "t1", "t4", "t5", "t6", "s1", "s2", "memory"
+    );
+}
+#endif /* uECC_RV32_MODADDSUB_NEED_6 */
+
+#if uECC_RV32_MODADDSUB_NEED_7
+uECC_NOINLINE
+static void rv32_vli_modAdd_7(uECC_word_t *result,
+                              const uECC_word_t *left,
+                              const uECC_word_t *right,
+                              const uECC_word_t *mod) {
+    register uECC_word_t *a0 __asm__("a0") = result;
+    register const uECC_word_t *a1 __asm__("a1") = left;
+    register const uECC_word_t *a2 __asm__("a2") = right;
+    register const uECC_word_t *a3 __asm__("a3") = mod;
+    __asm__ volatile (
+        "lw   t5, 0(a1) \n\t"
+        "lw   t6, 0(a2) \n\t"
+        "add  a4, t5, t6 \n\t"
+        "sltu t4, a4, t6 \n\t"
+        uECC_RV32_MA_ADD("a5", 4)
+        uECC_RV32_MA_ADD("a6", 8)
+        uECC_RV32_MA_ADD("a7", 12)
+        uECC_RV32_MA_ADD("s1", 16)
+        uECC_RV32_MA_ADD("s2", 20)
+        uECC_RV32_MA_ADD("s3", 24)
+        "lw   t6, 0(a3) \n\t"
+        "sltu t5, a4, t6 \n\t"
+        "sub  t0, a4, t6 \n\t"
+        uECC_RV32_MA_SUB("t1", "a5", 4)
+        uECC_RV32_MA_SUB("t2", "a6", 8)
+        uECC_RV32_MA_SUB("t3", "a7", 12)
+        uECC_RV32_MA_SUB("s4", "s1", 16)
+        uECC_RV32_MA_SUB("s5", "s2", 20)
+        uECC_RV32_MA_SUB("s6", "s3", 24)
+        "xori t5, t5, 1 \n\t"
+        "or   t4, t4, t5 \n\t"
+        "sub  t4, zero, t4 \n\t"
+        uECC_RV32_MA_SEL_SW("a4", "t0", 0)
+        uECC_RV32_MA_SEL_SW("a5", "t1", 4)
+        uECC_RV32_MA_SEL_SW("a6", "t2", 8)
+        uECC_RV32_MA_SEL_SW("a7", "t3", 12)
+        uECC_RV32_MA_SEL_SW("s1", "s4", 16)
+        uECC_RV32_MA_SEL_SW("s2", "s5", 20)
+        uECC_RV32_MA_SEL_SW("s3", "s6", 24)
+        : "+r" (a0), "+r" (a1), "+r" (a2), "+r" (a3)
+        :
+        : "a4", "a5", "a6", "a7", "t0", "t1", "t2", "t3", "t4", "t5", "t6",
+          "s1", "s2", "s3", "s4", "s5", "s6", "memory"
+    );
+}
+
+uECC_NOINLINE
+static void rv32_vli_modSub_7(uECC_word_t *result,
+                              const uECC_word_t *left,
+                              const uECC_word_t *right,
+                              const uECC_word_t *mod) {
+    register uECC_word_t *a0 __asm__("a0") = result;
+    register const uECC_word_t *a1 __asm__("a1") = left;
+    register const uECC_word_t *a2 __asm__("a2") = right;
+    register const uECC_word_t *a3 __asm__("a3") = mod;
+    __asm__ volatile (
+        "lw   t5, 0(a1) \n\t"
+        "lw   t6, 0(a2) \n\t"
+        "sltu t4, t5, t6 \n\t"
+        "sub  a4, t5, t6 \n\t"
+        uECC_RV32_MS_SUB("a5", 4)
+        uECC_RV32_MS_SUB("a6", 8)
+        uECC_RV32_MS_SUB("a7", 12)
+        uECC_RV32_MS_SUB("s1", 16)
+        uECC_RV32_MS_SUB("s2", 20)
+        uECC_RV32_MS_SUB("s3", 24)
+        "sub  t4, zero, t4 \n\t"
+        "lw   t6, 0(a3) \n\t"
+        "and  t6, t6, t4 \n\t"
+        "add  a4, a4, t6 \n\t"
+        "sltu t5, a4, t6 \n\t"
+        "sw   a4, 0(a0) \n\t"
+        uECC_RV32_MS_ADD("a5", 4)
+        uECC_RV32_MS_ADD("a6", 8)
+        uECC_RV32_MS_ADD("a7", 12)
+        uECC_RV32_MS_ADD("s1", 16)
+        uECC_RV32_MS_ADD("s2", 20)
+        uECC_RV32_MS_ADD_LAST("s3", 24)
+        : "+r" (a0), "+r" (a1), "+r" (a2), "+r" (a3)
+        :
+        : "a4", "a5", "a6", "a7", "t0", "t1", "t4", "t5", "t6",
+          "s1", "s2", "s3", "memory"
+    );
+}
+#endif /* uECC_RV32_MODADDSUB_NEED_7 */
+
+#if uECC_RV32_MODADDSUB_NEED_8
+uECC_NOINLINE
+static void rv32_vli_modAdd_8(uECC_word_t *result,
+                              const uECC_word_t *left,
+                              const uECC_word_t *right,
+                              const uECC_word_t *mod) {
+    register uECC_word_t *a0 __asm__("a0") = result;
+    register const uECC_word_t *a1 __asm__("a1") = left;
+    register const uECC_word_t *a2 __asm__("a2") = right;
+    register const uECC_word_t *a3 __asm__("a3") = mod;
+    __asm__ volatile (
+        "lw   t5, 0(a1) \n\t"
+        "lw   t6, 0(a2) \n\t"
+        "add  a4, t5, t6 \n\t"
+        "sltu t4, a4, t6 \n\t"
+        uECC_RV32_MA_ADD("a5", 4)
+        uECC_RV32_MA_ADD("a6", 8)
+        uECC_RV32_MA_ADD("a7", 12)
+        uECC_RV32_MA_ADD("s1", 16)
+        uECC_RV32_MA_ADD("s2", 20)
+        uECC_RV32_MA_ADD("s3", 24)
+        uECC_RV32_MA_ADD("s4", 28)
+        "lw   t6, 0(a3) \n\t"
+        "sltu t5, a4, t6 \n\t"
+        "sub  t0, a4, t6 \n\t"
+        uECC_RV32_MA_SUB("t1", "a5", 4)
+        uECC_RV32_MA_SUB("t2", "a6", 8)
+        uECC_RV32_MA_SUB("t3", "a7", 12)
+        uECC_RV32_MA_SUB("s5", "s1", 16)
+        uECC_RV32_MA_SUB("s6", "s2", 20)
+        uECC_RV32_MA_SUB("s7", "s3", 24)
+        uECC_RV32_MA_SUB("s8", "s4", 28)
+        "xori t5, t5, 1 \n\t"
+        "or   t4, t4, t5 \n\t"
+        "sub  t4, zero, t4 \n\t"
+        uECC_RV32_MA_SEL_SW("a4", "t0", 0)
+        uECC_RV32_MA_SEL_SW("a5", "t1", 4)
+        uECC_RV32_MA_SEL_SW("a6", "t2", 8)
+        uECC_RV32_MA_SEL_SW("a7", "t3", 12)
+        uECC_RV32_MA_SEL_SW("s1", "s5", 16)
+        uECC_RV32_MA_SEL_SW("s2", "s6", 20)
+        uECC_RV32_MA_SEL_SW("s3", "s7", 24)
+        uECC_RV32_MA_SEL_SW("s4", "s8", 28)
+        : "+r" (a0), "+r" (a1), "+r" (a2), "+r" (a3)
+        :
+        : "a4", "a5", "a6", "a7", "t0", "t1", "t2", "t3", "t4", "t5", "t6",
+          "s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8", "memory"
+    );
+}
+
+uECC_NOINLINE
+static void rv32_vli_modSub_8(uECC_word_t *result,
+                              const uECC_word_t *left,
+                              const uECC_word_t *right,
+                              const uECC_word_t *mod) {
+    register uECC_word_t *a0 __asm__("a0") = result;
+    register const uECC_word_t *a1 __asm__("a1") = left;
+    register const uECC_word_t *a2 __asm__("a2") = right;
+    register const uECC_word_t *a3 __asm__("a3") = mod;
+    __asm__ volatile (
+        "lw   t5, 0(a1) \n\t"
+        "lw   t6, 0(a2) \n\t"
+        "sltu t4, t5, t6 \n\t"
+        "sub  a4, t5, t6 \n\t"
+        uECC_RV32_MS_SUB("a5", 4)
+        uECC_RV32_MS_SUB("a6", 8)
+        uECC_RV32_MS_SUB("a7", 12)
+        uECC_RV32_MS_SUB("s1", 16)
+        uECC_RV32_MS_SUB("s2", 20)
+        uECC_RV32_MS_SUB("s3", 24)
+        uECC_RV32_MS_SUB("s4", 28)
+        "sub  t4, zero, t4 \n\t"
+        "lw   t6, 0(a3) \n\t"
+        "and  t6, t6, t4 \n\t"
+        "add  a4, a4, t6 \n\t"
+        "sltu t5, a4, t6 \n\t"
+        "sw   a4, 0(a0) \n\t"
+        uECC_RV32_MS_ADD("a5", 4)
+        uECC_RV32_MS_ADD("a6", 8)
+        uECC_RV32_MS_ADD("a7", 12)
+        uECC_RV32_MS_ADD("s1", 16)
+        uECC_RV32_MS_ADD("s2", 20)
+        uECC_RV32_MS_ADD("s3", 24)
+        uECC_RV32_MS_ADD_LAST("s4", 28)
+        : "+r" (a0), "+r" (a1), "+r" (a2), "+r" (a3)
+        :
+        : "a4", "a5", "a6", "a7", "t0", "t1", "t4", "t5", "t6",
+          "s1", "s2", "s3", "s4", "memory"
+    );
+}
+#endif /* uECC_RV32_MODADDSUB_NEED_8 */
+
+#if uECC_RV32_MODADDSUB_NEED_12
+/* Zero-stack register-resident 12-word (384-bit) constant-time modAdd and modSub on RV32IM. */
+uECC_NOINLINE
+static void rv32_vli_modAdd_12(uECC_word_t *result,
+                               const uECC_word_t *left,
+                               const uECC_word_t *right,
+                               const uECC_word_t *mod) {
+    register uECC_word_t *a0 __asm__("a0") = result;
+    register const uECC_word_t *a1 __asm__("a1") = left;
+    register const uECC_word_t *a2 __asm__("a2") = right;
+    register const uECC_word_t *a3 __asm__("a3") = mod;
+    __asm__ volatile (
+        "lw   t5, 0(a1) \n\t"
+        "lw   t6, 0(a2) \n\t"
+        "add  a4, t5, t6 \n\t"
+        "sltu t4, a4, t6 \n\t"
+        uECC_RV32_MA_ADD("a5", 4)
+        uECC_RV32_MA_ADD("a6", 8)
+        uECC_RV32_MA_ADD("a7", 12)
+        uECC_RV32_MA_ADD("s1", 16)
+        uECC_RV32_MA_ADD("s2", 20)
+        uECC_RV32_MA_ADD("s3", 24)
+        uECC_RV32_MA_ADD("s4", 28)
+        uECC_RV32_MA_ADD("s5", 32)
+        uECC_RV32_MA_ADD("s6", 36)
+        uECC_RV32_MA_ADD("s7", 40)
+        uECC_RV32_MA_ADD("s8", 44)
+        "lw   t6, 0(a3) \n\t"
+        "sltu t5, a4, t6 \n\t"
+        uECC_RV32_MA12_BR("a5", 4)
+        uECC_RV32_MA12_BR("a6", 8)
+        uECC_RV32_MA12_BR("a7", 12)
+        uECC_RV32_MA12_BR("s1", 16)
+        uECC_RV32_MA12_BR("s2", 20)
+        uECC_RV32_MA12_BR("s3", 24)
+        uECC_RV32_MA12_BR("s4", 28)
+        uECC_RV32_MA12_BR("s5", 32)
+        uECC_RV32_MA12_BR("s6", 36)
+        uECC_RV32_MA12_BR("s7", 40)
+        uECC_RV32_MA12_BR("s8", 44)
+        "xori t5, t5, 1 \n\t"
+        "or   t4, t4, t5 \n\t"
+        "sub  t4, zero, t4 \n\t"
+        "lw   t6, 0(a3) \n\t"
+        "and  t6, t6, t4 \n\t"
+        "sltu t5, a4, t6 \n\t"
+        "sub  a4, a4, t6 \n\t"
+        "sw   a4, 0(a0) \n\t"
+        uECC_RV32_MA12_MSUB("a5", 4)
+        uECC_RV32_MA12_MSUB("a6", 8)
+        uECC_RV32_MA12_MSUB("a7", 12)
+        uECC_RV32_MA12_MSUB("s1", 16)
+        uECC_RV32_MA12_MSUB("s2", 20)
+        uECC_RV32_MA12_MSUB("s3", 24)
+        uECC_RV32_MA12_MSUB("s4", 28)
+        uECC_RV32_MA12_MSUB("s5", 32)
+        uECC_RV32_MA12_MSUB("s6", 36)
+        uECC_RV32_MA12_MSUB("s7", 40)
+        "lw   t6, 44(a3) \n\t"
+        "and  t6, t6, t4 \n\t"
+        "sub  s8, s8, t6 \n\t"
+        "sub  s8, s8, t5 \n\t"
+        "sw   s8, 44(a0) \n\t"
+        : "+r" (a0), "+r" (a1), "+r" (a2), "+r" (a3)
+        :
+        : "a4", "a5", "a6", "a7", "t0", "t1", "t4", "t5", "t6",
+          "s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8", "memory"
+    );
+}
+
+uECC_NOINLINE
+static void rv32_vli_modSub_12(uECC_word_t *result,
+                               const uECC_word_t *left,
+                               const uECC_word_t *right,
+                               const uECC_word_t *mod) {
+    register uECC_word_t *a0 __asm__("a0") = result;
+    register const uECC_word_t *a1 __asm__("a1") = left;
+    register const uECC_word_t *a2 __asm__("a2") = right;
+    register const uECC_word_t *a3 __asm__("a3") = mod;
+    __asm__ volatile (
+        "lw   t5, 0(a1) \n\t"
+        "lw   t6, 0(a2) \n\t"
+        "sltu t4, t5, t6 \n\t"
+        "sub  a4, t5, t6 \n\t"
+        uECC_RV32_MS_SUB("a5", 4)
+        uECC_RV32_MS_SUB("a6", 8)
+        uECC_RV32_MS_SUB("a7", 12)
+        uECC_RV32_MS_SUB("s1", 16)
+        uECC_RV32_MS_SUB("s2", 20)
+        uECC_RV32_MS_SUB("s3", 24)
+        uECC_RV32_MS_SUB("s4", 28)
+        uECC_RV32_MS_SUB("s5", 32)
+        uECC_RV32_MS_SUB("s6", 36)
+        uECC_RV32_MS_SUB("s7", 40)
+        uECC_RV32_MS_SUB("s8", 44)
+        "sub  t4, zero, t4 \n\t"
+        "lw   t6, 0(a3) \n\t"
+        "and  t6, t6, t4 \n\t"
+        "add  a4, a4, t6 \n\t"
+        "sltu t5, a4, t6 \n\t"
+        "sw   a4, 0(a0) \n\t"
+        uECC_RV32_MS_ADD("a5", 4)
+        uECC_RV32_MS_ADD("a6", 8)
+        uECC_RV32_MS_ADD("a7", 12)
+        uECC_RV32_MS_ADD("s1", 16)
+        uECC_RV32_MS_ADD("s2", 20)
+        uECC_RV32_MS_ADD("s3", 24)
+        uECC_RV32_MS_ADD("s4", 28)
+        uECC_RV32_MS_ADD("s5", 32)
+        uECC_RV32_MS_ADD("s6", 36)
+        uECC_RV32_MS_ADD("s7", 40)
+        uECC_RV32_MS_ADD_LAST("s8", 44)
+        : "+r" (a0), "+r" (a1), "+r" (a2), "+r" (a3)
+        :
+        : "a4", "a5", "a6", "a7", "t0", "t1", "t4", "t5", "t6",
+          "s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8", "memory"
+    );
+}
+#endif /* uECC_RV32_MODADDSUB_NEED_12 */
+
+#undef uECC_RV32_MA_ADD
+#undef uECC_RV32_MA_SUB
+#undef uECC_RV32_MA_SEL_SW
+#undef uECC_RV32_MS_SUB
+#undef uECC_RV32_MS_ADD
+#undef uECC_RV32_MS_ADD_LAST
+#undef uECC_RV32_MA12_BR
+#undef uECC_RV32_MA12_MSUB
+
+#if uECC_RV32_MODADDSUB_MULTI
+uECC_NOINLINE
+#endif
+uECC_VLI_MAYBE_UNUSED uECC_VLI_API void uECC_vli_modAdd(uECC_word_t *result,
+                                                        const uECC_word_t *left,
+                                                        const uECC_word_t *right,
+                                                        const uECC_word_t *mod,
+                                                        wordcount_t num_words) {
+#if uECC_ENABLE_VLI_API
+    if (num_words <= 0 || num_words > uECC_MAX_WORDS) {
+        return;
+    }
+#endif
+#if uECC_RV32_MODADDSUB_MULTI
+#if uECC_RV32_MODADDSUB_NEED_8
+    if (num_words == 8) {
+        rv32_vli_modAdd_8(result, left, right, mod);
+        return;
+    }
+#endif
+#if uECC_RV32_MODADDSUB_NEED_12
+    if (num_words == 12) {
+        rv32_vli_modAdd_12(result, left, right, mod);
+        return;
+    }
+#endif
+#if uECC_RV32_MODADDSUB_NEED_6
+    if (num_words == 6) {
+        rv32_vli_modAdd_6(result, left, right, mod);
+        return;
+    }
+#endif
+#if uECC_RV32_MODADDSUB_NEED_5
+    if (num_words == 5) {
+        rv32_vli_modAdd_5(result, left, right, mod);
+        return;
+    }
+#endif
+#if uECC_RV32_MODADDSUB_NEED_7
+    if (num_words == 7) {
+        rv32_vli_modAdd_7(result, left, right, mod);
+        return;
+    }
+#endif
+#if uECC_RV32_MODADDSUB_NEED_GENERIC
+    {
+        uECC_word_t tmp[uECC_MAX_WORDS];
+        uECC_word_t c, br, a, m, t, p, q, dst, end;
+        c = uECC_vli_add(tmp, left, right, num_words);
+        __asm__ volatile (
+            uECC_RV32_SH2ADD("%[end]", "%[n]", "%[s]")
+            "mv   %[p], %[s] \n\t"
+            "mv   %[q], %[mod] \n\t"
+            "li   %[br], 0 \n\t"
+            "1: \n\t"
+            "lw   %[a], 0(%[p]) \n\t"
+            "lw   %[m], 0(%[q]) \n\t"
+            "addi %[p], %[p], 4 \n\t"
+            "addi %[q], %[q], 4 \n\t"
+            "sltu %[t], %[a], %[m] \n\t"
+            "sub  %[a], %[a], %[m] \n\t"
+            "sltu %[a], %[a], %[br] \n\t"
+            "or   %[br], %[t], %[a] \n\t"
+            "bne  %[p], %[end], 1b \n\t"
+            "xori %[br], %[br], 1 \n\t"
+            "or   %[br], %[br], %[c] \n\t"
+            "sub  %[c], zero, %[br] \n\t"
+            "mv   %[p], %[s] \n\t"
+            "mv   %[q], %[mod] \n\t"
+            "mv   %[dst], %[r] \n\t"
+            "li   %[br], 0 \n\t"
+            "2: \n\t"
+            "lw   %[a], 0(%[p]) \n\t"
+            "lw   %[m], 0(%[q]) \n\t"
+            "addi %[p], %[p], 4 \n\t"
+            "addi %[q], %[q], 4 \n\t"
+            "and  %[m], %[m], %[c] \n\t"
+            "sltu %[t], %[a], %[m] \n\t"
+            "sub  %[a], %[a], %[m] \n\t"
+            "sltu %[m], %[a], %[br] \n\t"
+            "sub  %[a], %[a], %[br] \n\t"
+            "or   %[br], %[t], %[m] \n\t"
+            "sw   %[a], 0(%[dst]) \n\t"
+            "addi %[dst], %[dst], 4 \n\t"
+            "bne  %[p], %[end], 2b \n\t"
+            : [c] "+&r" (c), [br] "=&r" (br), [a] "=&r" (a), [m] "=&r" (m), [t] "=&r" (t),
+              [p] "=&r" (p), [q] "=&r" (q), [dst] "=&r" (dst), [end] "=&r" (end)
+            : [s] "r" (tmp), [r] "r" (result), [mod] "r" (mod), [n] "r" ((uint32_t)(uint8_t)num_words)
+            : "memory"
+        );
+    }
+#endif
+#elif uECC_RV32_MODADDSUB_NEED_8
+    (void)num_words;
+    rv32_vli_modAdd_8(result, left, right, mod);
+#elif uECC_RV32_MODADDSUB_NEED_12
+    (void)num_words;
+    rv32_vli_modAdd_12(result, left, right, mod);
+#elif uECC_RV32_MODADDSUB_NEED_6
+    (void)num_words;
+    rv32_vli_modAdd_6(result, left, right, mod);
+#elif uECC_RV32_MODADDSUB_NEED_5
+    (void)num_words;
+    rv32_vli_modAdd_5(result, left, right, mod);
+#elif uECC_RV32_MODADDSUB_NEED_7
+    (void)num_words;
+    rv32_vli_modAdd_7(result, left, right, mod);
+#endif
+}
+#define asm_modAdd 1
+
+#if uECC_RV32_MODADDSUB_MULTI
+uECC_NOINLINE
+#endif
+uECC_VLI_MAYBE_UNUSED uECC_VLI_API void uECC_vli_modSub(uECC_word_t *result,
+                                                        const uECC_word_t *left,
+                                                        const uECC_word_t *right,
+                                                        const uECC_word_t *mod,
+                                                        wordcount_t num_words) {
+#if uECC_ENABLE_VLI_API
+    if (num_words <= 0 || num_words > uECC_MAX_WORDS) {
+        return;
+    }
+#endif
+#if uECC_RV32_MODADDSUB_MULTI
+#if uECC_RV32_MODADDSUB_NEED_8
+    if (num_words == 8) {
+        rv32_vli_modSub_8(result, left, right, mod);
+        return;
+    }
+#endif
+#if uECC_RV32_MODADDSUB_NEED_12
+    if (num_words == 12) {
+        rv32_vli_modSub_12(result, left, right, mod);
+        return;
+    }
+#endif
+#if uECC_RV32_MODADDSUB_NEED_6
+    if (num_words == 6) {
+        rv32_vli_modSub_6(result, left, right, mod);
+        return;
+    }
+#endif
+#if uECC_RV32_MODADDSUB_NEED_5
+    if (num_words == 5) {
+        rv32_vli_modSub_5(result, left, right, mod);
+        return;
+    }
+#endif
+#if uECC_RV32_MODADDSUB_NEED_7
+    if (num_words == 7) {
+        rv32_vli_modSub_7(result, left, right, mod);
+        return;
+    }
+#endif
+#if uECC_RV32_MODADDSUB_NEED_GENERIC
+    {
+        uECC_word_t tmp[uECC_MAX_WORDS];
+        uECC_word_t mask, c, a, m, t, p, q, dst, end;
+        mask = uECC_vli_sub(tmp, left, right, num_words);
+        __asm__ volatile (
+            uECC_RV32_SH2ADD("%[end]", "%[n]", "%[s]")
+            "sub  %[mask], zero, %[mask] \n\t"
+            "mv   %[p], %[s] \n\t"
+            "mv   %[q], %[mod] \n\t"
+            "mv   %[dst], %[r] \n\t"
+            "li   %[c], 0 \n\t"
+            "1: \n\t"
+            "lw   %[a], 0(%[p]) \n\t"
+            "lw   %[m], 0(%[q]) \n\t"
+            "addi %[p], %[p], 4 \n\t"
+            "addi %[q], %[q], 4 \n\t"
+            "and  %[m], %[m], %[mask] \n\t"
+            "add  %[a], %[a], %[c] \n\t"
+            "sltu %[c], %[a], %[c] \n\t"
+            "add  %[a], %[a], %[m] \n\t"
+            "sltu %[t], %[a], %[m] \n\t"
+            "or   %[c], %[c], %[t] \n\t"
+            "sw   %[a], 0(%[dst]) \n\t"
+            "addi %[dst], %[dst], 4 \n\t"
+            "bne  %[p], %[end], 1b \n\t"
+            : [mask] "+&r" (mask), [c] "=&r" (c), [a] "=&r" (a), [m] "=&r" (m), [t] "=&r" (t),
+              [p] "=&r" (p), [q] "=&r" (q), [dst] "=&r" (dst), [end] "=&r" (end)
+            : [s] "r" (tmp), [r] "r" (result), [mod] "r" (mod), [n] "r" ((uint32_t)(uint8_t)num_words)
+            : "memory"
+        );
+    }
+#endif
+#elif uECC_RV32_MODADDSUB_NEED_8
+    (void)num_words;
+    rv32_vli_modSub_8(result, left, right, mod);
+#elif uECC_RV32_MODADDSUB_NEED_12
+    (void)num_words;
+    rv32_vli_modSub_12(result, left, right, mod);
+#elif uECC_RV32_MODADDSUB_NEED_6
+    (void)num_words;
+    rv32_vli_modSub_6(result, left, right, mod);
+#elif uECC_RV32_MODADDSUB_NEED_5
+    (void)num_words;
+    rv32_vli_modSub_5(result, left, right, mod);
+#elif uECC_RV32_MODADDSUB_NEED_7
+    (void)num_words;
+    rv32_vli_modSub_7(result, left, right, mod);
+#endif
+}
+#define asm_modSub 1
+#endif /* uECC_HAS_WEIERSTRASS || uECC_ENABLE_VLI_API */
+
+#elif uECC_CONSTANT_TIME
 uECC_NOINLINE
 uECC_VLI_MAYBE_UNUSED uECC_VLI_API void uECC_vli_modAdd(uECC_word_t *result,
                                                         const uECC_word_t *left,

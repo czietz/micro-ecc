@@ -18,7 +18,7 @@ static void ed25519_load_rom(uECC_word_t *dst, const uECC_word_t *src_rom) {
     }
 }
 
-static void ed25519_load_niels_rom(uECC_word_t *dst, const uECC_word_t *src_rom) {
+uECC_MAYBE_UNUSED static void ed25519_load_niels_rom(uECC_word_t *dst, const uECC_word_t *src_rom) {
     unsigned i;
     for (i = 0; i < 3u * uECC_X25519_WORDS; ++i) {
         dst[i] = uECC_COMB_READ_WORD(src_rom + i);
@@ -376,7 +376,7 @@ static int sc25519_is_canonical(const uint8_t s[32]) {
 
 /* Extended projective cached addition (a = -1): cached = (Y+X, Y-X, 2*Z, 2*d*T).
    8M when need_T, 7M when !need_T. Complete and unified. */
-uECC_NOINLINE static void ed25519_ge_add_cached(uECC_word_t *X,
+uECC_MAYBE_UNUSED uECC_NOINLINE static void ed25519_ge_add_cached(uECC_word_t *X,
                                                 uECC_word_t *Y,
                                                 uECC_word_t *Z,
                                                 uECC_word_t *T,
@@ -423,7 +423,7 @@ uECC_NOINLINE static void ed25519_ge_add_cached(uECC_word_t *X,
 #endif
 }
 
-static void ed25519_ge_to_cached(uECC_word_t *cached,
+uECC_MAYBE_UNUSED static void ed25519_ge_to_cached(uECC_word_t *cached,
                                  const uECC_word_t *X,
                                  const uECC_word_t *Y,
                                  const uECC_word_t *Z,
@@ -621,6 +621,10 @@ uECC_NOINLINE static void ed25519_scalarmult_base_bin(uECC_word_t *X,
                                                       uECC_word_t *Y,
                                                       uECC_word_t *Z,
                                                       const uint8_t scalar[32]) {
+#if asm_x25519_rv64_51
+    (void)fe25519_random_z(Z);
+    rv64_ed25519_scalarmult_base_bin_51(X, Y, Z, Z, scalar, ed25519_B_odd);
+#else
     uint8_t m[32];
     uECC_word_t T[uECC_X25519_WORDS];
     uECC_word_t B_niels[3 * uECC_X25519_WORDS];
@@ -682,6 +686,7 @@ uECC_NOINLINE static void ed25519_scalarmult_base_bin(uECC_word_t *X,
         }
     }
     ed25519_ge_add_niels(X, Y, Z, T, niels, t0, t1, t2, 0, 1);
+#endif /* asm_x25519_rv64_51 */
 }
 #endif /* !uECC_X25519_COMB */
 
@@ -775,7 +780,7 @@ static int8_t ed25519_wmof_next(const uint8_t k[32], int *pos, uint8_t w) {
 
 #define uECC_ED25519_VERIFY_A_PTS (1 << (uECC_ED25519_VERIFY_WA - 2))
 
-#if (uECC_ED25519_VERIFY_COMB_REUSE || (uECC_ED25519_HALFSIZE_VERIFY && uECC_X25519_COMB)) && !uECC_DESKTOP_TABLES
+#if (uECC_ED25519_VERIFY_COMB_REUSE || (uECC_ED25519_HALFSIZE_VERIFY && uECC_X25519_COMB)) && !uECC_DESKTOP_TABLES && !asm_x25519_rv64_51
 /* Returns bit pos of the signed-binary encoding m = (s >> 1) | 2^(wd - 1) for public s < 2^255. */
 static uint8_t ed25519_comb_mbit(const uint8_t s[32], int pos) {
     if (pos == uECC_X25519_COMB_TEETH * uECC_X25519_COMB_D - 1) {
@@ -805,6 +810,18 @@ static void ed25519_double_scalarmult_vartime(uECC_word_t *X,
                                                             const uECC_word_t *Ax,
                                                             const uECC_word_t *Ay,
                                                             const uECC_word_t *At) {
+#if asm_x25519_rv64_51
+    rv64_ed25519_double_scalarmult_51(X, Y, Z, s, k, Ax, Ay, At,
+#if uECC_ED25519_VERIFY_COMB_REUSE
+                                      (const uint64_t *)0,
+                                      (uint8_t)0u,
+#else
+                                      ed25519_B_odd,
+                                      (uint8_t)uECC_ED25519_VERIFY_WB,
+#endif
+                                      (uint8_t)uECC_ED25519_VERIFY_WA,
+                                      ed25519_wmof_next);
+#else
     uECC_word_t T[uECC_X25519_WORDS];
 #if (uECC_PLATFORM == uECC_pic18) && (uECC_ED25519_VERIFY_A_PTS > 2)
     /* Keep each auto array <= 128 B so XC8 fits every object inside a 256-byte RAM bank. */
@@ -828,7 +845,6 @@ static void ed25519_double_scalarmult_vartime(uECC_word_t *X,
     int kpos = 256, i;
     int8_t kd;
 #endif
-
 #if asm_x25519_x64_ifma
     if (uECC_X64_HAS_IFMA()) {
         x64_ed25519_double_scalarmult_ifma(X, Y, Z, s, k, Ax, Ay, At,
@@ -1053,6 +1069,7 @@ static void ed25519_double_scalarmult_vartime(uECC_word_t *X,
 #undef uECC_ED25519_EFF_WB
 #endif /* uECC_ED25519_VERIFY_COMB_REUSE && !uECC_DESKTOP_TABLES */
 #undef uECC_ED25519_TABA
+#endif /* asm_x25519_rv64_51 */
 }
 
 #else /* uECC_ED25519_HALFSIZE_VERIFY */
@@ -1824,6 +1841,7 @@ uECC_CT_NOINLINE static int ed25519_lattice_reduce_8L(uint8_t v0_out[32],
 #endif
 #define uECC_ED25519_HALF_PTS (1 << (uECC_ED25519_HALF_W - 2))
 
+#if !asm_x25519_rv64_51
 /* Shared helpers for compact half-size MSM on embedded and desktop targets. */
 uECC_NOINLINE static void ed25519_ge_add_cached_signed(uECC_word_t *X,
                                                        uECC_word_t *Y,
@@ -1866,6 +1884,7 @@ uECC_NOINLINE static void ed25519_ge_add_niels_rom_signed(uECC_word_t *X,
     }
     ed25519_ge_add_niels(X, Y, Z, T, work, t0, t1, t2, need_T, 1);
 }
+#endif /* !asm_x25519_rv64_51 */
 
 /* Unified Ed25519 multi-scalar multiplication:
    (X : Y : Z) = [w]B + [v0](-R) + [v1](v1_neg ? +A : -A).
@@ -1891,6 +1910,16 @@ static void ed25519_halfsize_scalarmult_vartime(uECC_word_t *X,
                                                 const uECC_word_t *Rx,
                                                 const uECC_word_t *Ry,
                                                 const uECC_word_t *Rt) {
+#if asm_x25519_rv64_51
+    rv64_ed25519_halfsize_scalarmult_51(
+        X, Y, Z, w, v0, v1, v1_neg, max_pos, Ax, Ay, At, Rx, Ry, Rt,
+#if !uECC_X25519_COMB
+        ed25519_B_odd, ed25519_B128, (uint8_t)uECC_ED25519_VERIFY_WB,
+#else
+        (const uint64_t *)0, (const uint64_t *)0, (uint8_t)0u,
+#endif
+        (uint8_t)uECC_ED25519_HALF_W, ed25519_wmof_next);
+#else
     uECC_word_t T[uECC_X25519_WORDS];
 #if (uECC_PLATFORM == uECC_pic18) && (uECC_ED25519_HALF_PTS == 4)
     uECC_word_t tabR0[4 * uECC_X25519_WORDS], tabR1[4 * uECC_X25519_WORDS];
@@ -1921,7 +1950,6 @@ static void ed25519_halfsize_scalarmult_vartime(uECC_word_t *X,
     int apos = max_pos;
     int i;
     int8_t rd = 0, ad;
-
 #if asm_x25519_x64_ifma
     if (uECC_X64_HAS_IFMA()) {
         x64_ed25519_halfsize_scalarmult_ifma(
@@ -2204,6 +2232,7 @@ static void ed25519_halfsize_scalarmult_vartime(uECC_word_t *X,
 #endif
 #undef uECC_ED25519_HTABR
 #undef uECC_ED25519_HTABA
+#endif /* asm_x25519_rv64_51 */
 }
 
 /* Full-size verification fallback when lattice reduction yields no odd v0 with |v0|,|v1| < 2^132.

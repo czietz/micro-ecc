@@ -238,6 +238,32 @@
     #define uECC_RV_HAS_ZBB 0
 #endif
 
+/* uECC_RV_CT_MODADDSUB - Enables 1-pass register-resident constant-time modular
+   addition and subtraction (uECC_vli_modAdd / uECC_vli_modSub) on RV64IM(C) and
+   RV32IM(C), eliminating multi-pass memory traffic and carry-chain overhead.
+   Optionally uses Zbb andn when combined with uECC_RV_BITMANIP=1.
+   Clean no-op at L0 or on non-RISC-V targets.
+   Default: 0 (opt-in via -DuECC_RV_CT_MODADDSUB=1 until Pareto sweep). */
+#ifndef uECC_RV_CT_MODADDSUB
+    #define uECC_RV_CT_MODADDSUB 0
+#endif
+#if (uECC_RV_CT_MODADDSUB < 0) || (uECC_RV_CT_MODADDSUB > 1)
+    #error "uECC_RV_CT_MODADDSUB must be 0 or 1"
+#endif
+
+/* uECC_RV_REDUNDANT - Enables redundant-limb field and point arithmetic tailored for
+   carryless RISC-V: RV64IM(C) 5x51-bit Curve25519/Ed25519 engine (Montgomery ladder,
+   fixed-base comb, base/double/halfsize scalarmult, and register-resident sq_n chain).
+   Clean no-op at L0, on RV32 (where 8x32 + uECC_RV_CT_MODADDSUB dominates), or on
+   non-RISC-V targets.
+   Default: 0 (opt-in via -DuECC_RV_REDUNDANT=1 until Pareto sweep). */
+#ifndef uECC_RV_REDUNDANT
+    #define uECC_RV_REDUNDANT 0
+#endif
+#if (uECC_RV_REDUNDANT < 0) || (uECC_RV_REDUNDANT > 1)
+    #error "uECC_RV_REDUNDANT must be 0 or 1"
+#endif
+
 /* uECC_ASM_384_OPT - Enables 384-bit and fused assembly kernel closure across ARM32/Thumb-2
    (secp384r1 Solinas reduction, nw=12 CT modAdd/modSub, out-of-line UMAAL 12-word mult/square,
    fused 12-word CIOS Montgomery mult), RISC-V RV64/RV32 (native secp384r1 Solinas reduction,

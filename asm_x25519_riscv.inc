@@ -227,7 +227,7 @@ uECC_NOINLINE static void fe25519_mul(uint32_t *r, const uint32_t *a, const uint
     "sltu  t0, " dst ", t2 \n\t" \
     "add   t1, t5, t0 \n\t"
 
-uECC_NOINLINE static void fe25519_sq(uint32_t *r, const uint32_t *a) {
+uECC_MAYBE_UNUSED uECC_NOINLINE static void fe25519_sq(uint32_t *r, const uint32_t *a) {
     uint32_t prod[16];
     register uint32_t *a0 __asm__("a0") = r;
     register const uint32_t *a1 __asm__("a1") = a;
@@ -447,7 +447,7 @@ uECC_NOINLINE static void fe25519_sq(uint32_t *r, const uint32_t *a) {
     "sw   " r6 ", 24(" dst ") \n\t" \
     "sw   " r7 ", 28(" dst ") \n\t"
 
-uECC_NOINLINE static void fe25519_add(uint32_t *r, const uint32_t *a, const uint32_t *b) {
+uECC_MAYBE_UNUSED uECC_NOINLINE static void fe25519_add(uint32_t *r, const uint32_t *a, const uint32_t *b) {
     register uint32_t *a0 __asm__("a0") = r;
     register const uint32_t *a1 __asm__("a1") = a;
     register const uint32_t *a2 __asm__("a2") = b;
@@ -471,7 +471,7 @@ uECC_NOINLINE static void fe25519_add(uint32_t *r, const uint32_t *a, const uint
 }
 #define asm_fe25519_add 1
 
-uECC_NOINLINE static void fe25519_sub(uint32_t *r, const uint32_t *a, const uint32_t *b) {
+uECC_MAYBE_UNUSED uECC_NOINLINE static void fe25519_sub(uint32_t *r, const uint32_t *a, const uint32_t *b) {
     register uint32_t *a0 __asm__("a0") = r;
     register const uint32_t *a1 __asm__("a1") = a;
     register const uint32_t *a2 __asm__("a2") = b;
@@ -572,7 +572,7 @@ uECC_NOINLINE static void fe25519_mul_small_rv32(uint32_t *r, const uint32_t *a,
     "sw   %[t0], " #off "(%[pa]) \n\t" \
     "sw   %[t1], " #off "(%[pb]) \n\t"
 
-uECC_NOINLINE static void fe25519_cswap(uint32_t *a, uint32_t *b, uint32_t swap) {
+uECC_MAYBE_UNUSED uECC_NOINLINE static void fe25519_cswap(uint32_t *a, uint32_t *b, uint32_t swap) {
     uint32_t m = (uint32_t)0 - swap, t0, t1, t2;
     __asm__ volatile (
         uECC_RV32_FE_CSWAP_STEP(0)
@@ -609,7 +609,7 @@ uECC_NOINLINE static void fe25519_cswap(uint32_t *a, uint32_t *b, uint32_t swap)
     "sub  " dr ", t2, t1 \n\t" \
     "or   t1, t4, t5 \n\t"
 
-uECC_NOINLINE static void fe25519_addsub(uint32_t *sum,
+uECC_MAYBE_UNUSED uECC_NOINLINE static void fe25519_addsub(uint32_t *sum,
                                          uint32_t *diff,
                                          const uint32_t *a,
                                          const uint32_t *b) {
@@ -656,7 +656,7 @@ uECC_NOINLINE static void fe25519_addsub(uint32_t *sum,
 /* Constant-time RV32IM Niels comb point selector & conditional negator:
    Pass 1 selects yp[0..7] and ym[0..7] together in registers, conditionally swaps & stores;
    Pass 2 selects d2xy[0..7], conditionally negates mod (2^256 - 38), & stores. Zero stack. */
-uECC_NOINLINE static void fe25519_comb_select(uECC_word_t *niels_out,
+uECC_MAYBE_UNUSED uECC_NOINLINE static void fe25519_comb_select(uECC_word_t *niels_out,
                                               uECC_word_t *tmp,
                                               const uECC_word_t *tbl,
                                               uint8_t idx,
@@ -921,7 +921,7 @@ uECC_NOINLINE static void fe25519_mul(uint64_t *r, const uint64_t *a, const uint
 #if uECC_SQUARE_FUNC
 /* Zero-stack register-resident F_{2^255-19} squaring (10 + 4 = 14 muls).
    Alias-safe for r == a. */
-uECC_NOINLINE static void fe25519_sq(uint64_t *r, const uint64_t *a) {
+uECC_MAYBE_UNUSED uECC_NOINLINE static void fe25519_sq(uint64_t *r, const uint64_t *a) {
     register uint64_t *a0 __asm__("a0") = r;
     register const uint64_t *a1 __asm__("a1") = a;
     __asm__ volatile (
@@ -1114,7 +1114,7 @@ uECC_NOINLINE static void fe25519_mul(uint64_t *r, const uint64_t *a, const uint
     "sd   " r3 ", 24(" dst ") \n\t"
 
 /* Zero callee-saved register fe25519_add / fe25519_sub (4 x 64-bit limbs). */
-uECC_NOINLINE static void fe25519_add(uint64_t *r, const uint64_t *a, const uint64_t *b) {
+uECC_MAYBE_UNUSED uECC_NOINLINE static void fe25519_add(uint64_t *r, const uint64_t *a, const uint64_t *b) {
     register uint64_t *a0 __asm__("a0") = r;
     register const uint64_t *a1 __asm__("a1") = a;
     register const uint64_t *a2 __asm__("a2") = b;
@@ -1134,7 +1134,7 @@ uECC_NOINLINE static void fe25519_add(uint64_t *r, const uint64_t *a, const uint
 }
 #define asm_fe25519_add 1
 
-uECC_NOINLINE static void fe25519_sub(uint64_t *r, const uint64_t *a, const uint64_t *b) {
+uECC_MAYBE_UNUSED uECC_NOINLINE static void fe25519_sub(uint64_t *r, const uint64_t *a, const uint64_t *b) {
     register uint64_t *a0 __asm__("a0") = r;
     register const uint64_t *a1 __asm__("a1") = a;
     register const uint64_t *a2 __asm__("a2") = b;
@@ -1164,7 +1164,7 @@ uECC_NOINLINE static void fe25519_sub(uint64_t *r, const uint64_t *a, const uint
     "add   t1, t4, t0 \n\t"
 
 /* Zero callee-saved register fe25519_mul_small for public k <= 121665. */
-uECC_NOINLINE static void fe25519_mul_small_rv64(uint64_t *r, const uint64_t *a, uint64_t k) {
+uECC_MAYBE_UNUSED uECC_NOINLINE static void fe25519_mul_small_rv64(uint64_t *r, const uint64_t *a, uint64_t k) {
     register uint64_t *a0 __asm__("a0") = r;
     register const uint64_t *a1 __asm__("a1") = a;
     register uint64_t a2 __asm__("a2") = k;
@@ -1215,7 +1215,7 @@ uECC_NOINLINE static void fe25519_mul_small_rv64(uint64_t *r, const uint64_t *a,
     "sd   %[t0], " #off "(%[pa]) \n\t" \
     "sd   %[t1], " #off "(%[pb]) \n\t"
 
-uECC_NOINLINE static void fe25519_cswap(uint64_t *a, uint64_t *b, uint64_t swap) {
+uECC_MAYBE_UNUSED uECC_NOINLINE static void fe25519_cswap(uint64_t *a, uint64_t *b, uint64_t swap) {
     uint64_t m = (uint64_t)0 - swap, t0, t1, t2;
     __asm__ volatile (
         uECC_RV64_FE_CSWAP_STEP(0)
@@ -1247,7 +1247,7 @@ uECC_NOINLINE static void fe25519_cswap(uint64_t *a, uint64_t *b, uint64_t swap)
     "sub  " dr ", t2, t1 \n\t" \
     "or   t1, t4, t5 \n\t"
 
-uECC_NOINLINE static void fe25519_addsub(uint64_t *sum,
+uECC_MAYBE_UNUSED uECC_NOINLINE static void fe25519_addsub(uint64_t *sum,
                                          uint64_t *diff,
                                          const uint64_t *a,
                                          const uint64_t *b) {
@@ -1289,7 +1289,7 @@ uECC_NOINLINE static void fe25519_addsub(uint64_t *sum,
 #if uECC_X25519_COMB && uECC_ASM_384_OPT
 /* Single-pass constant-time RV64IM Niels comb point selector & conditional negator:
    holds all 12 words (96 B) of (yp, ym, d2xy) in s1..s11, a7 with zero stack spills. */
-uECC_NOINLINE static void fe25519_comb_select(uECC_word_t *niels_out,
+uECC_MAYBE_UNUSED uECC_NOINLINE static void fe25519_comb_select(uECC_word_t *niels_out,
                                               uECC_word_t *tmp,
                                               const uECC_word_t *tbl,
                                               uint8_t idx,

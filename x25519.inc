@@ -252,13 +252,19 @@ uECC_NOINLINE static void fe25519_canonical(uECC_word_t *a) {
 #ifndef asm_x25519_x64_avx2
     #define asm_x25519_x64_avx2 0
 #endif
+#if uECC_RV_REDUNDANT && uECC_IS_RISCV64_ASM && (uECC_OPTIMIZATION_LEVEL >= 1)
+    #include "asm_x25519_riscv_51.inc"
+#endif
+#ifndef asm_x25519_rv64_51
+    #define asm_x25519_rv64_51 0
+#endif
 
 /* ---- Constant-time conditional swap ---- */
 
 #if (uECC_SUPPORTS_x25519 && !uECC_X25519_PTR_SWAP) || (uECC_X25519_COMB && !asm_fe25519_comb_select && !uECC_ARM64_DESKTOP_TABLES) || (uECC_SUPPORTS_ed25519 && !uECC_X25519_COMB)
 #if !asm_fe25519_cswap
 #if uECC_X25519_ASM_FE && uECC_IS_ARM32_OR_THUMB2
-uECC_NOINLINE static void fe25519_cswap(uint32_t *a, uint32_t *b, uint32_t swap) {
+uECC_NOINLINE uECC_MAYBE_UNUSED static void fe25519_cswap(uint32_t *a, uint32_t *b, uint32_t swap) {
     register uint32_t *r0 __asm__("r0") = a;
     register uint32_t *r1 __asm__("r1") = b;
     register uint32_t r2 __asm__("r2") = swap;
@@ -315,7 +321,7 @@ uECC_NOINLINE static void fe25519_cswap(uint32_t *a, uint32_t *b, uint32_t swap)
 #if !uECC_X25519_X64_ASM
 uECC_NOINLINE
 #endif
-static void fe25519_cswap(uECC_word_t *a, uECC_word_t *b, uECC_word_t swap) {
+uECC_MAYBE_UNUSED static void fe25519_cswap(uECC_word_t *a, uECC_word_t *b, uECC_word_t swap) {
     uECC_word_t mask = (uECC_word_t)0 - swap;
     wordcount_t i;
     uECC_BARRIER_G(mask);
@@ -340,7 +346,7 @@ static void fe25519_cswap(uECC_word_t *a, uECC_word_t *b, uECC_word_t swap) {
 /* ---- Fast unrolled 4x64 uECC_dword_t kernels for 64-bit targets (ARM64 / RV64 / x86-64 C fallback) ---- */
 
 #if !asm_fe25519_add
-uECC_NOINLINE static void fe25519_add(uint64_t *r, const uint64_t *a, const uint64_t *b) {
+uECC_MAYBE_UNUSED uECC_NOINLINE static void fe25519_add(uint64_t *r, const uint64_t *a, const uint64_t *b) {
     uECC_dword_t t;
     uint64_t r0, r1, r2, r3, c;
     t = (uECC_dword_t)a[0] + b[0]; r0 = (uint64_t)t;
@@ -361,7 +367,7 @@ uECC_NOINLINE static void fe25519_add(uint64_t *r, const uint64_t *a, const uint
 #endif /* !asm_fe25519_add */
 
 #if !asm_fe25519_sub
-uECC_NOINLINE static void fe25519_sub(uint64_t *r, const uint64_t *a, const uint64_t *b) {
+uECC_MAYBE_UNUSED uECC_NOINLINE static void fe25519_sub(uint64_t *r, const uint64_t *a, const uint64_t *b) {
     uECC_dword_t t;
     uint64_t r0, r1, r2, r3, bw;
     t = (uECC_dword_t)a[0] - b[0]; r0 = (uint64_t)t;
@@ -428,7 +434,7 @@ uECC_NOINLINE static void fe25519_mul(uint64_t *r, const uint64_t *a, const uint
 
 #if !asm_fe25519_sq
 #if uECC_SQUARE_FUNC
-uECC_NOINLINE static void fe25519_sq(uint64_t *r, const uint64_t *a) {
+uECC_MAYBE_UNUSED uECC_NOINLINE static void fe25519_sq(uint64_t *r, const uint64_t *a) {
     uint64_t a0 = a[0], a1 = a[1], a2 = a[2], a3 = a[3];
     uint64_t p0, p1, p2, p3, p4, p5, p6, p7;
     uECC_dword_t t;
@@ -479,14 +485,14 @@ uECC_NOINLINE static void fe25519_sq(uint64_t *r, const uint64_t *a) {
     r[3] = p3;
 }
 #else
-uECC_NOINLINE static void fe25519_sq(uint64_t *r, const uint64_t *a) {
+uECC_MAYBE_UNUSED uECC_NOINLINE static void fe25519_sq(uint64_t *r, const uint64_t *a) {
     fe25519_mul(r, a, a);
 }
 #endif
 #endif /* !asm_fe25519_sq */
 
 #if uECC_SUPPORTS_x25519 && !asm_fe25519_mul121665
-uECC_NOINLINE static void fe25519_mul_small(uint64_t *r, const uint64_t *a, uint32_t k) {
+uECC_MAYBE_UNUSED uECC_NOINLINE static void fe25519_mul_small(uint64_t *r, const uint64_t *a, uint32_t k) {
     uECC_dword_t t;
     uint64_t r0, r1, r2, r3;
     t = (uECC_dword_t)a[0] * k;          r0 = (uint64_t)t;
@@ -513,7 +519,7 @@ uECC_NOINLINE static void fe25519_mul_small(uint64_t *r, const uint64_t *a, uint
 
 #if !asm_fe25519_add && !asm_fe25519_sub && uECC_X25519_ASM_FE && uECC_IS_ARM32_OR_THUMB2
 
-uECC_NOINLINE static void fe25519_add(uint32_t *r, const uint32_t *a, const uint32_t *b) {
+uECC_MAYBE_UNUSED uECC_NOINLINE static void fe25519_add(uint32_t *r, const uint32_t *a, const uint32_t *b) {
     register uint32_t *r0 __asm__("r0") = r;
     register const uint32_t *r1 __asm__("r1") = a;
     register const uint32_t *r2 __asm__("r2") = b;
@@ -558,7 +564,7 @@ uECC_NOINLINE static void fe25519_add(uint32_t *r, const uint32_t *a, const uint
     );
 }
 
-uECC_NOINLINE static void fe25519_sub(uint32_t *r, const uint32_t *a, const uint32_t *b) {
+uECC_MAYBE_UNUSED uECC_NOINLINE static void fe25519_sub(uint32_t *r, const uint32_t *a, const uint32_t *b) {
     register uint32_t *r0 __asm__("r0") = r;
     register const uint32_t *r1 __asm__("r1") = a;
     register const uint32_t *r2 __asm__("r2") = b;
@@ -605,7 +611,7 @@ uECC_NOINLINE static void fe25519_sub(uint32_t *r, const uint32_t *a, const uint
 #else /* Portable C fe25519_add / fe25519_sub */
 
 #if !asm_fe25519_add
-uECC_NOINLINE static void fe25519_add(uECC_word_t *r, const uECC_word_t *a, const uECC_word_t *b) {
+uECC_MAYBE_UNUSED uECC_NOINLINE static void fe25519_add(uECC_word_t *r, const uECC_word_t *a, const uECC_word_t *b) {
     uECC_word_t c = uECC_vli_add(r, a, b, uECC_X25519_WORDS);
     uECC_word_t carry = (uECC_word_t)(FE25519_BIT_MASK(c) & 38u);
     wordcount_t i;
@@ -619,7 +625,7 @@ uECC_NOINLINE static void fe25519_add(uECC_word_t *r, const uECC_word_t *a, cons
 #endif /* !asm_fe25519_add */
 
 #if !asm_fe25519_sub
-uECC_NOINLINE static void fe25519_sub(uECC_word_t *r, const uECC_word_t *a, const uECC_word_t *b) {
+uECC_MAYBE_UNUSED uECC_NOINLINE static void fe25519_sub(uECC_word_t *r, const uECC_word_t *a, const uECC_word_t *b) {
     uECC_word_t bw = uECC_vli_sub(r, a, b, uECC_X25519_WORDS);
     uECC_word_t borrow = (uECC_word_t)(FE25519_BIT_MASK(bw) & 38u);
     wordcount_t i;
@@ -1422,7 +1428,7 @@ static void fe25519_sq(uint32_t *r uECC_MAYBE_UNUSED, const uint32_t *a uECC_MAY
     );
 }
 #else
-uECC_NOINLINE static void fe25519_sq(uint32_t *r, const uint32_t *a) {
+uECC_MAYBE_UNUSED uECC_NOINLINE static void fe25519_sq(uint32_t *r, const uint32_t *a) {
     fe25519_mul(r, a, a);
 }
 #endif
@@ -1438,7 +1444,7 @@ uECC_NOINLINE static void fe25519_mul(uECC_word_t *r, const uECC_word_t *a, cons
 #endif /* !asm_fe25519_mul */
 
 #if !asm_fe25519_sq
-uECC_NOINLINE static void fe25519_sq(uECC_word_t *r, const uECC_word_t *a) {
+uECC_MAYBE_UNUSED uECC_NOINLINE static void fe25519_sq(uECC_word_t *r, const uECC_word_t *a) {
 #if asm_fe25519_mul && !uECC_SQUARE_FUNC
     fe25519_mul(r, a, a);
 #else
@@ -1551,7 +1557,7 @@ uECC_NOINLINE static void fe25519_mul_small_arm(uint32_t *r, const uint32_t *a, 
 #else /* Portable C fe25519_mul121665 / fe25519_mul9 */
 
 #if !asm_fe25519_mul121665
-uECC_NOINLINE static void fe25519_mul121665(uECC_word_t *r, const uECC_word_t *a) {
+uECC_MAYBE_UNUSED uECC_NOINLINE static void fe25519_mul121665(uECC_word_t *r, const uECC_word_t *a) {
     wordcount_t i;
 #if (uECC_WORD_SIZE == 1)
     /* 121665 = 0x01DB41 = 0x41 + 0xDB*256 + 0x01*65536.
@@ -1653,7 +1659,7 @@ uECC_NOINLINE static void fe25519_mul121665(uECC_word_t *r, const uECC_word_t *a
 #endif /* !asm_fe25519_mul121665 */
 
 #if !uECC_X25519_COMB && !asm_fe25519_mul9
-uECC_NOINLINE static void fe25519_mul9(uECC_word_t *r, const uECC_word_t *a) {
+uECC_MAYBE_UNUSED uECC_NOINLINE static void fe25519_mul9(uECC_word_t *r, const uECC_word_t *a) {
     uECC_word_t carry = 0;
     wordcount_t i;
 #if (uECC_WORD_SIZE == 1)
@@ -1743,7 +1749,7 @@ uECC_NOINLINE static void fe25519_mul9(uECC_word_t *r, const uECC_word_t *a) {
 #define uECC_FE25519_VM_HAS_SQN (!uECC_X25519_USE_SAFEGCD || uECC_SUPPORTS_ed25519)
 
 #if uECC_FE25519_VM_HAS_SQN && !asm_fe25519_sq_n
-uECC_NOINLINE static void fe25519_sq_n(uECC_word_t *out, const uECC_word_t *in, unsigned count);
+uECC_MAYBE_UNUSED uECC_NOINLINE static void fe25519_sq_n(uECC_word_t *out, const uECC_word_t *in, unsigned count);
 #endif
 
 enum {
@@ -1844,7 +1850,7 @@ static void fe25519_vm_exec(const uint8_t *pc, uECC_word_t *const *regs) {
 
 #if !uECC_X25519_USE_SAFEGCD || uECC_SUPPORTS_ed25519
 #if !asm_fe25519_sq_n
-uECC_NOINLINE static void fe25519_sq_n(uECC_word_t *out, const uECC_word_t *in, unsigned count) {
+uECC_MAYBE_UNUSED uECC_NOINLINE static void fe25519_sq_n(uECC_word_t *out, const uECC_word_t *in, unsigned count) {
     fe25519_sq(out, in);
     while (--count) {
         fe25519_sq(out, out);
@@ -1859,6 +1865,9 @@ uECC_NOINLINE
 static void fe25519_pow250m1(uECC_word_t *out250,
                                            uECC_word_t *out11,
                                            const uECC_word_t *z) {
+#if asm_x25519_rv64_51
+    rv64_fe51_pow250m1(out250, out11, z);
+#else
 #if uECC_LOW_RAM_CT
     /* Uses only 2 local field elements (t0, t1) + out250 as scratch after z is consumed
        (safe even when out250 == z; requires out250 != out11). Saves 64 B stack. */
@@ -1997,6 +2006,7 @@ static void fe25519_pow250m1(uECC_word_t *out250,
     fe25519_mul(out250, t2, t1);     /* z^(2^250 - 1) */
 #endif
 #endif
+#endif /* asm_x25519_rv64_51 */
 }
 #endif /* !uECC_X25519_USE_SAFEGCD || uECC_SUPPORTS_ed25519 */
 
@@ -2104,7 +2114,7 @@ static const uint8_t prog_x25519_dbl[] uECC_COMB_PROGMEM = {
 };
 #endif
 
-uECC_NOINLINE static void x25519_double_step(uECC_word_t *x2,
+uECC_NOINLINE uECC_MAYBE_UNUSED static void x25519_double_step(uECC_word_t *x2,
                                              uECC_word_t *z2,
                                              const uECC_word_t *x_in,
                                              const uECC_word_t *z_in,
@@ -2170,7 +2180,7 @@ uECC_NOINLINE static void x25519_scalarmult(uint8_t out[32],
 
 #if !uECC_X25519_COMB
     if (base_is_9) {
-#if asm_x25519_x64_ifma || asm_x25519_x64_avx2 || asm_x25519_x64_ladder_adx
+#if asm_x25519_x64_ifma || asm_x25519_x64_avx2 || asm_x25519_x64_ladder_adx || asm_x25519_rv64_51
         uECC_vli_clear(x1, uECC_X25519_WORDS);
         x1[0] = 9u;
         uECC_vli_set(X3_PTR, x1, uECC_X25519_WORDS);
@@ -2185,6 +2195,26 @@ uECC_NOINLINE static void x25519_scalarmult(uint8_t out[32],
         uECC_vli_set(X3_PTR, x1, uECC_X25519_WORDS);
     }
 
+#if asm_x25519_rv64_51
+    (void)swap; (void)t; (void)tmp1;
+    (void)fe25519_random_z(Z3_PTR);
+    rv64_x25519_ladder_51(X2_PTR, Z2_PTR, x1, Z3_PTR, k,
+#if !uECC_X25519_COMB
+                          base_is_9
+#else
+                          0
+#endif
+    );
+    fe25519_inv(tmp0, Z2_PTR);
+    fe25519_mul(X2_PTR, X2_PTR, tmp0);
+    fe25519_canonical(X2_PTR);
+    fe25519_to_bytes(out, X2_PTR);
+    #undef X2_PTR
+    #undef Z2_PTR
+    #undef X3_PTR
+    #undef Z3_PTR
+    return;
+#else
 #if asm_x25519_x64_ifma
     if (uECC_X64_HAS_IFMA()) {
         (void)fe25519_random_z(Z3_PTR);
@@ -2367,6 +2397,7 @@ uECC_NOINLINE static void x25519_scalarmult(uint8_t out[32],
     #undef Z2_PTR
     #undef X3_PTR
     #undef Z3_PTR
+#endif /* asm_x25519_rv64_51 */
 }
 
 #endif /* uECC_SUPPORTS_x25519 */
@@ -2376,7 +2407,7 @@ uECC_NOINLINE static void x25519_scalarmult(uint8_t out[32],
 #if uECC_X25519_COMB
 
 #if !asm_fe25519_comb_select && !uECC_DESKTOP_TABLES
-static uECC_word_t fe25519_ct_eq_mask(uint8_t a, uint8_t b) {
+uECC_MAYBE_UNUSED static uECC_word_t fe25519_ct_eq_mask(uint8_t a, uint8_t b) {
     uint8_t d = (uint8_t)(a ^ b);
     d |= (uint8_t)(d >> 4);
     d |= (uint8_t)(d >> 2);
@@ -2386,7 +2417,7 @@ static uECC_word_t fe25519_ct_eq_mask(uint8_t a, uint8_t b) {
 
 /* Constant-time select Niels point (yp, ym, d2xy) from tbl[0..PTS-1], then
    conditionally negate it if neg == 1 (swap yp <-> ym, negate d2xy). */
-uECC_NOINLINE static void fe25519_comb_select(uECC_word_t *niels_out,
+uECC_MAYBE_UNUSED uECC_NOINLINE static void fe25519_comb_select(uECC_word_t *niels_out,
                                               uECC_word_t *tmp,
                                               const uECC_word_t *tbl,
                                               uint8_t idx,
@@ -2507,7 +2538,7 @@ uECC_MAYBE_UNUSED uECC_NOINLINE static void ed25519_ge_dbl(uECC_word_t *X,
 }
 
 /* Extended twisted Edwards mixed Niels addition: 7M (6M if !need_T, 5M if !need_T && !need_X). */
-uECC_NOINLINE static void ed25519_ge_add_niels(uECC_word_t *X,
+uECC_MAYBE_UNUSED uECC_NOINLINE static void ed25519_ge_add_niels(uECC_word_t *X,
                                                uECC_word_t *Y,
                                                uECC_word_t *Z,
                                                uECC_word_t *T,
@@ -2590,6 +2621,11 @@ static void ed25519_scalarmult_base_comb(uECC_word_t *X,
                                                        uECC_word_t *Z,
                                                        const uint8_t scalar[32],
                                                        int need_X) {
+#if asm_x25519_rv64_51
+    (void)fe25519_random_z(Z);
+    rv64_ed25519_scalarmult_base_comb_51(X, Y, Z, Z, scalar,
+                                         x25519_comb_table, x25519_comb_neg_B, need_X);
+#else
     uint8_t m[33];
     uECC_word_t T[uECC_X25519_WORDS];
     uECC_word_t niels[3 * uECC_X25519_WORDS];
@@ -2677,6 +2713,7 @@ static void ed25519_scalarmult_base_comb(uECC_word_t *X,
     }
 #endif
     ed25519_ge_add_niels(X, Y, Z, T, niels, t0, t1, t2, 0, need_X);
+#endif /* asm_x25519_rv64_51 */
 }
 #endif /* asm_ed25519_scalarmult_base_desktop */
 
