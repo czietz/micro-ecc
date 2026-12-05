@@ -2236,14 +2236,52 @@ uECC_NOINLINE static void fe25519_comb_select(uint32_t *niels_out,
 
 #endif /* uECC_X25519_ASM_HELPERS */
 
+#if uECC_X25519_ASM_ADDSUB && uECC_USE_EMBEDDED_INV_OPT
+/* Thumb-1 fused fe25519_addsub(sum, diff, a, b) sharing a single stack frame
+   with diff/a/b stashed in r10..r12 (zero stack spills, strictly 16-bit Thumb-1).
+   Contract: sum != diff, and neither aliases a or b. */
+uECC_MAYBE_UNUSED __attribute__((naked, noinline))
+static void fe25519_addsub(uint32_t *sum uECC_MAYBE_UNUSED,
+                           uint32_t *diff uECC_MAYBE_UNUSED,
+                           const uint32_t *a uECC_MAYBE_UNUSED,
+                           const uint32_t *b uECC_MAYBE_UNUSED) {
+    __asm__ volatile (
+        ".syntax unified \n\t"
+        "push  {r4-r7, lr} \n\t"
+        "mov   r4, r8 \n\t"
+        "mov   r5, r9 \n\t"
+        "mov   r6, r10 \n\t"
+        "mov   r7, r11 \n\t"
+        "push  {r4-r7} \n\t"
+        "mov   r10, r1 \n\t"          /* r10 = diff */
+        "mov   r11, r2 \n\t"          /* r11 = a */
+        "mov   r12, r3 \n\t"          /* r12 = b */
+        "movs  r1, r2 \n\t"           /* r1 = a */
+        "movs  r2, r3 \n\t"           /* r2 = b */
+        uECC_T1_FE25519_ADD_BODY
+        "mov   r0, r10 \n\t"          /* r0 = diff */
+        "mov   r1, r11 \n\t"          /* r1 = a */
+        "mov   r2, r12 \n\t"          /* r2 = b */
+        uECC_T1_FE25519_SUB_BODY
+        "pop   {r4-r7} \n\t"
+        "mov   r8, r4 \n\t"
+        "mov   r9, r5 \n\t"
+        "mov   r10, r6 \n\t"
+        "mov   r11, r7 \n\t"
+        "pop   {r4-r7, pc} \n\t"
+        RESUME_SYNTAX
+    );
+}
+#define asm_fe25519_addsub 1
+#endif /* uECC_X25519_ASM_ADDSUB && uECC_USE_EMBEDDED_INV_OPT */
+
 #undef uECC_T1_FE25519_ADD_BODY
 #undef uECC_T1_FE25519_SUB_BODY
 
 #if uECC_X25519_FUSED_MUL
-/* Fully unrolled single-pass bit-255 Thumb-1 fe25519_reduce512:
+/* Fully unrolled single-pass bit-255 Thumb-1 reduction helpers.
    Folds word 7 + 38 * hi[7] first so acc[7] <= 2^31 - 1, multiplies
-   (2*c7 + bit31) by 19 (<= 1463), then sweeps words 0..6 in a single pass
-   with zero second pass over result[0..7]. */
+   (2*c7 + bit31) by 19 (<= 1463), then sweeps words 0..6 in a single pass. */
 #define uECC_T1_RED_WORD(off_lo, off_hi, cin, cout) \
     "ldr   " #cout ", [r1, #" #off_hi "] \n\t" \
     "uxth  r5, " #cout " \n\t" \
@@ -2259,6 +2297,377 @@ uECC_NOINLINE static void fe25519_comb_select(uint32_t *niels_out,
     "adds  r5, r5, r7 \n\t" \
     "adcs  " #cout ", r4 \n\t" \
     "stmia r0!, {r5} \n\t"
+
+#if uECC_USE_EMBEDDED_INV_OPT && uECC_THUMB1_DO_MULT_UNROLL && uECC_ARM_NEED_8
+/* Fused Thumb-1 fe25519_mul / fe25519_sq sharing a single 116-byte stack frame
+   and a shared bit-255 reduction tail that keeps prod[12..14] in r9..r11 and
+   prod[15] in r4 directly from Karatsuba combine (zero stack spills/reloads for
+   prod[12..15], zero separate vli_mult/reduce512 call frames). Alias-safe. */
+#define uECC_T1_RED_WORD_REG(off_lo, hireg, cin, cout) \
+    "mov   " #cout ", " #hireg " \n\t" \
+    "uxth  r5, " #cout " \n\t" \
+    "lsrs  " #cout ", " #cout ", #16 \n\t" \
+    "muls  r5, r3, r5 \n\t" \
+    "muls  " #cout ", r3, " #cout " \n\t" \
+    "adds  r5, r5, " #cin " \n\t" \
+    "lsls  r7, " #cout ", #16 \n\t" \
+    "lsrs  " #cout ", " #cout ", #16 \n\t" \
+    "adds  r5, r5, r7 \n\t" \
+    "adcs  " #cout ", r4 \n\t" \
+    "ldr   r7, [r1, #" #off_lo "] \n\t" \
+    "adds  r5, r5, r7 \n\t" \
+    "adcs  " #cout ", r4 \n\t" \
+    "stmia r0!, {r5} \n\t"
+
+static __attribute__((naked, noinline, used))
+void uECC_fe25519_reduce_tail_thumb1(void) __asm__("uECC_fe25519_reduce_tail_thumb1");
+static __attribute__((naked, noinline, used))
+void uECC_fe25519_reduce_tail_thumb1(void) {
+    __asm__ volatile (
+        ".syntax unified \n\t"
+        /* Entry: {r1, r2, r3, r4} = prod[12..15]; sp+48 = prod[0..11]; [sp,#36] = dst. */
+        "mov   r9, r1 \n\t"
+        "mov   r10, r2 \n\t"
+        "mov   r11, r3 \n\t"
+        "movs  r2, r4 \n\t"
+        "ldr   r0, [sp, #36] \n\t"
+        "add   r1, sp, #48 \n\t"
+        "movs  r3, #38 \n\t"
+        "movs  r4, #0 \n\t"
+        /* Word 7 first: (r2 : r5) = lo[7] + 38 * hi[7] (r2 already holds hi[7]). */
+        "uxth  r5, r2 \n\t"
+        "lsrs  r2, r2, #16 \n\t"
+        "muls  r5, r3, r5 \n\t"
+        "muls  r2, r3, r2 \n\t"
+        "lsls  r7, r2, #16 \n\t"
+        "lsrs  r2, r2, #16 \n\t"
+        "adds  r5, r5, r7 \n\t"
+        "adcs  r2, r4 \n\t"
+        "ldr   r7, [r1, #28] \n\t"
+        "adds  r5, r5, r7 \n\t"
+        "adcs  r2, r4 \n\t"
+        "adds  r5, r5, r5 \n\t"
+        "adcs  r2, r2 \n\t"
+        "lsrs  r5, r5, #1 \n\t"
+        "mov   r8, r5 \n\t"
+        "movs  r5, #19 \n\t"
+        "muls  r2, r5, r2 \n\t"
+        /* Words 0..3 from stack prod[8..11], words 4..6 directly from r9..r11. */
+        uECC_T1_RED_WORD(0,  32, r2, r6)
+        uECC_T1_RED_WORD(4,  36, r6, r2)
+        uECC_T1_RED_WORD(8,  40, r2, r6)
+        uECC_T1_RED_WORD(12, 44, r6, r2)
+        uECC_T1_RED_WORD_REG(16, r9,  r2, r6)
+        uECC_T1_RED_WORD_REG(20, r10, r6, r2)
+        uECC_T1_RED_WORD_REG(24, r11, r2, r6)
+        "mov   r5, r8 \n\t"
+        "adds  r5, r5, r6 \n\t"
+        "stmia r0!, {r5} \n\t"
+        "add   sp, #116 \n\t"
+        "pop   {r4-r7} \n\t"
+        "mov   r8, r4 \n\t"
+        "mov   r9, r5 \n\t"
+        "mov   r10, r6 \n\t"
+        "mov   r11, r7 \n\t"
+        "pop   {r4-r7, pc} \n\t"
+        RESUME_SYNTAX
+    );
+}
+#undef uECC_T1_RED_WORD_REG
+
+uECC_MAYBE_UNUSED __attribute__((naked, noinline))
+static void fe25519_mul(uint32_t *result uECC_MAYBE_UNUSED,
+                        const uint32_t *a uECC_MAYBE_UNUSED,
+                        const uint32_t *b uECC_MAYBE_UNUSED) {
+    __asm__ volatile (
+        ".syntax unified \n\t"
+        "push  {r4-r7, lr} \n\t"
+        "mov   r4, r8 \n\t"
+        "mov   r5, r9 \n\t"
+        "mov   r6, r10 \n\t"
+        "mov   r7, r11 \n\t"
+        "push  {r4-r7} \n\t"
+        "sub   sp, #116 \n\t"
+        "str   r0, [sp, #36] \n\t"
+        "str   r1, [sp, #40] \n\t"
+        "str   r2, [sp, #44] \n\t"
+        "mov   r9, r2 \n\t"
+        /* sp[0..15] = |a_lo - a_hi|; r10 = sign mask. */
+        "ldmia r1!, {r4, r5, r6, r7} \n\t"
+        "ldm   r1, {r0, r1, r2, r3} \n\t"
+        "subs  r4, r4, r0 \n\t"
+        "sbcs  r5, r5, r1 \n\t"
+        "sbcs  r6, r6, r2 \n\t"
+        "sbcs  r7, r7, r3 \n\t"
+        "sbcs  r0, r0, r0 \n\t"
+        "eors  r4, r0 \n\t"
+        "eors  r5, r0 \n\t"
+        "eors  r6, r0 \n\t"
+        "eors  r7, r0 \n\t"
+        "subs  r4, r4, r0 \n\t"
+        "sbcs  r5, r5, r0 \n\t"
+        "sbcs  r6, r6, r0 \n\t"
+        "sbcs  r7, r7, r0 \n\t"
+        "mov   r1, sp \n\t"
+        "stmia r1!, {r4, r5, r6, r7} \n\t"
+        "mov   r10, r0 \n\t"
+        /* sp[16..31] = |b_lo - b_hi|; sp[32] = xor of sign masks. */
+        "mov   r2, r9 \n\t"
+        "ldmia r2!, {r4, r5, r6, r7} \n\t"
+        "ldm   r2, {r0, r1, r2, r3} \n\t"
+        "subs  r4, r4, r0 \n\t"
+        "sbcs  r5, r5, r1 \n\t"
+        "sbcs  r6, r6, r2 \n\t"
+        "sbcs  r7, r7, r3 \n\t"
+        "sbcs  r0, r0, r0 \n\t"
+        "eors  r4, r0 \n\t"
+        "eors  r5, r0 \n\t"
+        "eors  r6, r0 \n\t"
+        "eors  r7, r0 \n\t"
+        "subs  r4, r4, r0 \n\t"
+        "sbcs  r5, r5, r0 \n\t"
+        "sbcs  r6, r6, r0 \n\t"
+        "sbcs  r7, r7, r0 \n\t"
+        "add   r1, sp, #16 \n\t"
+        "stmia r1!, {r4, r5, r6, r7} \n\t"
+        "mov   r1, r10 \n\t"
+        "eors  r0, r1 \n\t"
+        "str   r0, [sp, #32] \n\t"
+        /* M = sp[0..31], L = sp[48..79], H = sp[80..111]. */
+        "mov   r0, sp \n\t"
+        "mov   r1, sp \n\t"
+        "add   r2, sp, #16 \n\t"
+        "bl    uECC_vli_mul4_thumb1 \n\t"
+        "add   r0, sp, #48 \n\t"
+        "ldr   r1, [sp, #40] \n\t"
+        "ldr   r2, [sp, #44] \n\t"
+        "bl    uECC_vli_mul4_thumb1 \n\t"
+        "add   r0, sp, #80 \n\t"
+        "ldr   r1, [sp, #40] \n\t"
+        "adds  r1, #16 \n\t"
+        "ldr   r2, [sp, #44] \n\t"
+        "adds  r2, #16 \n\t"
+        "bl    uECC_vli_mul4_thumb1 \n\t"
+        /* Karatsuba combine on prod = sp + 48. */
+        "add   r0, sp, #48 \n\t"
+        "movs  r5, r0 \n\t"
+        "adds  r5, #16 \n\t"
+        "ldmia r5!, {r1, r2, r3, r4} \n\t"
+        "ldmia r5!, {r6, r7} \n\t"
+        "adds  r1, r1, r6 \n\t"
+        "adcs  r2, r2, r7 \n\t"
+        "ldmia r5!, {r6, r7} \n\t"
+        "adcs  r3, r3, r6 \n\t"
+        "adcs  r4, r4, r7 \n\t"
+        "movs  r6, #0 \n\t"
+        "adcs  r6, r6, r6 \n\t"
+        "mov   r9, r6 \n\t"
+        "movs  r6, #0 \n\t"
+        "movs  r7, r0 \n\t"
+        "adds  r7, #32 \n\t"
+        "stmia r7!, {r1, r2, r3, r4} \n\t"
+        "ldmia r0!, {r5, r7} \n\t"
+        "adds  r1, r1, r5 \n\t"
+        "adcs  r2, r2, r7 \n\t"
+        "ldmia r0!, {r5, r7} \n\t"
+        "adcs  r3, r3, r5 \n\t"
+        "adcs  r4, r4, r7 \n\t"
+        "stmia r0!, {r1, r2, r3, r4} \n\t"
+        "ldmia r0!, {r1, r2, r3, r4} \n\t"
+        "ldmia r0!, {r5, r7} \n\t"
+        "adcs  r1, r1, r5 \n\t"
+        "adcs  r2, r2, r7 \n\t"
+        "ldmia r0!, {r5, r7} \n\t"
+        "adcs  r3, r3, r5 \n\t"
+        "adcs  r4, r4, r7 \n\t"
+        "adcs  r6, r6, r6 \n\t"
+        "mov   r5, r9 \n\t"
+        "adds  r6, r6, r5 \n\t"
+        "movs  r7, #0 \n\t"
+        "adds  r1, r1, r5 \n\t"
+        "adcs  r2, r2, r7 \n\t"
+        "adcs  r3, r3, r7 \n\t"
+        "adcs  r4, r4, r7 \n\t"
+        "adcs  r6, r6, r7 \n\t"
+        "mov   r9, r6 \n\t"
+        "subs  r0, #32 \n\t"
+        "stmia r0!, {r1, r2, r3, r4} \n\t"
+        "subs  r0, #32 \n\t"
+        "mov   r8, r0 \n\t"
+        "mov   r5, sp \n\t"
+        "ldr   r7, [sp, #32] \n\t"
+        "mvns  r7, r7 \n\t"
+        "mov   r10, r7 \n\t"
+        "lsrs  r6, r7, #1 \n\t"
+        "ldmia r0!, {r1, r2, r3, r4} \n\t"
+        "mov   r0, r10 \n\t"
+        "ldmia r5!, {r6, r7} \n\t"
+        "eors  r6, r0 \n\t"
+        "eors  r7, r0 \n\t"
+        "adcs  r1, r1, r6 \n\t"
+        "adcs  r2, r2, r7 \n\t"
+        "ldmia r5!, {r6, r7} \n\t"
+        "eors  r6, r0 \n\t"
+        "eors  r7, r0 \n\t"
+        "adcs  r3, r3, r6 \n\t"
+        "adcs  r4, r4, r7 \n\t"
+        "mov   r6, r8 \n\t"
+        "stmia r6!, {r1, r2, r3, r4} \n\t"
+        "mov   r8, r6 \n\t"
+        "ldmia r6!, {r1, r2, r3, r4} \n\t"
+        "ldmia r5!, {r6, r7} \n\t"
+        "eors  r6, r0 \n\t"
+        "eors  r7, r0 \n\t"
+        "adcs  r1, r1, r6 \n\t"
+        "adcs  r2, r2, r7 \n\t"
+        "ldmia r5!, {r6, r7} \n\t"
+        "eors  r6, r0 \n\t"
+        "eors  r7, r0 \n\t"
+        "adcs  r3, r3, r6 \n\t"
+        "adcs  r4, r4, r7 \n\t"
+        "mov   r6, r8 \n\t"
+        "stmia r6!, {r1, r2, r3, r4} \n\t"
+        /* prod[12..15] stay live in {r1, r2, r3, r4} into shared reduction tail. */
+        "mov   r5, r9 \n\t"
+        "adcs  r5, r5, r0 \n\t"
+        "mov   r0, r6 \n\t"
+        "ldmia r0!, {r1, r2, r3, r4} \n\t"
+        "movs  r7, #0 \n\t"
+        "adds  r1, r1, r5 \n\t"
+        "adcs  r2, r2, r7 \n\t"
+        "adcs  r3, r3, r7 \n\t"
+        "adcs  r4, r4, r7 \n\t"
+        "bl    uECC_fe25519_reduce_tail_thumb1 \n\t"
+        RESUME_SYNTAX
+    );
+}
+#define asm_fe25519_mul 1
+
+#if uECC_SQUARE_FUNC
+uECC_MAYBE_UNUSED __attribute__((naked, noinline))
+static void fe25519_sq(uint32_t *result uECC_MAYBE_UNUSED,
+                       const uint32_t *a uECC_MAYBE_UNUSED) {
+    __asm__ volatile (
+        ".syntax unified \n\t"
+        "push  {r4-r7, lr} \n\t"
+        "mov   r4, r8 \n\t"
+        "mov   r5, r9 \n\t"
+        "mov   r6, r10 \n\t"
+        "mov   r7, r11 \n\t"
+        "push  {r4-r7} \n\t"
+        "sub   sp, #116 \n\t"
+        "str   r0, [sp, #36] \n\t"
+        "str   r1, [sp, #40] \n\t"
+        "ldmia r1!, {r4, r5, r6, r7} \n\t"
+        "ldm   r1, {r0, r1, r2, r3} \n\t"
+        "subs  r4, r4, r0 \n\t"
+        "sbcs  r5, r5, r1 \n\t"
+        "sbcs  r6, r6, r2 \n\t"
+        "sbcs  r7, r7, r3 \n\t"
+        "sbcs  r0, r0, r0 \n\t"
+        "eors  r4, r0 \n\t"
+        "eors  r5, r0 \n\t"
+        "eors  r6, r0 \n\t"
+        "eors  r7, r0 \n\t"
+        "subs  r4, r4, r0 \n\t"
+        "sbcs  r5, r5, r0 \n\t"
+        "sbcs  r6, r6, r0 \n\t"
+        "sbcs  r7, r7, r0 \n\t"
+        "mov   r1, sp \n\t"
+        "stmia r1!, {r4, r5, r6, r7} \n\t"
+        "mov   r0, sp \n\t"
+        "mov   r1, sp \n\t"
+        "bl    uECC_vli_sqr4_thumb1 \n\t"
+        "add   r0, sp, #48 \n\t"
+        "ldr   r1, [sp, #40] \n\t"
+        "bl    uECC_vli_sqr4_thumb1 \n\t"
+        "add   r0, sp, #80 \n\t"
+        "ldr   r1, [sp, #40] \n\t"
+        "adds  r1, #16 \n\t"
+        "bl    uECC_vli_sqr4_thumb1 \n\t"
+        "add   r0, sp, #48 \n\t"
+        "movs  r5, r0 \n\t"
+        "adds  r5, #16 \n\t"
+        "ldmia r5!, {r1, r2, r3, r4} \n\t"
+        "ldmia r5!, {r6, r7} \n\t"
+        "adds  r1, r1, r6 \n\t"
+        "adcs  r2, r2, r7 \n\t"
+        "ldmia r5!, {r6, r7} \n\t"
+        "adcs  r3, r3, r6 \n\t"
+        "adcs  r4, r4, r7 \n\t"
+        "movs  r6, #0 \n\t"
+        "adcs  r6, r6, r6 \n\t"
+        "mov   r9, r6 \n\t"
+        "movs  r6, #0 \n\t"
+        "movs  r7, r0 \n\t"
+        "adds  r7, #32 \n\t"
+        "stmia r7!, {r1, r2, r3, r4} \n\t"
+        "ldmia r0!, {r5, r7} \n\t"
+        "adds  r1, r1, r5 \n\t"
+        "adcs  r2, r2, r7 \n\t"
+        "ldmia r0!, {r5, r7} \n\t"
+        "adcs  r3, r3, r5 \n\t"
+        "adcs  r4, r4, r7 \n\t"
+        "stmia r0!, {r1, r2, r3, r4} \n\t"
+        "ldmia r0!, {r1, r2, r3, r4} \n\t"
+        "ldmia r0!, {r5, r7} \n\t"
+        "adcs  r1, r1, r5 \n\t"
+        "adcs  r2, r2, r7 \n\t"
+        "ldmia r0!, {r5, r7} \n\t"
+        "adcs  r3, r3, r5 \n\t"
+        "adcs  r4, r4, r7 \n\t"
+        "adcs  r6, r6, r6 \n\t"
+        "subs  r0, #32 \n\t"
+        "mov   r5, r9 \n\t"
+        "adds  r6, r6, r5 \n\t"
+        "movs  r7, #0 \n\t"
+        "adds  r1, r1, r5 \n\t"
+        "adcs  r2, r2, r7 \n\t"
+        "adcs  r3, r3, r7 \n\t"
+        "adcs  r4, r4, r7 \n\t"
+        "adcs  r6, r6, r7 \n\t"
+        "mov   r9, r6 \n\t"
+        "stmia r0!, {r1, r2, r3, r4} \n\t"
+        "subs  r0, #32 \n\t"
+        "mov   r8, r0 \n\t"
+        "mov   r5, sp \n\t"
+        "ldmia r0!, {r1, r2, r3, r4} \n\t"
+        "ldmia r5!, {r6, r7} \n\t"
+        "subs  r1, r1, r6 \n\t"
+        "sbcs  r2, r2, r7 \n\t"
+        "ldmia r5!, {r6, r7} \n\t"
+        "sbcs  r3, r3, r6 \n\t"
+        "sbcs  r4, r4, r7 \n\t"
+        "mov   r6, r8 \n\t"
+        "stmia r6!, {r1, r2, r3, r4} \n\t"
+        "mov   r8, r6 \n\t"
+        "ldmia r6!, {r1, r2, r3, r4} \n\t"
+        "ldmia r5!, {r6, r7} \n\t"
+        "sbcs  r1, r1, r6 \n\t"
+        "sbcs  r2, r2, r7 \n\t"
+        "ldmia r5!, {r6, r7} \n\t"
+        "sbcs  r3, r3, r6 \n\t"
+        "sbcs  r4, r4, r7 \n\t"
+        "mov   r6, r8 \n\t"
+        "stmia r6!, {r1, r2, r3, r4} \n\t"
+        "movs  r7, #0 \n\t"
+        "mov   r5, r9 \n\t"
+        "sbcs  r5, r5, r7 \n\t"
+        "sbcs  r7, r7, r7 \n\t"
+        "mov   r0, r6 \n\t"
+        "ldmia r0!, {r1, r2, r3, r4} \n\t"
+        "adds  r1, r1, r5 \n\t"
+        "adcs  r2, r2, r7 \n\t"
+        "adcs  r3, r3, r7 \n\t"
+        "adcs  r4, r4, r7 \n\t"
+        "bl    uECC_fe25519_reduce_tail_thumb1 \n\t"
+        RESUME_SYNTAX
+    );
+}
+#define asm_fe25519_sq 1
+#endif /* uECC_SQUARE_FUNC */
+
+#else /* !uECC_USE_EMBEDDED_INV_OPT || !uECC_THUMB1_DO_MULT_UNROLL || !uECC_ARM_NEED_8 */
 
 uECC_NOINLINE static void fe25519_reduce512(uint32_t *result, uint32_t *product) {
     register uint32_t *r0 __asm__("r0") = result;
@@ -2306,6 +2715,7 @@ uECC_NOINLINE static void fe25519_reduce512(uint32_t *result, uint32_t *product)
     );
 }
 #define asm_fe25519_reduce512 1
+#endif /* fused mul/sq vs standalone reduce512 */
 #undef uECC_T1_RED_WORD
 #endif /* uECC_X25519_FUSED_MUL */
 

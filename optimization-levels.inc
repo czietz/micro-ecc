@@ -219,6 +219,36 @@
     #error "uECC_MCU_KARATSUBA_PACK must be 0 or 1"
 #endif
 
+/* uECC_EMBEDDED_INV_OPT - Enables embedded modular inversion and Thumb-1 / MSP430-SW
+   polish at optimization level >= 1 across disjoint embedded targets:
+   - Cortex-M0/M0+ Thumb-1 (D2): CT S14_SHRINK_FG, native Thumb-1 SafeGCD s14 assembly
+     (divsteps + update_de/update_fg + fast word packing), fused Thumb-1 X25519
+     fe25519_mul/sq/addsub with high-register stashing, and Thumb-1 secp384r1 Solinas
+     reduction (asm_mmod_fast_secp384r1).
+   - Cortex-M4/M33 Thumb-2 & ARM32 (C5): strictly branchless (zero secret-dependent IT)
+     native s30_divsteps assembly + word-level s30 packing & CT f/g shrinking.
+   - Embedded MCU SafeGCD scheduling (MCU-11): MSP430 MPY wait-state scheduling &
+     divsteps asm (zero --mpy-check hazards), MIPS32/microMIPS zero-NOP pipelined MDU
+     scheduling & divsteps asm, PIC18 posy/divsteps asm (within 256 B RAM bank), and
+     AVR posy/shr14/divsteps asm.
+   - MSP430 software multiplier (MCU-13, uECC_MSP430_HWMULT == 0): eliminate redundant
+     bit #1 in unrolled SW mult/square loops and add specialized CT right-shift 14-bit
+     SafeGCD multiply/update assembly.
+   Clean byte-for-byte no-op at L0 and on non-target platforms (x86-64/AArch64/RISC-V).
+   Default: 0 (opt-in via -DuECC_EMBEDDED_INV_OPT=1 until Pareto sweep). */
+#ifndef uECC_EMBEDDED_INV_OPT
+    #define uECC_EMBEDDED_INV_OPT 0
+#endif
+#if (uECC_EMBEDDED_INV_OPT < 0) || (uECC_EMBEDDED_INV_OPT > 1)
+    #error "uECC_EMBEDDED_INV_OPT must be 0 or 1"
+#endif
+#define uECC_EMBEDDED_INV_TARGET \
+    (uECC_IS_ARM || (uECC_PLATFORM == uECC_msp430) || \
+     (uECC_PLATFORM == uECC_pic18) || (uECC_PLATFORM == uECC_mips) || \
+     (uECC_PLATFORM == uECC_avr))
+#define uECC_USE_EMBEDDED_INV_OPT \
+    (uECC_EMBEDDED_INV_OPT && (uECC_OPTIMIZATION_LEVEL >= 1) && uECC_EMBEDDED_INV_TARGET)
+
 /* uECC_RV_BITMANIP - Enables standard RVA22/RVA23 RISC-V Zba (__riscv_zba) and Zbb
    (__riscv_zbb) bitmanip optimizations (rori/roriw, rev8, andn, clz/ctz, sh1add/sh2add/sh3add)
    in SHA-256/SHA-512, wMOF, SafeGCD, and RISC-V assembly kernels. Clean no-op on base
@@ -648,6 +678,8 @@
           (uECC_PLATFORM == uECC_mips) || uECC_IS_RISCV_ASM || \
           (uECC_IS_GENERIC_C && (uECC_WORD_SIZE >= 4))
         #define uECC_SAFEGCD_VT (uECC_OPTIMIZATION_LEVEL >= 4)
+    #elif uECC_IS_ARM_THUMB && uECC_USE_EMBEDDED_INV_OPT
+        #define uECC_SAFEGCD_VT (uECC_OPTIMIZATION_LEVEL >= 4)
     #elif uECC_IS_ARM_THUMB
         #define uECC_SAFEGCD_VT (uECC_OPTIMIZATION_LEVEL >= 5)
     #elif (uECC_PLATFORM == uECC_avr)
@@ -696,6 +728,9 @@
             #define uECC_SAFEGCD ((uECC_OPTIMIZATION_LEVEL >= 3) ? 1 : 0)
         #elif uECC_IS_GENERIC_C && (uECC_WORD_SIZE >= 4)
             #define uECC_SAFEGCD ((uECC_OPTIMIZATION_LEVEL >= 2) ? 1 : 0)
+        #elif uECC_SAFEGCD_VT && uECC_IS_ARM_THUMB && uECC_USE_EMBEDDED_INV_OPT && \
+              (uECC_OPTIMIZATION_LEVEL >= 4)
+            #define uECC_SAFEGCD 2
         #elif uECC_SAFEGCD_VT && uECC_IS_ARM_THUMB && \
               (uECC_OPTIMIZATION_LEVEL >= 5)
             #define uECC_SAFEGCD 2
@@ -1350,6 +1385,8 @@
 #ifndef uECC_X25519_ASM_FE
     #if (uECC_PLATFORM == uECC_pic18)
         #define uECC_X25519_ASM_FE (uECC_OPTIMIZATION_LEVEL >= 1)
+    #elif uECC_IS_ARM_THUMB && uECC_USE_EMBEDDED_INV_OPT
+        #define uECC_X25519_ASM_FE (uECC_OPTIMIZATION_LEVEL >= 1)
     #else
         #define uECC_X25519_ASM_FE (uECC_ASM_MMOD >= 1)
     #endif
@@ -1426,6 +1463,8 @@
         #define uECC_X25519_ASM_ADDSUB 0
     #elif uECC_IS_ARM32_OR_THUMB2 && uECC_ARM_M4_NEXTGEN
         #define uECC_X25519_ASM_ADDSUB (uECC_OPTIMIZATION_LEVEL >= 2)
+    #elif uECC_IS_ARM_THUMB && uECC_USE_EMBEDDED_INV_OPT
+        #define uECC_X25519_ASM_ADDSUB (uECC_OPTIMIZATION_LEVEL >= 1)
     #elif uECC_IS_ARM32_OR_THUMB2 || (uECC_PLATFORM == uECC_avr) || \
           (uECC_PLATFORM == uECC_pic18) || (uECC_PLATFORM == uECC_pic24) || \
           (uECC_PLATFORM == uECC_dspic33a)
@@ -1447,6 +1486,8 @@
         #define uECC_X25519_FUSED_MUL 0
     #elif (uECC_IS_ARM32_OR_THUMB2 || uECC_IS_RISCV_ASM) && uECC_ASM_MULT_UNROLL
         #define uECC_X25519_FUSED_MUL (uECC_ONLY_CURVE25519 || (uECC_OPTIMIZATION_LEVEL >= 3))
+    #elif uECC_IS_ARM_THUMB && uECC_USE_EMBEDDED_INV_OPT
+        #define uECC_X25519_FUSED_MUL (uECC_OPTIMIZATION_LEVEL >= 1)
     #elif uECC_IS_ARM_THUMB || (uECC_PLATFORM == uECC_avr)
         #define uECC_X25519_FUSED_MUL (uECC_OPTIMIZATION_LEVEL >= 4)
     #elif (uECC_PLATFORM == uECC_msp430) && (uECC_MSP430_HWMULT == 32)

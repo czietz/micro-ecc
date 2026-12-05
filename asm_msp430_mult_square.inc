@@ -20,6 +20,14 @@
  *   uECC_MSP430_SWSQUARE_UNROLLED_N: the corresponding Karatsuba squaring bodies.
  */
 
+#if uECC_USE_EMBEDDED_INV_OPT
+    #define uECC_MSP430_SW_INIT_BIT "rra r12 \n\t"
+    #define uECC_MSP430_SW_NEXT_BIT ""
+#else
+    #define uECC_MSP430_SW_INIT_BIT "bit #1, r12 \n\t"
+    #define uECC_MSP430_SW_NEXT_BIT "bit #1, r12 \n\t"
+#endif
+
 #define uECC_MSP430_MULT_10 \
     "mov " uECC_MSP430_SUMEXT_IMM ", r15 \n\t" \
     "mov 0(r13), r4 \n\t" \
@@ -1688,7 +1696,7 @@
     "" uECC_MSP430_ADDA " #(2*" uECC_MSP430_PS "), r1 \n\t" \
     "" uECC_MSP430_RET " \n\t" \
     "303: \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_INIT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -1703,7 +1711,7 @@
     "rrc r9 \n\t" \
     "rrc r8 \n\t" \
     "rrc r12 \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_NEXT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -1718,7 +1726,7 @@
     "rrc r9 \n\t" \
     "rrc r8 \n\t" \
     "rrc r12 \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_NEXT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -1733,7 +1741,7 @@
     "rrc r9 \n\t" \
     "rrc r8 \n\t" \
     "rrc r12 \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_NEXT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -1748,7 +1756,7 @@
     "rrc r9 \n\t" \
     "rrc r8 \n\t" \
     "rrc r12 \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_NEXT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -1763,7 +1771,7 @@
     "rrc r9 \n\t" \
     "rrc r8 \n\t" \
     "rrc r12 \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_NEXT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -1778,7 +1786,7 @@
     "rrc r9 \n\t" \
     "rrc r8 \n\t" \
     "rrc r12 \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_NEXT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -1793,7 +1801,7 @@
     "rrc r9 \n\t" \
     "rrc r8 \n\t" \
     "rrc r12 \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_NEXT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -1808,7 +1816,7 @@
     "rrc r9 \n\t" \
     "rrc r8 \n\t" \
     "rrc r12 \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_NEXT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -1823,7 +1831,7 @@
     "rrc r9 \n\t" \
     "rrc r8 \n\t" \
     "rrc r12 \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_NEXT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -1838,7 +1846,7 @@
     "rrc r9 \n\t" \
     "rrc r8 \n\t" \
     "rrc r12 \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_NEXT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -1853,7 +1861,7 @@
     "rrc r9 \n\t" \
     "rrc r8 \n\t" \
     "rrc r12 \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_NEXT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -1868,7 +1876,7 @@
     "rrc r9 \n\t" \
     "rrc r8 \n\t" \
     "rrc r12 \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_NEXT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -1883,7 +1891,7 @@
     "rrc r9 \n\t" \
     "rrc r8 \n\t" \
     "rrc r12 \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_NEXT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -1898,7 +1906,7 @@
     "rrc r9 \n\t" \
     "rrc r8 \n\t" \
     "rrc r12 \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_NEXT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -1913,7 +1921,7 @@
     "rrc r9 \n\t" \
     "rrc r8 \n\t" \
     "rrc r12 \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_NEXT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -1951,7 +1959,7 @@
     "" uECC_MSP430_ADDA " #(2*" uECC_MSP430_PS "), r1 \n\t" \
     "" uECC_MSP430_RET " \n\t" \
     "302: \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_INIT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -1962,7 +1970,7 @@
     "rrc r9 \n\t" \
     "rrc r8 \n\t" \
     "rrc r12 \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_NEXT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -1973,7 +1981,7 @@
     "rrc r9 \n\t" \
     "rrc r8 \n\t" \
     "rrc r12 \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_NEXT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -1984,7 +1992,7 @@
     "rrc r9 \n\t" \
     "rrc r8 \n\t" \
     "rrc r12 \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_NEXT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -1995,7 +2003,7 @@
     "rrc r9 \n\t" \
     "rrc r8 \n\t" \
     "rrc r12 \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_NEXT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -2006,7 +2014,7 @@
     "rrc r9 \n\t" \
     "rrc r8 \n\t" \
     "rrc r12 \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_NEXT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -2017,7 +2025,7 @@
     "rrc r9 \n\t" \
     "rrc r8 \n\t" \
     "rrc r12 \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_NEXT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -2028,7 +2036,7 @@
     "rrc r9 \n\t" \
     "rrc r8 \n\t" \
     "rrc r12 \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_NEXT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -2039,7 +2047,7 @@
     "rrc r9 \n\t" \
     "rrc r8 \n\t" \
     "rrc r12 \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_NEXT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -2050,7 +2058,7 @@
     "rrc r9 \n\t" \
     "rrc r8 \n\t" \
     "rrc r12 \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_NEXT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -2061,7 +2069,7 @@
     "rrc r9 \n\t" \
     "rrc r8 \n\t" \
     "rrc r12 \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_NEXT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -2072,7 +2080,7 @@
     "rrc r9 \n\t" \
     "rrc r8 \n\t" \
     "rrc r12 \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_NEXT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -2083,7 +2091,7 @@
     "rrc r9 \n\t" \
     "rrc r8 \n\t" \
     "rrc r12 \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_NEXT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -2094,7 +2102,7 @@
     "rrc r9 \n\t" \
     "rrc r8 \n\t" \
     "rrc r12 \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_NEXT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -2105,7 +2113,7 @@
     "rrc r9 \n\t" \
     "rrc r8 \n\t" \
     "rrc r12 \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_NEXT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -2116,7 +2124,7 @@
     "rrc r9 \n\t" \
     "rrc r8 \n\t" \
     "rrc r12 \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_NEXT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -4835,7 +4843,7 @@
     "" uECC_MSP430_ADDA " #(2*" uECC_MSP430_PS "), r1 \n\t" \
     "" uECC_MSP430_RET " \n\t" \
     "303: \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_INIT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -4850,7 +4858,7 @@
     "rrc r9 \n\t" \
     "rrc r8 \n\t" \
     "rrc r12 \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_NEXT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -4865,7 +4873,7 @@
     "rrc r9 \n\t" \
     "rrc r8 \n\t" \
     "rrc r12 \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_NEXT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -4880,7 +4888,7 @@
     "rrc r9 \n\t" \
     "rrc r8 \n\t" \
     "rrc r12 \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_NEXT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -4895,7 +4903,7 @@
     "rrc r9 \n\t" \
     "rrc r8 \n\t" \
     "rrc r12 \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_NEXT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -4910,7 +4918,7 @@
     "rrc r9 \n\t" \
     "rrc r8 \n\t" \
     "rrc r12 \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_NEXT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -4925,7 +4933,7 @@
     "rrc r9 \n\t" \
     "rrc r8 \n\t" \
     "rrc r12 \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_NEXT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -4940,7 +4948,7 @@
     "rrc r9 \n\t" \
     "rrc r8 \n\t" \
     "rrc r12 \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_NEXT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -4955,7 +4963,7 @@
     "rrc r9 \n\t" \
     "rrc r8 \n\t" \
     "rrc r12 \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_NEXT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -4970,7 +4978,7 @@
     "rrc r9 \n\t" \
     "rrc r8 \n\t" \
     "rrc r12 \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_NEXT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -4985,7 +4993,7 @@
     "rrc r9 \n\t" \
     "rrc r8 \n\t" \
     "rrc r12 \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_NEXT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -5000,7 +5008,7 @@
     "rrc r9 \n\t" \
     "rrc r8 \n\t" \
     "rrc r12 \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_NEXT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -5015,7 +5023,7 @@
     "rrc r9 \n\t" \
     "rrc r8 \n\t" \
     "rrc r12 \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_NEXT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -5030,7 +5038,7 @@
     "rrc r9 \n\t" \
     "rrc r8 \n\t" \
     "rrc r12 \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_NEXT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -5045,7 +5053,7 @@
     "rrc r9 \n\t" \
     "rrc r8 \n\t" \
     "rrc r12 \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_NEXT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -5060,7 +5068,7 @@
     "rrc r9 \n\t" \
     "rrc r8 \n\t" \
     "rrc r12 \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_NEXT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -8379,7 +8387,7 @@
     "" uECC_MSP430_ADDA " #(2*" uECC_MSP430_PS "), r1 \n\t" \
     "" uECC_MSP430_RET " \n\t" \
     "304: \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_INIT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -8398,7 +8406,7 @@
     "rrc r9 \n\t" \
     "rrc r8 \n\t" \
     "rrc r12 \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_NEXT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -8417,7 +8425,7 @@
     "rrc r9 \n\t" \
     "rrc r8 \n\t" \
     "rrc r12 \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_NEXT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -8436,7 +8444,7 @@
     "rrc r9 \n\t" \
     "rrc r8 \n\t" \
     "rrc r12 \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_NEXT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -8455,7 +8463,7 @@
     "rrc r9 \n\t" \
     "rrc r8 \n\t" \
     "rrc r12 \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_NEXT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -8474,7 +8482,7 @@
     "rrc r9 \n\t" \
     "rrc r8 \n\t" \
     "rrc r12 \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_NEXT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -8493,7 +8501,7 @@
     "rrc r9 \n\t" \
     "rrc r8 \n\t" \
     "rrc r12 \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_NEXT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -8512,7 +8520,7 @@
     "rrc r9 \n\t" \
     "rrc r8 \n\t" \
     "rrc r12 \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_NEXT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -8531,7 +8539,7 @@
     "rrc r9 \n\t" \
     "rrc r8 \n\t" \
     "rrc r12 \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_NEXT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -8550,7 +8558,7 @@
     "rrc r9 \n\t" \
     "rrc r8 \n\t" \
     "rrc r12 \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_NEXT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -8569,7 +8577,7 @@
     "rrc r9 \n\t" \
     "rrc r8 \n\t" \
     "rrc r12 \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_NEXT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -8588,7 +8596,7 @@
     "rrc r9 \n\t" \
     "rrc r8 \n\t" \
     "rrc r12 \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_NEXT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -8607,7 +8615,7 @@
     "rrc r9 \n\t" \
     "rrc r8 \n\t" \
     "rrc r12 \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_NEXT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -8626,7 +8634,7 @@
     "rrc r9 \n\t" \
     "rrc r8 \n\t" \
     "rrc r12 \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_NEXT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -8645,7 +8653,7 @@
     "rrc r9 \n\t" \
     "rrc r8 \n\t" \
     "rrc r12 \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_NEXT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -8664,7 +8672,7 @@
     "rrc r9 \n\t" \
     "rrc r8 \n\t" \
     "rrc r12 \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_NEXT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -8714,7 +8722,7 @@
     "" uECC_MSP430_ADDA " #(2*" uECC_MSP430_PS "), r1 \n\t" \
     "" uECC_MSP430_RET " \n\t" \
     "303: \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_INIT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -8729,7 +8737,7 @@
     "rrc r9 \n\t" \
     "rrc r8 \n\t" \
     "rrc r12 \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_NEXT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -8744,7 +8752,7 @@
     "rrc r9 \n\t" \
     "rrc r8 \n\t" \
     "rrc r12 \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_NEXT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -8759,7 +8767,7 @@
     "rrc r9 \n\t" \
     "rrc r8 \n\t" \
     "rrc r12 \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_NEXT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -8774,7 +8782,7 @@
     "rrc r9 \n\t" \
     "rrc r8 \n\t" \
     "rrc r12 \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_NEXT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -8789,7 +8797,7 @@
     "rrc r9 \n\t" \
     "rrc r8 \n\t" \
     "rrc r12 \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_NEXT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -8804,7 +8812,7 @@
     "rrc r9 \n\t" \
     "rrc r8 \n\t" \
     "rrc r12 \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_NEXT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -8819,7 +8827,7 @@
     "rrc r9 \n\t" \
     "rrc r8 \n\t" \
     "rrc r12 \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_NEXT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -8834,7 +8842,7 @@
     "rrc r9 \n\t" \
     "rrc r8 \n\t" \
     "rrc r12 \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_NEXT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -8849,7 +8857,7 @@
     "rrc r9 \n\t" \
     "rrc r8 \n\t" \
     "rrc r12 \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_NEXT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -8864,7 +8872,7 @@
     "rrc r9 \n\t" \
     "rrc r8 \n\t" \
     "rrc r12 \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_NEXT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -8879,7 +8887,7 @@
     "rrc r9 \n\t" \
     "rrc r8 \n\t" \
     "rrc r12 \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_NEXT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -8894,7 +8902,7 @@
     "rrc r9 \n\t" \
     "rrc r8 \n\t" \
     "rrc r12 \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_NEXT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -8909,7 +8917,7 @@
     "rrc r9 \n\t" \
     "rrc r8 \n\t" \
     "rrc r12 \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_NEXT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -8924,7 +8932,7 @@
     "rrc r9 \n\t" \
     "rrc r8 \n\t" \
     "rrc r12 \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_NEXT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -8939,7 +8947,7 @@
     "rrc r9 \n\t" \
     "rrc r8 \n\t" \
     "rrc r12 \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_NEXT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -13253,7 +13261,7 @@
     "" uECC_MSP430_ADDA " #(2*" uECC_MSP430_PS "), r1 \n\t" \
     "" uECC_MSP430_RET " \n\t" \
     "304: \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_INIT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -13272,7 +13280,7 @@
     "rrc r9 \n\t" \
     "rrc r8 \n\t" \
     "rrc r12 \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_NEXT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -13291,7 +13299,7 @@
     "rrc r9 \n\t" \
     "rrc r8 \n\t" \
     "rrc r12 \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_NEXT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -13310,7 +13318,7 @@
     "rrc r9 \n\t" \
     "rrc r8 \n\t" \
     "rrc r12 \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_NEXT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -13329,7 +13337,7 @@
     "rrc r9 \n\t" \
     "rrc r8 \n\t" \
     "rrc r12 \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_NEXT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -13348,7 +13356,7 @@
     "rrc r9 \n\t" \
     "rrc r8 \n\t" \
     "rrc r12 \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_NEXT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -13367,7 +13375,7 @@
     "rrc r9 \n\t" \
     "rrc r8 \n\t" \
     "rrc r12 \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_NEXT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -13386,7 +13394,7 @@
     "rrc r9 \n\t" \
     "rrc r8 \n\t" \
     "rrc r12 \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_NEXT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -13405,7 +13413,7 @@
     "rrc r9 \n\t" \
     "rrc r8 \n\t" \
     "rrc r12 \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_NEXT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -13424,7 +13432,7 @@
     "rrc r9 \n\t" \
     "rrc r8 \n\t" \
     "rrc r12 \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_NEXT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -13443,7 +13451,7 @@
     "rrc r9 \n\t" \
     "rrc r8 \n\t" \
     "rrc r12 \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_NEXT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -13462,7 +13470,7 @@
     "rrc r9 \n\t" \
     "rrc r8 \n\t" \
     "rrc r12 \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_NEXT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -13481,7 +13489,7 @@
     "rrc r9 \n\t" \
     "rrc r8 \n\t" \
     "rrc r12 \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_NEXT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -13500,7 +13508,7 @@
     "rrc r9 \n\t" \
     "rrc r8 \n\t" \
     "rrc r12 \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_NEXT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -13519,7 +13527,7 @@
     "rrc r9 \n\t" \
     "rrc r8 \n\t" \
     "rrc r12 \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_NEXT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \
@@ -13538,7 +13546,7 @@
     "rrc r9 \n\t" \
     "rrc r8 \n\t" \
     "rrc r12 \n\t" \
-    "bit #1, r12 \n\t" \
+    uECC_MSP430_SW_NEXT_BIT \
     "subc r13, r13 \n\t" \
     "mov r4, r14 \n\t" \
     "bic r13, r14 \n\t" \

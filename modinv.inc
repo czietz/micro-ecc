@@ -38,7 +38,7 @@
         ((uint8_t)((vli)[(k) / uECC_WORD_SIZE] >> (8 * ((k) % uECC_WORD_SIZE))))
 #endif
 
-#if uECC_SAFEGCD && uECC_SAFEGCD_OPT
+#if uECC_SAFEGCD && (uECC_SAFEGCD_OPT || uECC_USE_EMBEDDED_INV_OPT)
 /* Exact bit length B >= 1 of the public odd modulus mod (num_words words).
    Depends ONLY on public mod (never on secret input). Avoids libgcc __clz calls
    in freestanding targets. */
@@ -88,7 +88,7 @@ uECC_MAYBE_UNUSED static unsigned safegcd_mod_bits(const uECC_word_t *mod,
    counts for all curves: 160->370, 161->372, 192->443, 224->517, 255->588, 256->591, 384->886). */
 #define SAFEGCD_WUILLE_STEPS_16(bits) ((int)((uint16_t)(bits) * 2u + \
     (uint16_t)(((uint16_t)(bits) * 78u + 322u) >> 8)))
-#endif /* uECC_SAFEGCD && uECC_SAFEGCD_OPT */
+#endif /* uECC_SAFEGCD && (uECC_SAFEGCD_OPT || uECC_USE_EMBEDDED_INV_OPT) */
 
 #if (uECC_SAFEGCD == 1) && uECC_X64_SAFEGCD62
     #include "asm_x64_safegcd.inc"
@@ -677,6 +677,12 @@ typedef struct {
 #elif (uECC_PLATFORM == uECC_dspic33a) && uECC_MCU_SAFEGCD_ASM && (uECC_OPTIMIZATION_LEVEL >= 1)
     #include "asm_dspic33a_safegcd.inc"
 #endif
+#ifdef asm_s30_divsteps_asm
+    #if uECC_SAFEGCD_CT
+        #define s30_divsteps(zeta, f, g, t) s30_divsteps_asm((zeta), (f), (g), &(t)->u)
+        #define asm_s30_divsteps 1
+    #endif
+#endif
 #ifndef asm_s30_divsteps
     #define asm_s30_divsteps 0
 #endif
@@ -690,6 +696,23 @@ static void vli_to_s30(int32_t *r,
                        const uECC_word_t *a,
                        wordcount_t num_words,
                        wordcount_t len) {
+#if uECC_USE_EMBEDDED_INV_OPT && (uECC_WORD_SIZE == 4)
+    uint32_t cur = 0;
+    unsigned nbits = 0;
+    wordcount_t wi = 0, i;
+    for (i = 0; i < len; ++i) {
+        if (nbits >= 30u) {
+            r[i] = (int32_t)(cur & S30_MASK);
+            cur >>= 30;
+            nbits -= 30u;
+        } else {
+            uint32_t w = (wi < num_words) ? a[wi++] : 0u;
+            r[i] = (int32_t)((cur | (w << nbits)) & S30_MASK);
+            cur = w >> (30u - nbits);
+            nbits += 2u;
+        }
+    }
+#else
     uint64_t acc = 0;
     int nbits = 0;
     int k = 0;
@@ -705,6 +728,7 @@ static void vli_to_s30(int32_t *r,
         acc >>= 30;
         nbits = (nbits > 30) ? nbits - 30 : 0;
     }
+#endif
 }
 
 /* Converts len 30-bit limbs in r back to a num_words-word VLI. r must be
@@ -713,6 +737,27 @@ static void s30_to_vli(uECC_word_t *result,
                        const int32_t *r,
                        wordcount_t num_words,
                        wordcount_t len) {
+#if uECC_USE_EMBEDDED_INV_OPT && (uECC_WORD_SIZE == 4)
+    uint32_t cur = 0;
+    unsigned nbits = 0;
+    wordcount_t li = 0, wi;
+    for (wi = 0; wi < num_words; ++wi) {
+        uint32_t out = cur;
+        if (nbits == 0u) {
+            uint32_t v0 = (li < len) ? (uint32_t)r[li++] : 0u;
+            uint32_t v1 = (li < len) ? (uint32_t)r[li++] : 0u;
+            out = v0 | (v1 << 30);
+            cur = v1 >> 2;
+            nbits = 28u;
+        } else {
+            uint32_t v = (li < len) ? (uint32_t)r[li++] : 0u;
+            out |= v << nbits;
+            cur = (nbits > 2u) ? (v >> (32u - nbits)) : 0u;
+            nbits -= 2u;
+        }
+        result[wi] = out;
+    }
+#else
     uint64_t acc = 0;
     int nbits = 0;
     wordcount_t i = 0;
@@ -731,6 +776,7 @@ static void s30_to_vli(uECC_word_t *result,
         acc >>= 8;
         nbits -= 8;
     }
+#endif
 }
 
 #if uECC_SAFEGCD_CT && !asm_s30_divsteps
@@ -989,8 +1035,10 @@ static uint32_t s30_setup(int32_t *de,
 } while (0)
 #endif
 
+#define S30_USE_SHRINK (uECC_SAFEGCD_OPT || \
+    (uECC_USE_EMBEDDED_INV_OPT && (uECC_IS_ARM32_OR_THUMB2 || (uECC_PLATFORM == uECC_mips))))
 #if uECC_SAFEGCD_CT
-#if uECC_SAFEGCD_OPT
+#if S30_USE_SHRINK
 /* Constant-time s30 loop with exact public-B Wuille bound and deterministic f/g shrinking:
    when rem = Wuille(B) - t <= 39*(L - 1) - 2, proven |f|,|g| < 2^(30*(L-1)) (>2.6 bits margin).
    Returns the sign limb f[len_fg - 1]. */
@@ -1096,14 +1144,14 @@ static void s30_modinv_impl(uECC_word_t *result,
     const uint32_t inv = s30_setup(de, fg, input, e_init, mod, num_words, len);
 #if uECC_SAFEGCD_CT && uECC_SAFEGCD_VT
     int32_t sign = vt ? s30_loop_vt(de, fg, inv, len)
-#if uECC_SAFEGCD_OPT
+#if S30_USE_SHRINK
                       : s30_loop_ct(de, fg, inv, safegcd_mod_bits(mod, num_words), len);
 #else
                       : s30_loop_ct(de, fg, inv, len);
 #endif
 #elif uECC_SAFEGCD_VT
     int32_t sign = s30_loop_vt(de, fg, inv, len);
-#elif uECC_SAFEGCD_OPT
+#elif S30_USE_SHRINK
     int32_t sign = s30_loop_ct(de, fg, inv, safegcd_mod_bits(mod, num_words), len);
 #else
     int32_t sign = s30_loop_ct(de, fg, inv, len);
@@ -1152,7 +1200,7 @@ static void s30_modinv(uECC_word_t *result,
     const wordcount_t len = S30_LEN(num_words);
     const uint32_t inv = s30_setup(de, fg, input, mod, num_words, len);
     int32_t sign = vt ? s30_loop_vt(de, fg, inv, len)
-#if uECC_SAFEGCD_OPT
+#if S30_USE_SHRINK
                       : s30_loop_ct(de, fg, inv, safegcd_mod_bits(mod, num_words), len);
 #else
                       : s30_loop_ct(de, fg, inv, len);
@@ -1184,7 +1232,7 @@ uECC_VLI_API void uECC_vli_modInv(uECC_word_t *result,
     inv = s30_setup(de, fg, input, mod, num_words, len);
 #if uECC_SAFEGCD_VT
     int32_t sign = s30_loop_vt(de, fg, inv, len);
-#elif uECC_SAFEGCD_OPT
+#elif S30_USE_SHRINK
     int32_t sign = s30_loop_ct(de, fg, inv, safegcd_mod_bits(mod, num_words), len);
 #else
     int32_t sign = s30_loop_ct(de, fg, inv, len);
@@ -1193,6 +1241,7 @@ uECC_VLI_API void uECC_vli_modInv(uECC_word_t *result,
     s30_to_vli(result, de, num_words, len);
 }
 #endif
+#undef S30_USE_SHRINK
 #undef S30_UPDATE
 
 #elif (uECC_SAFEGCD == 2)
@@ -1211,9 +1260,13 @@ uECC_VLI_API void uECC_vli_modInv(uECC_word_t *result,
                                                /* 43 * 14 = 602 >= 591 divsteps (B <= 256) */
 #endif
 #define S14_MASK 0x3FFF
-#define S14_SHRINK_FG (uECC_SAFEGCD_OPT || (uECC_S14_FAST && \
-    ((uECC_PLATFORM == uECC_msp430) || (uECC_PLATFORM == uECC_pic24) || \
-     (uECC_PLATFORM == uECC_avr) || (uECC_PLATFORM == uECC_pic18))))
+#define S14_SHRINK_FG (uECC_SAFEGCD_OPT || \
+    (uECC_USE_EMBEDDED_INV_OPT && \
+     ((uECC_PLATFORM == uECC_arm_thumb) || (uECC_PLATFORM == uECC_msp430) || \
+      (uECC_PLATFORM == uECC_pic18) || (uECC_PLATFORM == uECC_avr))) || \
+    (uECC_S14_FAST && \
+     ((uECC_PLATFORM == uECC_msp430) || (uECC_PLATFORM == uECC_pic24) || \
+      (uECC_PLATFORM == uECC_avr) || (uECC_PLATFORM == uECC_pic18))))
 
 /* acc += a * b, for int32_t acc and int16_t a, b. */
 #ifndef S14_MAC
@@ -1245,6 +1298,12 @@ typedef struct {
 #if (uECC_PLATFORM == uECC_pic24) && uECC_MCU_SAFEGCD_ASM && (uECC_OPTIMIZATION_LEVEL >= 1)
     #include "asm_pic24_safegcd.inc"
 #endif
+#ifdef asm_s14_divsteps_asm
+    #if uECC_SAFEGCD_CT
+        #define s14_divsteps(zeta, f, g, t) s14_divsteps_asm((zeta), (f), (g), &(t)->u)
+        #define asm_s14_divsteps 1
+    #endif
+#endif
 #ifndef asm_s14_divsteps
     #define asm_s14_divsteps 0
 #endif
@@ -1257,6 +1316,23 @@ static void vli_to_s14(s14_t *r,
                        const uECC_word_t *a,
                        wordcount_t num_words,
                        wordcount_t len) {
+#if uECC_USE_EMBEDDED_INV_OPT && (uECC_WORD_SIZE == 4)
+    uint32_t cur = 0;
+    unsigned nbits = 0;
+    wordcount_t wi = 0, i;
+    for (i = 0; i < len; ++i) {
+        if (nbits >= 14u) {
+            r[i] = (s14_t)(cur & S14_MASK);
+            cur >>= 14;
+            nbits -= 14u;
+        } else {
+            uint32_t w = (wi < num_words) ? a[wi++] : 0u;
+            r[i] = (s14_t)((cur | (w << nbits)) & S14_MASK);
+            cur = w >> (14u - nbits);
+            nbits += 18u;
+        }
+    }
+#else
     uint32_t acc = 0;
     int nbits = 0;
     int k = 0;
@@ -1272,6 +1348,7 @@ static void vli_to_s14(s14_t *r,
         acc >>= 14;
         nbits = (nbits > 14) ? nbits - 14 : 0;
     }
+#endif
 }
 
 #if uECC_SAFEGCD_MONT_DIRECT && (uECC_PLATFORM == uECC_avr)
@@ -1304,6 +1381,25 @@ static void s14_to_vli(uECC_word_t *result,
                        const s14_t *r,
                        wordcount_t num_words,
                        wordcount_t len) {
+#if uECC_USE_EMBEDDED_INV_OPT && (uECC_WORD_SIZE == 4)
+    uint32_t acc = 0;
+    unsigned nbits = 0;
+    wordcount_t li = 0, wi;
+    for (wi = 0; wi < num_words; ++wi) {
+        uint32_t out = acc;
+        while (nbits < 32u) {
+            uint32_t v = (li < len) ? (uint32_t)r[li++] : 0u;
+            out |= v << nbits;
+            if (nbits + 14u >= 32u) {
+                acc = (nbits > 18u) ? (v >> (32u - nbits)) : 0u;
+                nbits = nbits + 14u - 32u;
+                break;
+            }
+            nbits += 14u;
+        }
+        result[wi] = out;
+    }
+#else
     uint32_t acc = 0;
     int nbits = 0;
     wordcount_t i = 0;
@@ -1319,6 +1415,7 @@ static void s14_to_vli(uECC_word_t *result,
         acc >>= 8;
         nbits -= 8;
     }
+#endif
 }
 
 #if uECC_SAFEGCD_CT && !asm_s14_divsteps
@@ -1632,6 +1729,15 @@ static uint16_t s14_setup(s14_t *de,
 } while (0)
 #endif
 
+#define S14_USE_WUILLE (uECC_SAFEGCD_OPT || (uECC_USE_EMBEDDED_INV_OPT && \
+    ((uECC_PLATFORM == uECC_arm_thumb) || (uECC_PLATFORM == uECC_msp430) || \
+     (uECC_PLATFORM == uECC_pic18) || (uECC_PLATFORM == uECC_avr))))
+#if uECC_USE_EMBEDDED_INV_OPT && (uECC_PLATFORM == uECC_arm_thumb)
+    #define S14_LEN_BITS(b) ((wordcount_t)((((uint32_t)(b) * 4682u) >> 16) + 1u))
+#else
+    #define S14_LEN_BITS(b) ((wordcount_t)((b) / 14u + 1u))
+#endif
+
 #if uECC_SAFEGCD_CT
 #if S14_SHRINK_FG
 /* Constant-time s14 loop with deterministic f/g length schedule.
@@ -1645,7 +1751,7 @@ static s14_t s14_loop_ct(s14_t *de, s14_t *fg, uint16_t inv, wordcount_t len, un
     s14_trans t;
     s14_t zeta = -1;
     int len_fg = len;
-#if uECC_SAFEGCD_OPT
+#if S14_USE_WUILLE
     int rem = SAFEGCD_WUILLE_STEPS_16(bits);
     int thresh;
     while (len_fg > 1 && (unsigned)(len_fg - 1) * 14u >= bits + 2u) {
@@ -1663,7 +1769,7 @@ static s14_t s14_loop_ct(s14_t *de, s14_t *fg, uint16_t inv, wordcount_t len, un
         if (rem <= 0) {
             break;
         }
-#if uECC_SAFEGCD_OPT
+#if S14_USE_WUILLE
         while (len_fg > 1 && rem <= thresh) {
             --len_fg;
             f[len_fg - 1] = (s14_t)((s14_ut)f[len_fg - 1] |
@@ -1752,14 +1858,14 @@ static void s14_modinv_impl(uECC_word_t *result,
 #endif
 ) {
     s14_t de[3 * S14_LIMBS_MAX], fg[2 * S14_LIMBS_MAX];
-    const wordcount_t len = (wordcount_t)(((unsigned)num_words * uECC_WORD_BITS) / 14u + 1u);
+    const wordcount_t len = S14_LEN_BITS((unsigned)num_words * uECC_WORD_BITS);
     const uint16_t inv = s14_setup(de, fg, input, e_init,
 #if (uECC_PLATFORM == uECC_avr)
                                    e_pgm,
 #endif
                                    mod, num_words, len);
 #if uECC_SAFEGCD_CT && uECC_SAFEGCD_VT
-#if uECC_SAFEGCD_OPT
+#if S14_USE_WUILLE
     s14_t sign = vt ? s14_loop_vt(de, fg, inv, len)
                     : s14_loop_ct(de, fg, inv, len, safegcd_mod_bits(mod, num_words));
 #else
@@ -1768,7 +1874,7 @@ static void s14_modinv_impl(uECC_word_t *result,
 #endif
 #elif uECC_SAFEGCD_VT
     s14_t sign = s14_loop_vt(de, fg, inv, len);
-#elif uECC_SAFEGCD_OPT
+#elif S14_USE_WUILLE
     s14_t sign = s14_loop_ct(de, fg, inv, len, safegcd_mod_bits(mod, num_words));
 #else
     s14_t sign = s14_loop_ct(de, fg, inv, len, (unsigned)num_words * uECC_WORD_BITS);
@@ -1855,14 +1961,14 @@ static void s14_modinv(uECC_word_t *result,
     s14_t de[3 * S14_LIMBS_MAX], fg[2 * S14_LIMBS_MAX];
     /* Enough limbs that values in (-2^(bits + 1), 2^(bits + 1)) keep the signed
        top limb within 15 bits. */
-#if uECC_SAFEGCD_OPT
-    const wordcount_t len = (wordcount_t)(((unsigned)num_words * uECC_WORD_BITS) / 14u + 1u);
+#if S14_USE_WUILLE
+    const wordcount_t len = S14_LEN_BITS((unsigned)num_words * uECC_WORD_BITS);
     const uint16_t inv = s14_setup(de, fg, input, mod, num_words, len);
     s14_t sign = vt ? s14_loop_vt(de, fg, inv, len)
                     : s14_loop_ct(de, fg, inv, len, safegcd_mod_bits(mod, num_words));
 #else
     const unsigned bits = (unsigned)num_words * uECC_WORD_BITS;
-    const wordcount_t len = (wordcount_t)(bits / 14u + 1u);
+    const wordcount_t len = S14_LEN_BITS(bits);
     const uint16_t inv = s14_setup(de, fg, input, mod, num_words, len);
     s14_t sign = vt ? s14_loop_vt(de, fg, inv, len) : s14_loop_ct(de, fg, inv, len, bits);
 #endif
@@ -1889,8 +1995,8 @@ uECC_VLI_API void uECC_vli_modInv(uECC_word_t *result,
         return;
     }
 #endif
-#if uECC_SAFEGCD_OPT
-    len = (wordcount_t)(((unsigned)num_words * uECC_WORD_BITS) / 14u + 1u);
+#if S14_USE_WUILLE
+    len = S14_LEN_BITS((unsigned)num_words * uECC_WORD_BITS);
     inv = s14_setup(de, fg, input, mod, num_words, len);
 #if uECC_SAFEGCD_VT
     (void)bits;
@@ -1901,7 +2007,7 @@ uECC_VLI_API void uECC_vli_modInv(uECC_word_t *result,
 #endif
 #else
     bits = (unsigned)num_words * uECC_WORD_BITS;
-    len = (wordcount_t)(bits / 14u + 1u);
+    len = S14_LEN_BITS(bits);
     inv = s14_setup(de, fg, input, mod, num_words, len);
 #if uECC_SAFEGCD_VT
     s14_t sign = s14_loop_vt(de, fg, inv, len);
@@ -1914,6 +2020,8 @@ uECC_VLI_API void uECC_vli_modInv(uECC_word_t *result,
 }
 #endif
 #undef S14_UPDATE
+#undef S14_USE_WUILLE
+#undef S14_LEN_BITS
 
 #endif /* uECC_SAFEGCD == 1 / 2 */
 

@@ -2022,7 +2022,7 @@ uECC_VLI_API void uECC_vli_square(uECC_word_t *result,
         (acc) = (int32_t)(((uint32_t)s_ << 16) | hi_); \
     } while (0)
 
-#if (uECC_MSP430_HWMULT != 0)
+#if (uECC_MSP430_HWMULT != 0) || uECC_USE_EMBEDDED_INV_OPT
 #include "asm_msp430_safegcd.inc"
 #else
 /* a * b (signed 16x16 -> 32 bits) in software, constant time: for each bit i

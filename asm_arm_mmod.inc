@@ -1405,6 +1405,301 @@ static void vli_mmod_fast_secp256k1(uint32_t *result, uint32_t *product) {
 #define asm_mmod_fast_secp256k1 1
 #endif /* uECC_SUPPORTS_secp256k1 */
 
+#if uECC_SUPPORTS_secp384r1 && uECC_USE_EMBEDDED_INV_OPT
+/* Strict ARMv6-M Thumb-1 constant-time 3-stage Solinas fast reduction modulo
+   p384 = 2^384 - 2^128 - 2^96 + 2^32 - 1 (zero branches, zero stack temps,
+   zero Thumb-2 encodings, alias-safe for result == product).
+   U[0..4] stay resident in high registers r8..r12 across Stages 1 and 2. */
+#define T1_P384_U_ADC_ZERO \
+    "movs  r4, #0 \n\t" \
+    "mov   r3, r8 \n\t" \
+    "adcs  r3, r4 \n\t" \
+    "mov   r8, r3 \n\t" \
+    "mov   r3, r9 \n\t" \
+    "adcs  r3, r4 \n\t" \
+    "mov   r9, r3 \n\t" \
+    "mov   r3, r10 \n\t" \
+    "adcs  r3, r4 \n\t" \
+    "mov   r10, r3 \n\t" \
+    "mov   r3, r11 \n\t" \
+    "adcs  r3, r4 \n\t" \
+    "mov   r11, r3 \n\t" \
+    "mov   r3, r12 \n\t" \
+    "adcs  r3, r4 \n\t" \
+    "mov   r12, r3 \n\t"
+
+#define T1_P384_ADD_PAIR(op0, op1) \
+    "ldmia r2!, {r3, r4} \n\t" \
+    "ldmia r1!, {r5, r6} \n\t" \
+    op0 "  r3, r5 \n\t" \
+    op1 "  r4, r6 \n\t" \
+    "stmia r0!, {r3, r4} \n\t"
+
+#define T1_P384_U_ADD_HEAD \
+    "ldmia r2!, {r3, r4} \n\t" \
+    "mov   r5, r8 \n\t" \
+    "mov   r6, r9 \n\t" \
+    "adds  r3, r5 \n\t" \
+    "adcs  r4, r6 \n\t" \
+    "stmia r0!, {r3, r4} \n\t" \
+    "ldmia r2!, {r3, r4} \n\t" \
+    "mov   r5, r10 \n\t" \
+    "mov   r6, r11 \n\t" \
+    "adcs  r3, r5 \n\t" \
+    "adcs  r4, r6 \n\t" \
+    "stmia r0!, {r3, r4} \n\t" \
+    "ldmia r2!, {r3, r4, r5, r6} \n\t" \
+    "mov   r7, r12 \n\t" \
+    "adcs  r3, r7 \n\t" \
+    "movs  r7, #0 \n\t" \
+    "adcs  r4, r7 \n\t" \
+    "adcs  r5, r7 \n\t" \
+    "adcs  r6, r7 \n\t" \
+    "stmia r0!, {r3, r4, r5, r6} \n\t"
+
+uECC_MAYBE_UNUSED __attribute__((naked, noinline))
+static void vli_mmod_fast_secp384r1(uint32_t *result uECC_MAYBE_UNUSED,
+                                    uint32_t *product uECC_MAYBE_UNUSED) {
+    __asm__ volatile (
+        ".syntax unified \n\t"
+        "push  {r4-r7, lr} \n\t"
+        "mov   r4, r8 \n\t"
+        "mov   r5, r9 \n\t"
+        "mov   r6, r10 \n\t"
+        "mov   r7, r11 \n\t"
+        "push  {r4-r7} \n\t"
+        /* Preload U[0..3] = H[8..11] into r8..r11, U[4] = 0 into r12. */
+        "movs  r2, r1 \n\t"
+        "adds  r2, #48 \n\t"          /* r2 = &H[0] */
+        "movs  r3, r2 \n\t"
+        "adds  r3, #32 \n\t"          /* r3 = &H[8] */
+        "ldmia r3!, {r4, r5, r6, r7} \n\t"
+        "mov   r8, r4 \n\t"
+        "mov   r9, r5 \n\t"
+        "mov   r10, r6 \n\t"
+        "mov   r11, r7 \n\t"
+        "movs  r4, #0 \n\t"
+        "mov   r12, r4 \n\t"
+        /* Pass 1a: result[0..11] = L[0..11] + H[0..11]; carry into U. */
+        "ldmia r1!, {r3, r4} \n\t"
+        "ldmia r2!, {r5, r6} \n\t"
+        "adds  r3, r5 \n\t"
+        "adcs  r4, r6 \n\t"
+        "stmia r0!, {r3, r4} \n\t"
+        "ldmia r1!, {r3, r4} \n\t"
+        "ldmia r2!, {r5, r6} \n\t"
+        "adcs  r3, r5 \n\t"
+        "adcs  r4, r6 \n\t"
+        "stmia r0!, {r3, r4} \n\t"
+        "ldmia r1!, {r3, r4} \n\t"
+        "ldmia r2!, {r5, r6} \n\t"
+        "adcs  r3, r5 \n\t"
+        "adcs  r4, r6 \n\t"
+        "stmia r0!, {r3, r4} \n\t"
+        "ldmia r1!, {r3, r4} \n\t"
+        "ldmia r2!, {r5, r6} \n\t"
+        "adcs  r3, r5 \n\t"
+        "adcs  r4, r6 \n\t"
+        "stmia r0!, {r3, r4} \n\t"
+        "ldmia r1!, {r3, r4} \n\t"
+        "ldmia r2!, {r5, r6} \n\t"
+        "adcs  r3, r5 \n\t"
+        "adcs  r4, r6 \n\t"
+        "stmia r0!, {r3, r4} \n\t"
+        "ldmia r1!, {r3, r4} \n\t"
+        "ldmia r2!, {r5, r6} \n\t"
+        "adcs  r3, r5 \n\t"
+        "adcs  r4, r6 \n\t"
+        "stmia r0!, {r3, r4} \n\t"
+        T1_P384_U_ADC_ZERO
+        /* Now r0 = &result[12], r1 = &H[0].
+           Pass 1b: result[4..11] += H[0..7] (+ H << 128 low 8 words); carry into U. */
+        "subs  r0, #32 \n\t"
+        "movs  r2, r0 \n\t"
+        T1_P384_ADD_PAIR("adds", "adcs")
+        T1_P384_ADD_PAIR("adcs", "adcs")
+        T1_P384_ADD_PAIR("adcs", "adcs")
+        T1_P384_ADD_PAIR("adcs", "adcs")
+        T1_P384_U_ADC_ZERO
+        /* Pass 1c: (U, result)[3..14] += H[0..11] (+ H << 96). */
+        "subs  r0, #36 \n\t"
+        "movs  r2, r0 \n\t"
+        "subs  r1, #32 \n\t"
+        T1_P384_ADD_PAIR("adds", "adcs")
+        T1_P384_ADD_PAIR("adcs", "adcs")
+        T1_P384_ADD_PAIR("adcs", "adcs")
+        T1_P384_ADD_PAIR("adcs", "adcs")
+        "ldmia r2!, {r3} \n\t"
+        "ldmia r1!, {r5} \n\t"
+        "adcs  r3, r5 \n\t"
+        "stmia r0!, {r3} \n\t"
+        "ldmia r1!, {r5, r6, r7} \n\t"
+        "mov   r3, r8 \n\t"
+        "adcs  r3, r5 \n\t"
+        "mov   r8, r3 \n\t"
+        "mov   r3, r9 \n\t"
+        "adcs  r3, r6 \n\t"
+        "mov   r9, r3 \n\t"
+        "mov   r3, r10 \n\t"
+        "adcs  r3, r7 \n\t"
+        "mov   r10, r3 \n\t"
+        "movs  r4, #0 \n\t"
+        "mov   r3, r11 \n\t"
+        "adcs  r3, r4 \n\t"
+        "mov   r11, r3 \n\t"
+        "mov   r3, r12 \n\t"
+        "adcs  r3, r4 \n\t"
+        "mov   r12, r3 \n\t"
+        /* Pass 1d: (U, result)[1..12] -= H[0..11] (- H << 32). */
+        "subs  r0, #44 \n\t"
+        "movs  r2, r0 \n\t"
+        "subs  r1, #48 \n\t"
+        T1_P384_ADD_PAIR("subs", "sbcs")
+        T1_P384_ADD_PAIR("sbcs", "sbcs")
+        T1_P384_ADD_PAIR("sbcs", "sbcs")
+        T1_P384_ADD_PAIR("sbcs", "sbcs")
+        T1_P384_ADD_PAIR("sbcs", "sbcs")
+        "ldmia r2!, {r3} \n\t"
+        "ldmia r1!, {r5, r6} \n\t"
+        "sbcs  r3, r5 \n\t"
+        "stmia r0!, {r3} \n\t"
+        "mov   r3, r8 \n\t"
+        "sbcs  r3, r6 \n\t"
+        "mov   r8, r3 \n\t"
+        "movs  r4, #0 \n\t"
+        "mov   r3, r9 \n\t"
+        "sbcs  r3, r4 \n\t"
+        "mov   r9, r3 \n\t"
+        "mov   r3, r10 \n\t"
+        "sbcs  r3, r4 \n\t"
+        "mov   r10, r3 \n\t"
+        "mov   r3, r11 \n\t"
+        "sbcs  r3, r4 \n\t"
+        "mov   r11, r3 \n\t"
+        "mov   r3, r12 \n\t"
+        "sbcs  r3, r4 \n\t"
+        "mov   r12, r3 \n\t"
+        /* Stage 2: Y = R + U + (U << 128) + (U << 96) - (U << 32), carry s in r1 ({0, 1}).
+           Pass 2a: result[0..11] += U. */
+        "subs  r0, #48 \n\t"
+        "movs  r2, r0 \n\t"
+        "movs  r1, #0 \n\t"
+        T1_P384_U_ADD_HEAD
+        "ldmia r2!, {r3, r4, r5, r6} \n\t"
+        "adcs  r3, r7 \n\t"
+        "adcs  r4, r7 \n\t"
+        "adcs  r5, r7 \n\t"
+        "adcs  r6, r7 \n\t"
+        "stmia r0!, {r3, r4, r5, r6} \n\t"
+        "adcs  r1, r7 \n\t"
+        /* Pass 2b: result[4..11] += U (+ U << 128). */
+        "subs  r0, #32 \n\t"
+        "movs  r2, r0 \n\t"
+        T1_P384_U_ADD_HEAD
+        "adcs  r1, r7 \n\t"
+        /* Pass 2c: result[3..11] += U (+ U << 96). */
+        "subs  r0, #36 \n\t"
+        "movs  r2, r0 \n\t"
+        T1_P384_U_ADD_HEAD
+        "ldmia r2!, {r3} \n\t"
+        "adcs  r3, r7 \n\t"
+        "stmia r0!, {r3} \n\t"
+        "adcs  r1, r7 \n\t"
+        /* Pass 2d: result[1..11] -= U (- U << 32); r1 stays in {0, 1}. */
+        "subs  r0, #44 \n\t"
+        "movs  r2, r0 \n\t"
+        "ldmia r2!, {r3, r4} \n\t"
+        "mov   r5, r8 \n\t"
+        "mov   r6, r9 \n\t"
+        "subs  r3, r5 \n\t"
+        "sbcs  r4, r6 \n\t"
+        "stmia r0!, {r3, r4} \n\t"
+        "ldmia r2!, {r3, r4} \n\t"
+        "mov   r5, r10 \n\t"
+        "mov   r6, r11 \n\t"
+        "sbcs  r3, r5 \n\t"
+        "sbcs  r4, r6 \n\t"
+        "stmia r0!, {r3, r4} \n\t"
+        "ldmia r2!, {r3, r4, r5, r6} \n\t"
+        "mov   r7, r12 \n\t"
+        "sbcs  r3, r7 \n\t"
+        "movs  r7, #0 \n\t"
+        "sbcs  r4, r7 \n\t"
+        "sbcs  r5, r7 \n\t"
+        "sbcs  r6, r7 \n\t"
+        "stmia r0!, {r3, r4, r5, r6} \n\t"
+        "ldmia r2!, {r3, r4, r5} \n\t"
+        "sbcs  r3, r7 \n\t"
+        "sbcs  r4, r7 \n\t"
+        "sbcs  r5, r7 \n\t"
+        "stmia r0!, {r3, r4, r5} \n\t"
+        "sbcs  r1, r7 \n\t"
+        /* Stage 3: CT conditional subtraction of p384 via adding mask & (2^384 - p384).
+           2^384 - p384 = (1, 0xFFFFFFFF, 0xFFFFFFFF, 0, 1, 0..0). */
+        "subs  r0, #48 \n\t"
+        "movs  r2, r0 \n\t"
+        "movs  r5, #1 \n\t"
+        "movs  r6, #0 \n\t"
+        "mvns  r6, r6 \n\t"           /* r6 = 0xFFFFFFFF, r7 = 0 */
+        "ldmia r2!, {r3, r4} \n\t"
+        "adds  r3, r3, r5 \n\t"
+        "adcs  r4, r6 \n\t"
+        "ldmia r2!, {r3, r4} \n\t"
+        "adcs  r3, r6 \n\t"
+        "adcs  r4, r7 \n\t"
+        "ldmia r2!, {r3, r4} \n\t"
+        "adcs  r3, r5 \n\t"
+        "adcs  r4, r7 \n\t"
+        "ldmia r2!, {r3, r4} \n\t"
+        "adcs  r3, r7 \n\t"
+        "adcs  r4, r7 \n\t"
+        "ldmia r2!, {r3, r4} \n\t"
+        "adcs  r3, r7 \n\t"
+        "adcs  r4, r7 \n\t"
+        "ldmia r2!, {r3, r4} \n\t"
+        "adcs  r3, r7 \n\t"
+        "adcs  r4, r7 \n\t"
+        "adcs  r1, r7 \n\t"           /* r1 = 1 iff Y >= p384, else 0 */
+        "rsbs  r6, r1, #0 \n\t"       /* r6 = -1 iff Y >= p384, else 0 */
+        /* Add (r1, r6, r6, 0, r1, 0..0) in place to result[0..11]. */
+        "movs  r2, r0 \n\t"
+        "ldmia r2!, {r3, r4} \n\t"
+        "adds  r3, r3, r1 \n\t"
+        "adcs  r4, r6 \n\t"
+        "stmia r0!, {r3, r4} \n\t"
+        "ldmia r2!, {r3, r4} \n\t"
+        "adcs  r3, r6 \n\t"
+        "adcs  r4, r7 \n\t"
+        "stmia r0!, {r3, r4} \n\t"
+        "ldmia r2!, {r3, r4} \n\t"
+        "adcs  r3, r1 \n\t"
+        "adcs  r4, r7 \n\t"
+        "stmia r0!, {r3, r4} \n\t"
+        "ldmia r2!, {r3, r4, r5} \n\t"
+        "adcs  r3, r7 \n\t"
+        "adcs  r4, r7 \n\t"
+        "adcs  r5, r7 \n\t"
+        "stmia r0!, {r3, r4, r5} \n\t"
+        "ldmia r2!, {r3, r4, r5} \n\t"
+        "adcs  r3, r7 \n\t"
+        "adcs  r4, r7 \n\t"
+        "adcs  r5, r7 \n\t"
+        "stmia r0!, {r3, r4, r5} \n\t"
+        "pop   {r4-r7} \n\t"
+        "mov   r8, r4 \n\t"
+        "mov   r9, r5 \n\t"
+        "mov   r10, r6 \n\t"
+        "mov   r11, r7 \n\t"
+        "pop   {r4-r7, pc} \n\t"
+        RESUME_SYNTAX
+    );
+}
+#undef T1_P384_U_ADC_ZERO
+#undef T1_P384_ADD_PAIR
+#undef T1_P384_U_ADD_HEAD
+#define asm_mmod_fast_secp384r1 1
+#endif /* uECC_SUPPORTS_secp384r1 && uECC_USE_EMBEDDED_INV_OPT */
+
 #else /* uECC_PLATFORM != uECC_arm_thumb */
 
 #if uECC_SUPPORTS_secp160r1
