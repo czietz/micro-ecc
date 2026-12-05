@@ -128,6 +128,244 @@ uECC_NOINLINE static void sc25519_mult256(uECC_word_t *out,
 }
 #endif
 
+#if uECC_SC25519_FOLD
+/* Constant-time conditional add of L to out[0..uECC_X25519_WORDS-1] if cond != 0,
+   using dead scratch[0..uECC_X25519_WORDS-1] to hold (L & mask). */
+static void sc25519_cadd_L(uECC_word_t *out, uECC_word_t *scratch, uECC_word_t cond) {
+    uECC_word_t mask = (uECC_word_t)0 - cond;
+    unsigned i;
+    uECC_BARRIER_G(mask);
+    for (i = 0; i < uECC_X25519_WORDS; ++i) {
+        scratch[i] = (uECC_word_t)(uECC_COMB_READ_WORD(ed25519_L + i) & mask);
+    }
+    uECC_vli_add(out, out, scratch, uECC_X25519_WORDS);
+}
+
+/* Constant-time half-width folded reduction of any 512-bit integer T < 2^512 modulo
+   L = 2^252 + c (c = ed25519_L_c < 2^125). Safe when out == T.
+   Using 2^252 == -c (mod L):
+     Fold 1: P1 = (T >> 252) * c         (260x125 -> <= 385 bits)
+     Fold 2: P2 = (P1 >> 252) * c        (133x125 -> <= 257 bits, q2 = P2 >> 252 <= 27)
+     Combine: R1 = (T mod 2^252) + (P2 mod 2^252) - (P1 mod 2^252) + borrow1 * L  in [0, 2^253-2]
+     Final:  q = q2 + (R1 >> 252) <= 28; out = (R1 mod 2^252) - q * c + borrow2 * L  in [0, L-1]. */
+#if uECC_LOW_RAM_CT
+uECC_CT_NOINLINE
+#else
+uECC_NOINLINE
+#endif
+static void sc25519_reduce512(uECC_word_t *out,
+                              const uECC_word_t T[2 * uECC_X25519_WORDS]) {
+    enum {
+        W = uECC_X25519_WORDS,
+        HW = uECC_X25519_WORDS / 2
+    };
+    const uECC_word_t top4_mask = (uECC_word_t)(((uECC_word_t)1u << (uECC_WORD_BITS - 4)) - 1u);
+    uECC_word_t Lc[HW];
+    uECC_word_t P1[W + HW + 1];
+    uECC_word_t P2[W + 1];
+    uECC_word_t q2, h3, q, borrow;
+    unsigned i, j;
+
+    for (j = 0; j < (unsigned)HW; ++j) {
+        Lc[j] = uECC_COMB_READ_WORD(ed25519_L_c + j);
+    }
+
+#if (uECC_PLATFORM == uECC_pic18)
+    /* On PIC18, uECC_vli_mult(..., HW=16) dispatches to the fast looped MULWF asm
+       (3 x 16x16 = 0.75 of one 32x32 mult), avoiding slow XC8 nested C byte loops. */
+    {
+        uECC_word_t H[HW];
+        uECC_word_t carry, htop;
+
+        /* Fold 1 low half: P1[0..W-1] = H1_lo[0..HW-1] * c */
+        for (i = 0; i < (unsigned)HW; ++i) {
+            H[i] = (uECC_word_t)((T[(unsigned)W + i - 1u] >> (uECC_WORD_BITS - 4)) |
+                                 (T[(unsigned)W + i] << 4));
+        }
+        uECC_vli_mult(P1, H, Lc, HW);
+
+        /* Fold 1 high half: P2[0..W-1] = H1_hi[0..HW-1] * c, accumulate at P1[HW..W+HW] */
+        for (i = 0; i < (unsigned)HW; ++i) {
+            H[i] = (uECC_word_t)((T[(unsigned)W + (unsigned)HW + i - 1u] >> (uECC_WORD_BITS - 4)) |
+                                 (T[(unsigned)W + (unsigned)HW + i] << 4));
+        }
+        uECC_vli_mult(P2, H, Lc, HW);
+        carry = uECC_vli_add(P1 + HW, P1 + HW, P2, HW);
+        for (j = 0; j < (unsigned)HW; ++j) {
+            uECC_dword_t s = (uECC_dword_t)P2[(unsigned)HW + j] + (uECC_dword_t)carry;
+            P1[(unsigned)W + j] = (uECC_word_t)s;
+            carry = (uECC_word_t)(s >> uECC_WORD_BITS);
+        }
+        P1[(unsigned)W + (unsigned)HW] = carry;
+
+        /* Fold 1 top 4-bit nibble: htop = T[2*W - 1] >> 4 (<= 15), add htop * c at P1[W..W+HW] */
+        htop = (uECC_word_t)(T[2u * (unsigned)W - 1u] >> (uECC_WORD_BITS - 4));
+        carry = 0;
+        for (j = 0; j < (unsigned)HW; ++j) {
+            uECC_dword_t prod = (uECC_dword_t)(uECC_MUL_WORD(htop, Lc[j]) +
+                                (uECC_dword_t)P1[(unsigned)W + j] + (uECC_dword_t)carry);
+            P1[(unsigned)W + j] = (uECC_word_t)prod;
+            carry = (uECC_word_t)(prod >> uECC_WORD_BITS);
+        }
+        P1[(unsigned)W + (unsigned)HW] = (uECC_word_t)(P1[(unsigned)W + (unsigned)HW] + carry);
+
+        /* Fold 2: P2[0..W] = H2 * c, where H2 = P1 >> 252 (HW bytes + htop <= 20). */
+        for (i = 0; i < (unsigned)HW; ++i) {
+            H[i] = (uECC_word_t)((P1[(unsigned)W + i - 1u] >> (uECC_WORD_BITS - 4)) |
+                                 (P1[(unsigned)W + i] << 4));
+        }
+        htop = (uECC_word_t)((P1[(unsigned)W + (unsigned)HW - 1u] >> (uECC_WORD_BITS - 4)) |
+                             (P1[(unsigned)W + (unsigned)HW] << 4));
+        uECC_vli_mult(P2, H, Lc, HW);
+        carry = 0;
+        for (j = 0; j < (unsigned)HW; ++j) {
+            uECC_dword_t prod = (uECC_dword_t)(uECC_MUL_WORD(htop, Lc[j]) +
+                                (uECC_dword_t)P2[(unsigned)HW + j] + (uECC_dword_t)carry);
+            P2[(unsigned)HW + j] = (uECC_word_t)prod;
+            carry = (uECC_word_t)(prod >> uECC_WORD_BITS);
+        }
+        P2[(unsigned)W] = carry;
+    }
+#else
+    /* Fold 1: P1 = H1 * c, where H1 = T >> 252 (W + 1 words, top word <= 15). */
+    for (i = 0; i < (unsigned)(W + HW + 1); ++i) {
+        P1[i] = 0;
+    }
+    for (i = 0; i <= (unsigned)W; ++i) {
+        uECC_word_t ai = (i < (unsigned)W)
+            ? (uECC_word_t)((T[(unsigned)W + i - 1u] >> (uECC_WORD_BITS - 4)) |
+                            (T[(unsigned)W + i] << 4))
+            : (uECC_word_t)(T[2u * (unsigned)W - 1u] >> (uECC_WORD_BITS - 4));
+        uECC_word_t carry = 0;
+        for (j = 0; j < (unsigned)HW; ++j) {
+#if (uECC_WORD_SIZE == 8) && !SUPPORTS_INT128
+            uECC_word_t r0 = P1[i + j], r1 = 0, r2 = 0;
+            muladd(ai, Lc[j], &r0, &r1, &r2);
+            r0 += carry;
+            carry = (uECC_word_t)(r1 + (uECC_word_t)uECC_WORD_LT(r0, carry));
+            P1[i + j] = r0;
+#else
+            uECC_dword_t prod = (uECC_dword_t)(uECC_MUL_WORD(ai, Lc[j]) +
+                                (uECC_dword_t)P1[i + j] + (uECC_dword_t)carry);
+            P1[i + j] = (uECC_word_t)prod;
+            carry = (uECC_word_t)(prod >> uECC_WORD_BITS);
+#endif
+        }
+        P1[i + (unsigned)HW] = carry;
+    }
+
+    /* Fold 2: P2 = H2 * c, where H2 = P1 >> 252 (HW + 1 words, top word <= 20). */
+    for (i = 0; i < (unsigned)(W + 1); ++i) {
+        P2[i] = 0;
+    }
+    for (i = 0; i <= (unsigned)HW; ++i) {
+        uECC_word_t ai = (uECC_word_t)((P1[(unsigned)W + i - 1u] >> (uECC_WORD_BITS - 4)) |
+                                       (P1[(unsigned)W + i] << 4));
+        uECC_word_t carry = 0;
+        for (j = 0; j < (unsigned)HW; ++j) {
+#if (uECC_WORD_SIZE == 8) && !SUPPORTS_INT128
+            uECC_word_t r0 = P2[i + j], r1 = 0, r2 = 0;
+            muladd(ai, Lc[j], &r0, &r1, &r2);
+            r0 += carry;
+            carry = (uECC_word_t)(r1 + (uECC_word_t)uECC_WORD_LT(r0, carry));
+            P2[i + j] = r0;
+#else
+            uECC_dword_t prod = (uECC_dword_t)(uECC_MUL_WORD(ai, Lc[j]) +
+                                (uECC_dword_t)P2[i + j] + (uECC_dword_t)carry);
+            P2[i + j] = (uECC_word_t)prod;
+            carry = (uECC_word_t)(prod >> uECC_WORD_BITS);
+#endif
+        }
+        P2[i + (unsigned)HW] = carry;
+    }
+#endif
+
+    /* Extract q2 = P2 >> 252 (<= 27) and mask P1, P2, X0 to 252 bits. */
+    q2 = (uECC_word_t)((P2[(unsigned)W - 1u] >> (uECC_WORD_BITS - 4)) |
+                       (P2[(unsigned)W] << 4));
+    P1[(unsigned)W - 1u] &= top4_mask;
+    P2[(unsigned)W - 1u] &= top4_mask;
+
+    uECC_vli_set(out, T, uECC_X25519_WORDS);
+    out[(unsigned)W - 1u] &= top4_mask;
+
+    /* out = (X0 + P2_lo) - P1_lo + borrow1 * L, lying in [0, 2^253 - 2]. */
+    uECC_vli_add(out, out, P2, uECC_X25519_WORDS);
+    borrow = uECC_vli_sub(out, out, P1, uECC_X25519_WORDS);
+    sc25519_cadd_L(out, P1, borrow);
+
+    /* Final fold: h3 = out >> 252 in {0, 1}, q = q2 + h3 <= 28.
+       out_lo - q*c lies in (-L, L), so one CT add of L lands in [0, L - 1]. */
+    h3 = (uECC_word_t)(out[(unsigned)W - 1u] >> (uECC_WORD_BITS - 4));
+    out[(unsigned)W - 1u] &= top4_mask;
+    q = (uECC_word_t)(q2 + h3);
+
+    {
+        uECC_word_t carry = 0;
+        for (j = 0; j < (unsigned)HW; ++j) {
+#if (uECC_WORD_SIZE == 8) && !SUPPORTS_INT128
+            uECC_word_t r0 = carry, r1 = 0, r2 = 0;
+            muladd(Lc[j], q, &r0, &r1, &r2);
+            P1[j] = r0;
+            carry = r1;
+#else
+            uECC_dword_t prod = (uECC_dword_t)(uECC_MUL_WORD(Lc[j], q) + (uECC_dword_t)carry);
+            P1[j] = (uECC_word_t)prod;
+            carry = (uECC_word_t)(prod >> uECC_WORD_BITS);
+#endif
+        }
+        P1[(unsigned)HW] = carry;
+        for (j = (unsigned)HW + 1u; j < (unsigned)W; ++j) {
+            P1[j] = 0;
+        }
+    }
+
+    borrow = uECC_vli_sub(out, out, P1, uECC_X25519_WORDS);
+    sc25519_cadd_L(out, P1, borrow);
+}
+
+/* Constant-time reduce a 64-byte (512-bit) little-endian integer modulo L. */
+#if uECC_LOW_RAM_CT
+uECC_CT_NOINLINE
+#else
+uECC_NOINLINE
+#endif
+static void sc25519_reduce64(uint8_t out[32], const uint8_t in[64]) {
+    uECC_word_t T[2 * uECC_X25519_WORDS];
+    sc25519_from_bytes(T, in);
+    sc25519_from_bytes(T + uECC_X25519_WORDS, in + 32);
+    sc25519_reduce512(T, T);
+    fe25519_to_bytes(out, T);
+}
+
+/* Constant-time out = (r + k * a) mod L for any 32-byte inputs k, a, r. */
+uECC_NOINLINE static void sc25519_muladd(uint8_t out[32],
+                                         const uint8_t k[32],
+                                         const uint8_t a[32],
+                                         const uint8_t r[32]) {
+    uECC_word_t kw[uECC_X25519_WORDS];
+    uECC_word_t aw[uECC_X25519_WORDS];
+    uECC_word_t T[2 * uECC_X25519_WORDS];
+    uECC_word_t carry;
+    unsigned i;
+
+    sc25519_from_bytes(kw, k);
+    sc25519_from_bytes(aw, a);
+    sc25519_mult256(T, kw, aw);
+
+    /* Reuse dead aw to hold rw (out is not written until fe25519_to_bytes below). */
+    sc25519_from_bytes(aw, r);
+    carry = uECC_vli_add(T, T, aw, uECC_X25519_WORDS);
+    for (i = uECC_X25519_WORDS; i < 2u * uECC_X25519_WORDS; ++i) {
+        uECC_word_t sum = (uECC_word_t)(T[i] + carry);
+        carry = (uECC_word_t)uECC_WORD_LT(sum, carry);
+        T[i] = sum;
+    }
+
+    sc25519_reduce512(kw, T);
+    fe25519_to_bytes(out, kw);
+}
+#else /* !uECC_SC25519_FOLD */
 /* Constant-time reduce a 256-bit integer a modulo L = 2^252 + c (c < 2^125).
    Since h = a >> 252 <= 15, (a & (2^252-1)) - h*c lies in (-L, L), requiring at most
    one constant-time conditional add of L. */
@@ -341,6 +579,8 @@ uECC_NOINLINE static void sc25519_muladd(uint8_t out[32],
     fe25519_to_bytes(out, kw);
 #endif
 }
+
+#endif /* uECC_SC25519_FOLD */
 
 /* Returns 1 iff little-endian 32-byte scalar s satisfies 0 <= s < L. */
 static int sc25519_is_canonical(const uint8_t s[32]) {

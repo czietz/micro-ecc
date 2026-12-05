@@ -264,6 +264,58 @@
     #error "uECC_RV_REDUNDANT must be 0 or 1"
 #endif
 
+/* uECC_SC25519_FOLD - Replaces 3-full-256x256 Barrett scalar reduction modulo
+   L = 2^252 + c in Ed25519 (sc25519_reduce64 and sc25519_muladd) with two constant-time
+   half-width folds by the 125-bit constant c = L - 2^252 and omits the 64 B
+   ed25519_L_mu / ed25519_L_R1 ROM tables. Clean no-op when !uECC_SUPPORTS_ed25519.
+   Default: 0 (opt-in via -DuECC_SC25519_FOLD=1 until Pareto sweep). */
+#ifndef uECC_SC25519_FOLD
+    #define uECC_SC25519_FOLD 0
+#endif
+#if (uECC_SC25519_FOLD < 0) || (uECC_SC25519_FOLD > 1)
+    #error "uECC_SC25519_FOLD must be 0 or 1"
+#endif
+
+/* uECC_C25519_COMB_ODD - Eliminates the trailing conditional -B adjustment and initial
+   identity addition in Curve25519/Ed25519 fixed-base comb scalar multiplication by
+   converting even scalars to odd scalars (k + L) in constant time and initializing the
+   extended projective accumulator directly from the first selected Niels point (preserving
+   random-Z DPA blinding). Omits the 96 B x25519_comb_neg_B ROM when unused by verify.
+   Clean no-op when !uECC_SUPPORTS_CURVE25519 or !uECC_X25519_COMB.
+   Default: 0 (opt-in via -DuECC_C25519_COMB_ODD=1 until Pareto sweep). */
+#ifndef uECC_C25519_COMB_ODD
+    #define uECC_C25519_COMB_ODD 0
+#endif
+#if (uECC_C25519_COMB_ODD < 0) || (uECC_C25519_COMB_ODD > 1)
+    #error "uECC_C25519_COMB_ODD must be 0 or 1"
+#endif
+
+/* uECC_MODSQRT_ADDCHAIN - Replaces binary square-and-multiply mod_sqrt_default() with
+   curve-specific optimal addition chains for a^((p+1)/4) mod p across all p == 3 (mod 4)
+   Weierstrass curves (secp160r1, secp192r1, secp256r1, secp256k1, secp384r1,
+   brainpoolP256r1, brainpoolP384r1; secp224r1 Tonelli-Shanks unchanged).
+   Clean no-op when !uECC_NEED_MOD_SQRT or only secp224r1 / Curve25519 is enabled.
+   Default: 0 (opt-in via -DuECC_MODSQRT_ADDCHAIN=1 until Pareto sweep). */
+#ifndef uECC_MODSQRT_ADDCHAIN
+    #define uECC_MODSQRT_ADDCHAIN 0
+#endif
+#if (uECC_MODSQRT_ADDCHAIN < 0) || (uECC_MODSQRT_ADDCHAIN > 1)
+    #error "uECC_MODSQRT_ADDCHAIN must be 0 or 1"
+#endif
+
+/* uECC_SHA_OPT - Enables circular state indexing (eliminating per-round 8-word state
+   shifts) and 3-op Ch / 4-op Maj rewrites in C SHA-256 and SHA-512 compression, plus
+   RFC 6979 HMAC inner/outer midstate caching (with constant K=0 midstates and mandatory
+   secure wipe on all exit paths) for built-in SHA-256/SHA-512 in uECC_sign_deterministic().
+   Clean no-op when built-in SHA and ECDSA are disabled.
+   Default: 0 (opt-in via -DuECC_SHA_OPT=1 until Pareto sweep). */
+#ifndef uECC_SHA_OPT
+    #define uECC_SHA_OPT 0
+#endif
+#if (uECC_SHA_OPT < 0) || (uECC_SHA_OPT > 1)
+    #error "uECC_SHA_OPT must be 0 or 1"
+#endif
+
 /* uECC_ASM_384_OPT - Enables 384-bit and fused assembly kernel closure across ARM32/Thumb-2
    (secp384r1 Solinas reduction, nw=12 CT modAdd/modSub, out-of-line UMAAL 12-word mult/square,
    fused 12-word CIOS Montgomery mult), RISC-V RV64/RV32 (native secp384r1 Solinas reduction,
@@ -1591,6 +1643,9 @@
 #define uECC_ED25519_NEED_B_ODD \
     (uECC_SUPPORTS_ed25519 && !uECC_ED25519_VERIFY_COMB_REUSE && \
      !(uECC_ED25519_HALFSIZE_VERIFY && uECC_X25519_COMB))
+#define uECC_NEED_X25519_COMB_NEG_B \
+    (!uECC_C25519_COMB_ODD || uECC_ED25519_VERIFY_COMB_REUSE || \
+     (uECC_ED25519_HALFSIZE_VERIFY && uECC_X25519_COMB))
 
 /* ---- Compile-time diagnostics for broken or strictly-lossy option combinations ---- */
 

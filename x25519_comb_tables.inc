@@ -17,6 +17,7 @@
 #endif
 #endif /* BYTES_TO_WORDS_8 */
 
+#if uECC_NEED_X25519_COMB_NEG_B
 /* Affine Niels representation of -B (used to adjust [k+1]B -> [k]B for even k). */
 static const uECC_word_t x25519_comb_neg_B[3 * uECC_X25519_WORDS] uECC_COMB_PROGMEM = {
     BYTES_TO_WORDS_8(3E, 91, 40, D7, 05, 39, 10, 9D),
@@ -32,6 +33,7 @@ static const uECC_word_t x25519_comb_neg_B[3 * uECC_X25519_WORDS] uECC_COMB_PROG
     BYTES_TO_WORDS_8(73, A6, BC, 22, 34, 82, E4, A5),
     BYTES_TO_WORDS_8(57, 9A, F3, 60, 97, 84, EE, 10)
 };
+#endif /* uECC_NEED_X25519_COMB_NEG_B */
 
 #if (uECC_X25519_COMB == 1)
 #define uECC_X25519_COMB_TEETH  4

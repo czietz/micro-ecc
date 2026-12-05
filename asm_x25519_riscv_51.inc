@@ -819,6 +819,85 @@ uECC_NOINLINE static void rv64_ed51_comb_select(rv64_ed51_niels *out,
 #undef uECC_RV64_UNPACK_4TO5_SD
 #undef uECC_RV64_SEL_NEG_SD
 
+#if uECC_C25519_COMB_ODD
+/* Scale a 5x51 field element by 2^shift (shift in {1, 2}) and normalize limbs < 2^51 + 1. */
+uECC_INLINE void rv64_fe51_scale_norm(uint64_t r[5], unsigned shift) {
+    const uint64_t mask51 = ((uint64_t)1ull << 51) - 1ull;
+    uint64_t h0 = r[0] << shift;
+    uint64_t h1 = (r[1] << shift) + (h0 >> 51);
+    uint64_t h2 = (r[2] << shift) + (h1 >> 51);
+    uint64_t h3 = (r[3] << shift) + (h2 >> 51);
+    uint64_t h4 = (r[4] << shift) + (h3 >> 51);
+    h0 = (h0 & mask51) + (h4 >> 51) * 19ull;
+    r[0] = h0 & mask51;
+    r[1] = (h1 & mask51) + (h0 >> 51);
+    r[2] = h2 & mask51;
+    r[3] = h3 & mask51;
+    r[4] = h4 & mask51;
+}
+
+/* Constant-time fixed-base Ed25519/X25519 signed comb in 5x51 on RV64IM using
+   pre-encoded odd scalar m[33] (eliminating trailing -B add and identity init add). */
+uECC_NOINLINE static void rv64_ed25519_scalarmult_base_comb_51(uint64_t X_out[4],
+                                                               uint64_t Y_out[4],
+                                                               uint64_t Z_out[4],
+                                                               const uint64_t Z_init[4],
+                                                               const uint8_t m[33],
+                                                               const uint64_t *comb_table,
+                                                               int need_X) {
+    rv64_ed51_pt P;
+    rv64_ed51_niels N;
+    int j, t, i;
+    const int b = uECC_X25519_COMB_D / uECC_X25519_COMB_TABLES;
+
+    rv64_fe51_from4x64(P.Z, Z_init);
+
+    for (j = b - 1; j >= 0; --j) {
+        if (j < b - 1) {
+            rv64_ed51_dbl(&P, 1);
+        }
+        for (t = 0; t < uECC_X25519_COMB_TABLES; ++t) {
+            int col = j + t * b;
+            int top_pos = col + (uECC_X25519_COMB_TEETH - 1) * uECC_X25519_COMB_D;
+            uint8_t neg = (uint8_t)((((unsigned)m[top_pos >> 3] >> (unsigned)(top_pos & 7)) & 1u) ^ 1u);
+            uint8_t idx = 0;
+            const uint64_t *tbl = comb_table +
+                (unsigned)t * (unsigned)uECC_X25519_COMB_PTS * 12u;
+
+            for (i = 0; i < uECC_X25519_COMB_TEETH - 1; ++i) {
+                int pos = col + i * uECC_X25519_COMB_D;
+                uint8_t bit = (uint8_t)(((unsigned)m[pos >> 3] >> (unsigned)(pos & 7)) & 1u);
+                idx |= (uint8_t)((bit ^ neg) << i);
+            }
+            rv64_ed51_comb_select(&N, tbl, idx, neg);
+            if ((j == b - 1) && (t == 0)) {
+                uint64_t t0[5], t1[5];
+                rv64_fe51_addsub2(t0, t1, N.yp, N.ym); /* t0 = 2y, t1 = 2x */
+                rv64_fe51_mul(P.X, t1, P.Z);           /* 2x * Z0 */
+                rv64_fe51_mul(P.Y, t0, P.Z);           /* 2y * Z0 */
+#if (uECC_X25519_COMB_TABLES > 1)
+                rv64_fe51_mul(P.T, P.X, t0);           /* 4xy * Z0 */
+                rv64_fe51_scale_norm(P.X, 1u);         /* 4x * Z0 */
+                rv64_fe51_scale_norm(P.Y, 1u);         /* 4y * Z0 */
+                rv64_fe51_scale_norm(P.Z, 2u);         /* 4 * Z0 */
+#else
+                rv64_fe51_scale_norm(P.Z, 1u);         /* 2 * Z0 */
+#endif
+            } else {
+                int need_T = (t != uECC_X25519_COMB_TABLES - 1);
+                int step_need_X = (j != 0) || (t != uECC_X25519_COMB_TABLES - 1) || need_X;
+                rv64_ed51_add_niels(&P, &N, need_T, step_need_X);
+            }
+        }
+    }
+
+    if (need_X) {
+        rv64_fe51_to4x64(X_out, P.X);
+    }
+    rv64_fe51_to4x64(Y_out, P.Y);
+    rv64_fe51_to4x64(Z_out, P.Z);
+}
+#else /* !uECC_C25519_COMB_ODD */
 /* Constant-time fixed-base Ed25519/X25519 signed comb in 5x51 on RV64IM. */
 uECC_NOINLINE static void rv64_ed25519_scalarmult_base_comb_51(uint64_t X_out[4],
                                                                uint64_t Y_out[4],
@@ -904,6 +983,7 @@ uECC_NOINLINE static void rv64_ed25519_scalarmult_base_comb_51(uint64_t X_out[4]
     rv64_fe51_to4x64(Y_out, P.Y);
     rv64_fe51_to4x64(Z_out, P.Z);
 }
+#endif /* uECC_C25519_COMB_ODD */
 #endif /* uECC_X25519_COMB */
 
 #if uECC_SUPPORTS_ed25519

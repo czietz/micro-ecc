@@ -885,20 +885,26 @@ static void x64_ed25519_scalarmult_base_comb_avx2(uint64_t X_out[4],
                                                   uint64_t Y_out[4],
                                                   uint64_t Z_out[4],
                                                   const uint64_t Z_init[4],
+#if uECC_C25519_COMB_ODD
+                                                  const uint8_t m[33],
+                                                  const uint64_t *comb_table) {
+#else
                                                   const uint8_t scalar[32],
                                                   const uint64_t *comb_table,
                                                   const uint64_t *neg_B) {
     uint8_t m[33];
+    unsigned u;
+#if uECC_SUPPORTS_ed25519
+    uint64_t is_even = (uint64_t)((scalar[0] & 1u) ^ 1u);
+#endif
+#endif
     uint64_t z_10[10];
     x64_avx2_u64x4 P[10], C[10];
     uint64_t niels[12];
     int j, t, i;
-    unsigned u;
     const int b = uECC_X25519_COMB_D / uECC_X25519_COMB_TABLES;
-#if uECC_SUPPORTS_ed25519
-    uint64_t is_even = (uint64_t)((scalar[0] & 1u) ^ 1u);
-#endif
 
+#if !uECC_C25519_COMB_ODD
     for (u = 0; u < 31u; ++u) {
         m[u] = (uint8_t)((scalar[u] >> 1) | (scalar[u + 1u] << 7));
     }
@@ -908,6 +914,7 @@ static void x64_ed25519_scalarmult_base_comb_avx2(uint64_t X_out[4],
     m[31] |= 0x80u;
 #else
     m[32] |= 0x08u;
+#endif
 #endif
 
     /* Z-blinded identity (0 : Z : Z : 0). */
@@ -975,6 +982,7 @@ static void x64_ed25519_scalarmult_base_comb_avx2(uint64_t X_out[4],
         }
     }
 
+#if !uECC_C25519_COMB_ODD
     /* Final even-scalar adjustment: add (-B if is_even else identity). */
 #if uECC_SUPPORTS_ed25519
     {
@@ -994,10 +1002,14 @@ static void x64_ed25519_scalarmult_base_comb_avx2(uint64_t X_out[4],
 #endif
     x64_avx2_load_niels(C, niels);
     x64_avx2_ed_add(P, C);
+#endif /* !uECC_C25519_COMB_ODD */
 
     x64_avx2_extract_xyz(X_out, Y_out, Z_out, P);
 
-    X64_WIPE(m); X64_WIPE(z_10); X64_WIPE(niels);
+#if !uECC_C25519_COMB_ODD
+    X64_WIPE(m);
+#endif
+    X64_WIPE(z_10); X64_WIPE(niels);
     X64_WIPE(P); X64_WIPE(C);
     x64_avx2_scrub_stack();
     x64_avx2_wipe_and_vzeroupper();

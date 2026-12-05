@@ -1278,6 +1278,374 @@ static void double_jacobian_generic_a(uECC_word_t * X1,
 #if uECC_SUPPORTS_secp160r1 || uECC_SUPPORTS_secp192r1 || \
     uECC_SUPPORTS_secp256r1 || uECC_SUPPORTS_secp256k1 || uECC_SUPPORTS_secp384r1 || \
     uECC_SUPPORTS_BRAINPOOL
+#if uECC_MODSQRT_ADDCHAIN
+
+#if uECC_ONLY_SECP160R1
+    #define uECC_IS_SECP160R1(curve) 1
+#elif uECC_SUPPORTS_secp160r1
+    #define uECC_IS_SECP160R1(curve) ((curve)->curve_id == uECC_CURVE_ID_SECP160R1)
+#else
+    #define uECC_IS_SECP160R1(curve) 0
+#endif
+
+#if uECC_ONLY_SECP192R1
+    #define uECC_IS_SECP192R1(curve) 1
+#elif uECC_SUPPORTS_secp192r1
+    #define uECC_IS_SECP192R1(curve) ((curve)->curve_id == uECC_CURVE_ID_SECP192R1)
+#else
+    #define uECC_IS_SECP192R1(curve) 0
+#endif
+
+#if uECC_SUPPORTS_brainpoolP256r1 && !uECC_MULTI_CURVE
+    #define uECC_IS_BRAINPOOL_P256R1(curve) 1
+#elif uECC_SUPPORTS_brainpoolP256r1
+    #define uECC_IS_BRAINPOOL_P256R1(curve) ((curve)->curve_id == uECC_CURVE_ID_BRAINPOOL_P256R1)
+#else
+    #define uECC_IS_BRAINPOOL_P256R1(curve) 0
+#endif
+
+#if uECC_SUPPORTS_brainpoolP384r1 && !uECC_MULTI_CURVE
+    #define uECC_IS_BRAINPOOL_P384R1(curve) 1
+#elif uECC_SUPPORTS_brainpoolP384r1
+    #define uECC_IS_BRAINPOOL_P384R1(curve) ((curve)->curve_id == uECC_CURVE_ID_BRAINPOOL_P384R1)
+#else
+    #define uECC_IS_BRAINPOOL_P384R1(curve) 0
+#endif
+
+/* Square a n times (n >= 1) in curve's active field domain; safe when r == a. */
+static void mod_sqrt_sq_n(uECC_word_t *r,
+                          const uECC_word_t *a,
+                          unsigned n,
+                          uECC_Curve curve) {
+    vli_field_square(r, a, curve);
+    while (--n > 0u) {
+        vli_field_square(r, r, curve);
+    }
+}
+
+#if uECC_SUPPORTS_secp160r1 || uECC_SUPPORTS_secp192r1 || uECC_SUPPORTS_secp256r1
+/* Compute r = a^(2^k - 1) for power-of-2 k >= 2 (e.g. 32 or 128), using scratch t. */
+static void mod_sqrt_pow2k_m1(uECC_word_t *r,
+                              uECC_word_t *t,
+                              const uECC_word_t *a,
+                              unsigned k,
+                              uECC_Curve curve) {
+    unsigned s;
+    uECC_vli_set(r, a, uECC_CURVE_NUM_WORDS(curve));
+    for (s = 1u; s < k; s <<= 1) {
+        mod_sqrt_sq_n(t, r, s, curve);
+        vli_field_mult(r, r, t, curve);
+    }
+}
+#endif
+
+#if uECC_SUPPORTS_secp160r1
+/* secp160r1: (p + 1) / 4 = (2^129 - 1) * 2^29 -> 157S + 8M (was 158S + 129M). */
+static void mod_sqrt_secp160r1(uECC_word_t *a, uECC_Curve curve) {
+    uECC_word_t r[num_words_secp160r1];
+    uECC_word_t t[num_words_secp160r1];
+    vli_field_to_mont(a, curve);
+    mod_sqrt_pow2k_m1(r, t, a, 128u, curve);
+    vli_field_square(r, r, curve);
+    vli_field_mult(r, r, a, curve);
+    mod_sqrt_sq_n(r, r, 29u, curve);
+    vli_field_from_internal(a, r, curve);
+}
+#endif
+
+#if uECC_SUPPORTS_secp192r1
+/* secp192r1: (p + 1) / 4 = (2^128 - 1) * 2^62 -> 189S + 7M (was 190S + 128M). */
+static void mod_sqrt_secp192r1(uECC_word_t *a, uECC_Curve curve) {
+    uECC_word_t r[num_words_secp192r1];
+    uECC_word_t t[num_words_secp192r1];
+    vli_field_to_mont(a, curve);
+    mod_sqrt_pow2k_m1(r, t, a, 128u, curve);
+    mod_sqrt_sq_n(r, r, 62u, curve);
+    vli_field_from_internal(a, r, curve);
+}
+#endif
+
+#if uECC_SUPPORTS_secp256r1
+/* secp256r1: (p + 1) / 4 = (((2^32 - 1) * 2^32 + 1) * 2^96 + 1) * 2^94 -> 253S + 7M (was 254S + 34M). */
+static void mod_sqrt_secp256r1(uECC_word_t *a, uECC_Curve curve) {
+    uECC_word_t r[num_words_secp256r1];
+    uECC_word_t t[num_words_secp256r1];
+    vli_field_to_mont(a, curve);
+    mod_sqrt_pow2k_m1(r, t, a, 32u, curve);
+    mod_sqrt_sq_n(r, r, 32u, curve);
+    vli_field_mult(r, r, a, curve);
+    mod_sqrt_sq_n(r, r, 96u, curve);
+    vli_field_mult(r, r, a, curve);
+    mod_sqrt_sq_n(r, r, 94u, curve);
+    vli_field_from_internal(a, r, curve);
+}
+#endif
+
+#if uECC_SUPPORTS_secp256k1
+/* secp256k1: (p + 1) / 4 = (((2^223 - 1) * 2^23 + (2^22 - 1)) * 2^6 + 3) * 2^2 -> 253S + 13M (was 254S + 247M). */
+uECC_NOINLINE static void mod_sqrt_secp256k1(uECC_word_t *a, uECC_Curve curve) {
+    uECC_word_t x2[num_words_secp256k1];
+    uECC_word_t x3[num_words_secp256k1];
+    uECC_word_t x22[num_words_secp256k1];
+    uECC_word_t x44[num_words_secp256k1];
+    uECC_word_t x88[num_words_secp256k1];
+    uECC_word_t r[num_words_secp256k1];
+    vli_field_to_mont(a, curve);
+    vli_field_square(x2, a, curve);
+    vli_field_mult(x2, x2, a, curve);         /* a^(2^2 - 1) */
+    vli_field_square(x3, x2, curve);
+    vli_field_mult(x3, x3, a, curve);         /* a^(2^3 - 1) */
+    mod_sqrt_sq_n(r, x3, 3u, curve);
+    vli_field_mult(r, r, x3, curve);          /* a^(2^6 - 1) */
+    mod_sqrt_sq_n(r, r, 3u, curve);
+    vli_field_mult(r, r, x3, curve);          /* a^(2^9 - 1) */
+    mod_sqrt_sq_n(r, r, 2u, curve);
+    vli_field_mult(r, r, x2, curve);          /* a^(2^11 - 1) */
+    mod_sqrt_sq_n(x22, r, 11u, curve);
+    vli_field_mult(x22, x22, r, curve);       /* a^(2^22 - 1) */
+    mod_sqrt_sq_n(x44, x22, 22u, curve);
+    vli_field_mult(x44, x44, x22, curve);     /* a^(2^44 - 1) */
+    mod_sqrt_sq_n(x88, x44, 44u, curve);
+    vli_field_mult(x88, x88, x44, curve);     /* a^(2^88 - 1) */
+    mod_sqrt_sq_n(r, x88, 88u, curve);
+    vli_field_mult(r, r, x88, curve);         /* a^(2^176 - 1) */
+    mod_sqrt_sq_n(r, r, 44u, curve);
+    vli_field_mult(r, r, x44, curve);         /* a^(2^220 - 1) */
+    mod_sqrt_sq_n(r, r, 3u, curve);
+    vli_field_mult(r, r, x3, curve);          /* a^(2^223 - 1) */
+    mod_sqrt_sq_n(r, r, 23u, curve);
+    vli_field_mult(r, r, x22, curve);
+    mod_sqrt_sq_n(r, r, 6u, curve);
+    vli_field_mult(r, r, x2, curve);
+    mod_sqrt_sq_n(r, r, 2u, curve);
+    vli_field_from_internal(a, r, curve);
+}
+#endif
+
+#if uECC_SUPPORTS_secp384r1
+/* secp384r1: (p + 1) / 4 = (((2^255 - 1) * 2^33 + (2^32 - 1)) * 2^64 + 1) * 2^30 -> 383S + 13M (was 382S + 288M). */
+uECC_NOINLINE static void mod_sqrt_secp384r1(uECC_word_t *a, uECC_Curve curve) {
+    uECC_word_t t0[num_words_secp384r1];
+    uECC_word_t t1[num_words_secp384r1];
+    uECC_word_t t2[num_words_secp384r1];
+    uECC_word_t r[num_words_secp384r1];
+    vli_field_to_mont(a, curve);
+    vli_field_square(t0, a, curve);
+    vli_field_mult(t0, t0, a, curve);         /* t0 = a^(2^2 - 1) */
+    vli_field_square(t1, t0, curve);
+    vli_field_mult(t1, t1, a, curve);         /* t1 = a^(2^3 - 1) */
+    mod_sqrt_sq_n(r, t1, 3u, curve);
+    vli_field_mult(r, r, t1, curve);          /* r  = a^(2^6 - 1) */
+    mod_sqrt_sq_n(t2, r, 6u, curve);
+    vli_field_mult(t2, t2, r, curve);         /* t2 = a^(2^12 - 1) */
+    mod_sqrt_sq_n(r, t2, 3u, curve);
+    vli_field_mult(t1, t1, r, curve);         /* t1 = a^(2^15 - 1) */
+    mod_sqrt_sq_n(t2, t1, 15u, curve);
+    vli_field_mult(t2, t2, t1, curve);        /* t2 = a^(2^30 - 1) */
+    mod_sqrt_sq_n(r, t2, 2u, curve);
+    vli_field_mult(t0, t0, r, curve);         /* t0 = a^(2^32 - 1) */
+    mod_sqrt_sq_n(r, t2, 30u, curve);
+    vli_field_mult(r, r, t2, curve);          /* r  = a^(2^60 - 1) */
+    mod_sqrt_sq_n(t2, r, 60u, curve);
+    vli_field_mult(t2, t2, r, curve);         /* t2 = a^(2^120 - 1) */
+    mod_sqrt_sq_n(r, t2, 120u, curve);
+    vli_field_mult(r, r, t2, curve);          /* r  = a^(2^240 - 1) */
+    mod_sqrt_sq_n(r, r, 15u, curve);
+    vli_field_mult(r, r, t1, curve);          /* r  = a^(2^255 - 1) */
+    mod_sqrt_sq_n(r, r, 33u, curve);
+    vli_field_mult(r, r, t0, curve);          /* r  = a^((2^255 - 1)*2^33 + 2^32 - 1) */
+    mod_sqrt_sq_n(r, r, 64u, curve);
+    vli_field_mult(r, r, a, curve);
+    mod_sqrt_sq_n(r, r, 30u, curve);
+    vli_field_from_internal(a, r, curve);
+}
+#endif
+
+#if uECC_SUPPORTS_BRAINPOOL
+/* Execute a fixed-exponent sliding-window chain encoded as bytes (sq << 3) | odd_idx
+   where odd_idx == 0 refers to a and odd_idx >= 1 refers to odd[(odd_idx - 1) * nw] = a^(2*odd_idx + 1).
+   Table-driven by public prime p only (constant-time in a). */
+static void mod_sqrt_windowed_run(uECC_word_t *a,
+                                  uECC_word_t *r,
+                                  uECC_word_t *odd,
+                                  unsigned num_extra_odds,
+                                  const uint8_t *steps,
+                                  unsigned num_steps,
+                                  unsigned tail_sq,
+                                  uECC_Curve curve) {
+    wordcount_t nw = uECC_CURVE_NUM_WORDS(curve);
+    unsigned k;
+    uint8_t b0;
+
+    vli_field_to_mont(a, curve);
+    /* Build odd powers a^3, a^5, ..., a^(2*num_extra_odds + 1) using r temporarily for a^2. */
+    vli_field_square(r, a, curve);
+    vli_field_mult(odd, r, a, curve); /* a^3 */
+    for (k = 1u; k < num_extra_odds; ++k) {
+        vli_field_mult(odd + k * (unsigned)nw, odd + (k - 1u) * (unsigned)nw, r, curve);
+    }
+
+    b0 = uECC_COMB_READ_BYTE(steps);
+    if ((b0 & 7u) == 0u) {
+        uECC_vli_set(r, a, nw);
+    } else {
+        uECC_vli_set(r, odd + ((unsigned)(b0 & 7u) - 1u) * (unsigned)nw, nw);
+    }
+    for (k = 1u; k < num_steps; ++k) {
+        uint8_t b = uECC_COMB_READ_BYTE(steps + k);
+        unsigned sq = (unsigned)(b >> 3);
+        unsigned idx = (unsigned)(b & 7u);
+        mod_sqrt_sq_n(r, r, sq, curve);
+        vli_field_mult(r, r, (idx == 0u) ? a : (odd + (idx - 1u) * (unsigned)nw), curve);
+    }
+    if (tail_sq > 0u) {
+        mod_sqrt_sq_n(r, r, tail_sq, curve);
+    }
+    vli_field_from_internal(a, r, curve);
+}
+#endif
+
+#if uECC_SUPPORTS_brainpoolP256r1
+#if (uECC_WORD_SIZE >= 4)
+/* Sliding-window w=4 chain for brainpoolP256r1 (p+1)/4: 252S + 59M (was 254S + 127M). */
+static const uint8_t mod_sqrt_bp256_steps[53] uECC_COMB_PROGMEM = {
+    0x02u, 0x2Cu, 0x27u, 0x25u, 0x22u, 0x2Fu, 0x25u, 0x23u, 0x10u, 0x47u, 0x23u, 0x22u,
+    0x2Cu, 0x25u, 0x11u, 0x47u, 0x24u, 0x24u, 0x08u, 0x42u, 0x2Cu, 0x44u, 0x26u, 0x08u,
+    0x43u, 0x3Eu, 0x23u, 0x34u, 0x25u, 0x08u, 0x33u, 0x2Fu, 0x26u, 0x08u, 0x20u, 0x3Fu,
+    0x22u, 0x2Cu, 0x21u, 0x20u, 0x52u, 0x30u, 0x64u, 0x1Au, 0x18u, 0x4Bu, 0x10u, 0x3Fu,
+    0x25u, 0x23u, 0x2Au, 0x36u, 0x1Bu
+};
+#define MOD_SQRT_BP256_ODDS 7u
+#define MOD_SQRT_BP256_TAIL 1u
+#else
+/* Sliding-window w=3 chain for brainpoolP256r1 (p+1)/4: 252S + 65M, 128 B stack. */
+static const uint8_t mod_sqrt_bp256_steps[63] uECC_COMB_PROGMEM = {
+    0x02u, 0x10u, 0x2Bu, 0x1Bu, 0x19u, 0x22u, 0x23u, 0x11u, 0x19u, 0x23u, 0x10u, 0x3Bu,
+    0x1Au, 0x11u, 0x22u, 0x10u, 0x21u, 0x23u, 0x08u, 0x3Bu, 0x11u, 0x21u, 0x21u, 0x42u,
+    0x10u, 0x18u, 0x28u, 0x2Bu, 0x19u, 0x43u, 0x29u, 0x22u, 0x11u, 0x18u, 0x21u, 0x23u,
+    0x33u, 0x23u, 0x1Bu, 0x19u, 0x20u, 0x33u, 0x1Au, 0x22u, 0x18u, 0x21u, 0x20u, 0x52u,
+    0x30u, 0x48u, 0x21u, 0x10u, 0x18u, 0x4Bu, 0x10u, 0x33u, 0x11u, 0x19u, 0x23u, 0x2Au,
+    0x21u, 0x23u, 0x08u
+};
+#define MOD_SQRT_BP256_ODDS 3u
+#define MOD_SQRT_BP256_TAIL 1u
+#endif
+uECC_NOINLINE static void mod_sqrt_brainpoolP256r1(uECC_word_t *a, uECC_Curve curve) {
+    uECC_word_t r[num_words_brainpoolP256r1];
+    uECC_word_t odd[MOD_SQRT_BP256_ODDS * num_words_brainpoolP256r1];
+    mod_sqrt_windowed_run(a, r, odd, MOD_SQRT_BP256_ODDS,
+                          mod_sqrt_bp256_steps,
+                          (unsigned)sizeof(mod_sqrt_bp256_steps),
+                          MOD_SQRT_BP256_TAIL, curve);
+}
+#undef MOD_SQRT_BP256_ODDS
+#undef MOD_SQRT_BP256_TAIL
+#endif
+
+#if uECC_SUPPORTS_brainpoolP384r1
+#if (uECC_WORD_SIZE >= 4)
+/* Sliding-window w=4 chain for brainpoolP384r1 (p+1)/4: 382S + 84M (was 382S + 183M). */
+static const uint8_t mod_sqrt_bp384_steps[78] uECC_COMB_PROGMEM = {
+    0x00u, 0x29u, 0x35u, 0x24u, 0x3Fu, 0x10u, 0x42u, 0x10u, 0x29u, 0x2Bu, 0x46u, 0x1Au,
+    0x2Au, 0x5Fu, 0x2Du, 0x1Au, 0x2Eu, 0x1Bu, 0x2Fu, 0x11u, 0x2Au, 0x3Bu, 0x21u, 0x18u,
+    0x43u, 0x2Fu, 0x08u, 0x32u, 0x2Cu, 0x2Fu, 0x23u, 0x20u, 0x44u, 0x1Bu, 0x2Eu, 0x22u,
+    0x10u, 0x32u, 0x2Eu, 0x2Eu, 0x4Cu, 0x2Du, 0x33u, 0x2Eu, 0x31u, 0x35u, 0x27u, 0x26u,
+    0x25u, 0x08u, 0x20u, 0x3Cu, 0x33u, 0x2Du, 0x36u, 0x2Bu, 0x2Cu, 0x11u, 0x2Au, 0x21u,
+    0x18u, 0x53u, 0x10u, 0x3Eu, 0x2Bu, 0x29u, 0x3Bu, 0x10u, 0x33u, 0x7Cu, 0x24u, 0x08u,
+    0x20u, 0x4Fu, 0x26u, 0x08u, 0x32u, 0x10u
+};
+#define MOD_SQRT_BP384_ODDS 7u
+#define MOD_SQRT_BP384_TAIL 0u
+#elif (uECC_PLATFORM == uECC_pic18)
+/* Sliding-window w=2 chain for brainpoolP384r1 (p+1)/4: 382S + 125M, 96 B stack (< 256 B PIC18 bank). */
+static const uint8_t mod_sqrt_bp384_steps[125] uECC_COMB_PROGMEM = {
+    0x00u, 0x29u, 0x18u, 0x19u, 0x08u, 0x18u, 0x29u, 0x11u, 0x10u, 0x30u, 0x10u, 0x10u,
+    0x29u, 0x21u, 0x08u, 0x31u, 0x19u, 0x10u, 0x18u, 0x10u, 0x49u, 0x11u, 0x10u, 0x19u,
+    0x08u, 0x10u, 0x19u, 0x19u, 0x11u, 0x19u, 0x11u, 0x11u, 0x18u, 0x10u, 0x31u, 0x08u,
+    0x21u, 0x18u, 0x39u, 0x08u, 0x19u, 0x11u, 0x08u, 0x20u, 0x10u, 0x10u, 0x18u, 0x19u,
+    0x11u, 0x19u, 0x08u, 0x20u, 0x28u, 0x21u, 0x11u, 0x19u, 0x10u, 0x10u, 0x10u, 0x10u,
+    0x20u, 0x10u, 0x19u, 0x10u, 0x19u, 0x10u, 0x30u, 0x18u, 0x10u, 0x19u, 0x29u, 0x08u,
+    0x19u, 0x10u, 0x31u, 0x18u, 0x19u, 0x11u, 0x11u, 0x11u, 0x19u, 0x19u, 0x08u, 0x20u,
+    0x20u, 0x18u, 0x29u, 0x08u, 0x10u, 0x19u, 0x21u, 0x10u, 0x21u, 0x08u, 0x10u, 0x21u,
+    0x08u, 0x18u, 0x10u, 0x21u, 0x18u, 0x49u, 0x08u, 0x10u, 0x29u, 0x10u, 0x21u, 0x08u,
+    0x29u, 0x31u, 0x08u, 0x10u, 0x29u, 0x08u, 0x60u, 0x21u, 0x21u, 0x20u, 0x39u, 0x11u,
+    0x11u, 0x19u, 0x20u, 0x10u, 0x10u
+};
+#define MOD_SQRT_BP384_ODDS 1u
+#define MOD_SQRT_BP384_TAIL 0u
+#else
+/* Sliding-window w=3 chain for brainpoolP384r1 (p+1)/4: 382S + 93M, 192 B stack. */
+static const uint8_t mod_sqrt_bp384_steps[91] uECC_COMB_PROGMEM = {
+    0x00u, 0x29u, 0x2Au, 0x11u, 0x18u, 0x33u, 0x1Au, 0x42u, 0x10u, 0x29u, 0x2Bu, 0x31u,
+    0x19u, 0x10u, 0x2Au, 0x53u, 0x1Au, 0x23u, 0x22u, 0x1Au, 0x1Bu, 0x23u, 0x1Bu, 0x2Au,
+    0x3Bu, 0x21u, 0x18u, 0x43u, 0x23u, 0x11u, 0x32u, 0x10u, 0x2Au, 0x1Bu, 0x23u, 0x20u,
+    0x28u, 0x2Bu, 0x1Au, 0x1Au, 0x22u, 0x10u, 0x32u, 0x19u, 0x22u, 0x1Au, 0x30u, 0x2Au,
+    0x19u, 0x33u, 0x19u, 0x10u, 0x31u, 0x2Au, 0x1Bu, 0x1Bu, 0x1Au, 0x1Au, 0x11u, 0x20u,
+    0x20u, 0x18u, 0x33u, 0x22u, 0x08u, 0x21u, 0x10u, 0x2Bu, 0x10u, 0x2Bu, 0x2Au, 0x21u,
+    0x18u, 0x53u, 0x10u, 0x29u, 0x10u, 0x2Bu, 0x29u, 0x3Bu, 0x10u, 0x33u, 0x60u, 0x21u,
+    0x21u, 0x20u, 0x43u, 0x1Bu, 0x19u, 0x32u, 0x10u
+};
+#define MOD_SQRT_BP384_ODDS 3u
+#define MOD_SQRT_BP384_TAIL 0u
+#endif
+uECC_NOINLINE static void mod_sqrt_brainpoolP384r1(uECC_word_t *a, uECC_Curve curve) {
+    uECC_word_t r[num_words_brainpoolP384r1];
+    uECC_word_t odd[MOD_SQRT_BP384_ODDS * num_words_brainpoolP384r1];
+    mod_sqrt_windowed_run(a, r, odd, MOD_SQRT_BP384_ODDS,
+                          mod_sqrt_bp384_steps,
+                          (unsigned)sizeof(mod_sqrt_bp384_steps),
+                          MOD_SQRT_BP384_TAIL, curve);
+}
+#undef MOD_SQRT_BP384_ODDS
+#undef MOD_SQRT_BP384_TAIL
+#endif
+
+static void mod_sqrt_default(uECC_word_t *a, uECC_Curve curve) {
+#if uECC_SUPPORTS_secp160r1
+    if (uECC_IS_SECP160R1(curve)) {
+        mod_sqrt_secp160r1(a, curve);
+        return;
+    }
+#endif
+#if uECC_SUPPORTS_secp192r1
+    if (uECC_IS_SECP192R1(curve)) {
+        mod_sqrt_secp192r1(a, curve);
+        return;
+    }
+#endif
+#if uECC_SUPPORTS_secp256r1
+    if (uECC_IS_SECP256R1(curve)) {
+        mod_sqrt_secp256r1(a, curve);
+        return;
+    }
+#endif
+#if uECC_SUPPORTS_secp256k1
+    if (uECC_IS_SECP256K1(curve)) {
+        mod_sqrt_secp256k1(a, curve);
+        return;
+    }
+#endif
+#if uECC_SUPPORTS_secp384r1
+    if (uECC_IS_SECP384R1(curve)) {
+        mod_sqrt_secp384r1(a, curve);
+        return;
+    }
+#endif
+#if uECC_SUPPORTS_brainpoolP256r1
+    if (uECC_IS_BRAINPOOL_P256R1(curve)) {
+        mod_sqrt_brainpoolP256r1(a, curve);
+        return;
+    }
+#endif
+#if uECC_SUPPORTS_brainpoolP384r1
+    if (uECC_IS_BRAINPOOL_P384R1(curve)) {
+        mod_sqrt_brainpoolP384r1(a, curve);
+        return;
+    }
+#endif
+}
+
+#else /* !uECC_MODSQRT_ADDCHAIN */
 /* Compute a = sqrt(a) (mod curve->p). */
 static void mod_sqrt_default(uECC_word_t *a, uECC_Curve curve) {
     bitcount_t i;
@@ -1300,6 +1668,7 @@ static void mod_sqrt_default(uECC_word_t *a, uECC_Curve curve) {
     }
     vli_field_from_internal(a, l_result, curve);
 }
+#endif /* uECC_MODSQRT_ADDCHAIN */
 #endif /* uECC_SUPPORTS_secp... || uECC_SUPPORTS_BRAINPOOL */
 #endif /* uECC_NEED_MOD_SQRT */
 

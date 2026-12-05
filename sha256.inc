@@ -171,6 +171,41 @@ uECC_NOINLINE static void sha256_compress(uint32_t state[8], const uint8_t block
         }
 #if (uECC_SHA_COMPACT != 0)
         {
+#if uECC_SHA_OPT
+            /* Circular state indexing eliminates per-round 7-word v[] shift;
+               base returns to 0 after 64 rounds (64 % 8 == 0). */
+            unsigned base = (0u - i) & 7u;
+            unsigned ia = base;
+            unsigned ib = (base + 1u) & 7u;
+            unsigned ic = (base + 2u) & 7u;
+            unsigned id = (base + 3u) & 7u;
+            unsigned ie = (base + 4u) & 7u;
+            unsigned if_ = (base + 5u) & 7u;
+            unsigned ig = (base + 6u) & 7u;
+            unsigned ih = (base + 7u) & 7u;
+#if (uECC_SHA_COMPACT == 1) || (uECC_SHA_COMPACT == 2)
+            s1 = sha256_sigma3(v[ie], 6u, 11u, 25u, 0u);
+            s0 = sha256_sigma3(v[ia], 2u, 13u, 22u, 0u);
+#else
+            s1 = sha256_rotr(v[ie], 6u) ^ sha256_rotr(v[ie], 11u) ^ sha256_rotr(v[ie], 25u);
+            s0 = sha256_rotr(v[ia], 2u) ^ sha256_rotr(v[ia], 13u) ^ sha256_rotr(v[ia], 22u);
+#endif
+#if uECC_RV_HAS_ZBB
+            ch = sha256_ch_zbb(v[ie], v[if_], v[ig]);
+#elif (uECC_PLATFORM == uECC_arm) || (uECC_PLATFORM == uECC_arm_thumb) || \
+      (uECC_PLATFORM == uECC_arm_thumb2) || (uECC_PLATFORM == uECC_arm64) || \
+      (uECC_PLATFORM == uECC_msp430)
+            ch = (v[ie] & v[if_]) ^ ((~v[ie]) & v[ig]);
+#else
+            ch = v[ig] ^ (v[ie] & (v[if_] ^ v[ig]));
+#endif
+            temp1 = v[ih] + s1 + ch + sha256_read_u32_rom(&sha256_K[i]) + w;
+            maj = (v[ia] & v[ib]) | (v[ic] & (v[ia] | v[ib]));
+            temp2 = s0 + maj;
+
+            v[id] += temp1;
+            v[ih] = temp1 + temp2;
+#else
             unsigned j;
 #if (uECC_SHA_COMPACT == 1) || (uECC_SHA_COMPACT == 2)
             s1 = sha256_sigma3(v[4], 6u, 11u, 25u, 0u);
@@ -193,17 +228,26 @@ uECC_NOINLINE static void sha256_compress(uint32_t state[8], const uint8_t block
             }
             v[4] += temp1;
             v[0] = temp1 + temp2;
+#endif
         }
 #else
         s1 = sha256_rotr(e, 6u) ^ sha256_rotr(e, 11u) ^ sha256_rotr(e, 25u);
 #if uECC_RV_HAS_ZBB
         ch = sha256_ch_zbb(e, f, g);
+#elif uECC_SHA_OPT && (uECC_PLATFORM != uECC_arm) && (uECC_PLATFORM != uECC_arm_thumb) && \
+      (uECC_PLATFORM != uECC_arm_thumb2) && (uECC_PLATFORM != uECC_arm64) && \
+      (uECC_PLATFORM != uECC_msp430)
+        ch = g ^ (e & (f ^ g));
 #else
         ch = (e & f) ^ ((~e) & g);
 #endif
         temp1 = h + s1 + ch + sha256_read_u32_rom(&sha256_K[i]) + w;
         s0 = sha256_rotr(a, 2u) ^ sha256_rotr(a, 13u) ^ sha256_rotr(a, 22u);
+#if uECC_SHA_OPT
+        maj = (b & c) | (a & (b | c));
+#else
         maj = (a & b) ^ (a & c) ^ (b & c);
+#endif
         temp2 = s0 + maj;
 
         h = g; g = f; f = e; e = d + temp1;

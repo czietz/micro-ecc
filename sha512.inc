@@ -283,6 +283,46 @@ uECC_NOINLINE static void sha512_compress(uECC_sha512_builtin_ctx *ctx, const ui
             sha512_add64(w[idx], t2);
         }
 
+#if uECC_SHA_OPT
+        {
+            /* Circular state indexing + in-place accumulation into dead v[ih]:
+               eliminates all 8 sha512_copy64 calls per round (640 copies/block).
+               base returns to 0 after 80 rounds (80 % 8 == 0). */
+            uint8_t base = (uint8_t)((0u - (unsigned)i) & 7u);
+            uint8_t ia = base;
+            uint8_t ib = (uint8_t)((base + 1u) & 7u);
+            uint8_t ic = (uint8_t)((base + 2u) & 7u);
+            uint8_t id = (uint8_t)((base + 3u) & 7u);
+            uint8_t ie = (uint8_t)((base + 4u) & 7u);
+            uint8_t if_ = (uint8_t)((base + 5u) & 7u);
+            uint8_t ig = (uint8_t)((base + 6u) & 7u);
+            uint8_t ih = (uint8_t)((base + 7u) & 7u);
+
+            sha512_sigma3(t1, v[ie], 14u, 18u, 41u, 0u);
+            sha512_add64(v[ih], t1);
+            for (j = 0; j < SHA512_CELLS; ++j) {
+                tmp[j] = (sha512_cell_t)(v[ig][j] ^ (v[ie][j] & (v[if_][j] ^ v[ig][j])));
+            }
+            sha512_add64(v[ih], tmp);
+            {
+                const sha512_cell_t *kp = sha512_K + (unsigned)i * SHA512_CELLS;
+                for (j = 0; j < SHA512_CELLS; ++j) {
+                    tmp[j] = sha512_read_cell_rom(kp + j);
+                }
+            }
+            sha512_add64(v[ih], tmp);
+            sha512_add64(v[ih], w[idx]);
+            sha512_add64(v[id], v[ih]); /* new e = d + temp1 */
+
+            sha512_sigma3(t2, v[ia], 28u, 34u, 39u, 0u);
+            for (j = 0; j < SHA512_CELLS; ++j) {
+                tmp[j] = (sha512_cell_t)((v[ia][j] & v[ib][j]) |
+                                         (v[ic][j] & (v[ia][j] | v[ib][j])));
+            }
+            sha512_add64(t2, tmp);
+            sha512_add64(v[ih], t2); /* new a = temp1 + temp2 */
+        }
+#else
         sha512_sigma3(t1, v[4], 14u, 18u, 41u, 0u);
         sha512_add64(t1, v[7]);
         for (j = 0; j < SHA512_CELLS; ++j) {
@@ -312,6 +352,7 @@ uECC_NOINLINE static void sha512_compress(uECC_sha512_builtin_ctx *ctx, const ui
         sha512_add64(v[4], t1);
         sha512_copy64(v[0], t1);
         sha512_add64(v[0], t2);
+#endif
     }
 
     for (i = 0; i < 8u; ++i) {
@@ -607,6 +648,34 @@ uECC_NOINLINE static void sha512_compress(uint64_t state[8], const uint8_t block
 
 #if (uECC_SHA_COMPACT == 3)
         {
+#if uECC_SHA_OPT
+            unsigned base = (0u - i) & 7u;
+            unsigned ia = base;
+            unsigned ib = (base + 1u) & 7u;
+            unsigned ic = (base + 2u) & 7u;
+            unsigned id = (base + 3u) & 7u;
+            unsigned ie = (base + 4u) & 7u;
+            unsigned if_ = (base + 5u) & 7u;
+            unsigned ig = (base + 6u) & 7u;
+            unsigned ih = (base + 7u) & 7u;
+            S1 = sha512_sigma3(v[ie], 14u, 18u, 41u, 0u);
+#if uECC_RV_HAS_ZBB && (uECC_PLATFORM == uECC_riscv64)
+            ch = sha512_ch_zbb(v[ie], v[if_], v[ig]);
+#elif (uECC_PLATFORM == uECC_arm) || (uECC_PLATFORM == uECC_arm_thumb) || \
+      (uECC_PLATFORM == uECC_arm_thumb2) || (uECC_PLATFORM == uECC_arm64) || \
+      (uECC_PLATFORM == uECC_msp430)
+            ch = (v[ie] & v[if_]) ^ ((~v[ie]) & v[ig]);
+#else
+            ch = v[ig] ^ (v[ie] & (v[if_] ^ v[ig]));
+#endif
+            temp1 = v[ih] + S1 + ch + sha512_read_u64_rom(&sha512_K[i]) + wi;
+            S0 = sha512_sigma3(v[ia], 28u, 34u, 39u, 0u);
+            maj = (v[ia] & v[ib]) | (v[ic] & (v[ia] | v[ib]));
+            temp2 = S0 + maj;
+
+            v[id] += temp1;
+            v[ih] = temp1 + temp2;
+#else
             unsigned j;
             S1 = sha512_sigma3(v[4], 14u, 18u, 41u, 0u);
 #if uECC_RV_HAS_ZBB && (uECC_PLATFORM == uECC_riscv64)
@@ -624,17 +693,26 @@ uECC_NOINLINE static void sha512_compress(uint64_t state[8], const uint8_t block
             }
             v[4] += temp1;
             v[0] = temp1 + temp2;
+#endif
         }
 #else
         S1 = sha512_rotr64(e, 14) ^ sha512_rotr64(e, 18) ^ sha512_rotr64(e, 41);
 #if uECC_RV_HAS_ZBB && (uECC_PLATFORM == uECC_riscv64)
         ch = sha512_ch_zbb(e, f, g);
+#elif uECC_SHA_OPT && (uECC_PLATFORM != uECC_arm) && (uECC_PLATFORM != uECC_arm_thumb) && \
+      (uECC_PLATFORM != uECC_arm_thumb2) && (uECC_PLATFORM != uECC_arm64) && \
+      (uECC_PLATFORM != uECC_msp430)
+        ch = g ^ (e & (f ^ g));
 #else
         ch = (e & f) ^ ((~e) & g);
 #endif
         temp1 = h + S1 + ch + sha512_read_u64_rom(&sha512_K[i]) + wi;
         S0 = sha512_rotr64(a, 28) ^ sha512_rotr64(a, 34) ^ sha512_rotr64(a, 39);
+#if uECC_SHA_OPT
+        maj = (b & c) | (a & (b | c));
+#else
         maj = (a & b) ^ (a & c) ^ (b & c);
+#endif
         temp2 = S0 + maj;
 
         h = g; g = f; f = e; e = d + temp1;

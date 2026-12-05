@@ -96,12 +96,17 @@ for idx, wb in enumerate((1, 2, 4, 8)):
     out.append("static const uECC_word_t ed25519_L[uECC_X25519_WORDS] uECC_COMB_PROGMEM = {")
     out.append(f"    {fmt_val(L, wb)}")
     out.append("};")
+    out.append("#if !uECC_SC25519_FOLD")
     out.append("static const uECC_word_t ed25519_L_mu[uECC_X25519_WORDS] uECC_COMB_PROGMEM = {")
     out.append(f"    {fmt_val(MU, wb)}")
     out.append("};")
     out.append("static const uECC_word_t ed25519_L_R1[uECC_X25519_WORDS] uECC_COMB_PROGMEM = {")
     out.append(f"    {fmt_val(R1, wb)}")
     out.append("};")
+    out.append("#endif /* !uECC_SC25519_FOLD */")
+    out.append("#if defined(uECC_HAVE_C25519_L_C)")
+    out.append("#define ed25519_L_c c25519_L_c")
+    out.append("#else")
     out.append("static const uECC_word_t ed25519_L_c[uECC_X25519_WORDS / 2] uECC_COMB_PROGMEM = {")
     n_half = 16 // wb
     mask = (1 << (8 * wb)) - 1
@@ -109,6 +114,7 @@ for idx, wb in enumerate((1, 2, 4, 8)):
     c_str = ", ".join(fmt.format((C_LO >> (8 * wb * i)) & mask) for i in range(n_half))
     out.append(f"    {c_str}")
     out.append("};")
+    out.append("#endif")
     out.append("")
     # Odd multiples of B in affine Niels form: 1, 4, 8, or 16 points depending on uECC_ED25519_VERIFY_WB
     out.append("#if uECC_ED25519_NEED_B_ODD")

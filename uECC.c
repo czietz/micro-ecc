@@ -6575,12 +6575,352 @@ static void HMAC_finish(const uECC_HashContext *hash_context,
     hash_context->finish_hash(hash_context, result);
 }
 
+#if uECC_SHA_OPT && (uECC_SUPPORTS_SHA256 || uECC_SUPPORTS_SHA512)
+/* Forward declarations for built-in SHA recognition and mandatory secret wipe. */
+uECC_CT_NOINLINE static void uECC_wipe_bytes(void *buf, size_t len);
+#if uECC_SUPPORTS_SHA256
+static void uECC_sha256_hc_init(const uECC_HashContext *base);
+
+/* Precomputed SHA-256 midstates for initial RFC 6979 key K = 0^32:
+   SHA256_compress(IV, 0x36^64) and SHA256_compress(IV, 0x5c^64). */
+static const uint32_t uECC_sha256_k0_ipad[8] uECC_COMB_PROGMEM = {
+    0xF454DEADUL, 0x9725214FUL, 0x90DAF2A0UL, 0xDF1228EAUL,
+    0x64E5750FUL, 0xA3924181UL, 0x824A932BUL, 0xF8E04E32UL
+};
+static const uint32_t uECC_sha256_k0_opad[8] uECC_COMB_PROGMEM = {
+    0xD385480FUL, 0x7ABB6477UL, 0x37C9C538UL, 0x5DD82467UL,
+    0x8E043A72UL, 0x753434B0UL, 0xDEB82818UL, 0x361D45A6UL
+};
+#endif
+#if uECC_SUPPORTS_SHA512
+static void uECC_sha512_hc_init(const uECC_HashContext *base);
+
+/* Precomputed SHA-512 midstates for initial RFC 6979 key K = 0^64:
+   SHA512_compress(IV, 0x36^128) and SHA512_compress(IV, 0x5c^128). */
+#if (uECC_SHA_COMPACT == 1)
+static const uint8_t uECC_sha512_k0_ipad[8][8] uECC_COMB_PROGMEM = {
+    { 0xCFu, 0xA9u, 0x6Au, 0x19u, 0xACu, 0xCAu, 0xA8u, 0x1Au },
+    { 0x13u, 0xB1u, 0xCBu, 0xFAu, 0x6Fu, 0xC6u, 0x7Bu, 0x15u },
+    { 0xFBu, 0x99u, 0x6Du, 0x1Au, 0xB0u, 0x13u, 0x58u, 0x2Fu },
+    { 0x82u, 0x82u, 0xD2u, 0x2Eu, 0x12u, 0xA0u, 0x15u, 0x6Bu },
+    { 0xA6u, 0x1Fu, 0xD8u, 0x96u, 0xD9u, 0xDCu, 0x1Bu, 0xB3u },
+    { 0xC1u, 0x87u, 0xCBu, 0x57u, 0xAFu, 0x61u, 0x19u, 0x15u },
+    { 0xC9u, 0x21u, 0x27u, 0x64u, 0x3Au, 0xBAu, 0x05u, 0xDBu },
+    { 0x12u, 0x98u, 0x42u, 0xC5u, 0x44u, 0x16u, 0xA1u, 0x3Au }
+};
+static const uint8_t uECC_sha512_k0_opad[8][8] uECC_COMB_PROGMEM = {
+    { 0x5Bu, 0x25u, 0xF7u, 0x03u, 0x2Eu, 0x83u, 0xFEu, 0x1Eu },
+    { 0x45u, 0x04u, 0xF6u, 0x32u, 0x3Fu, 0xB3u, 0x9Bu, 0x2Bu },
+    { 0xA3u, 0xB0u, 0xC5u, 0x2Eu, 0xF5u, 0x07u, 0xD6u, 0xF9u },
+    { 0x3Du, 0xB8u, 0x43u, 0x1Fu, 0x48u, 0xE3u, 0xAFu, 0x11u },
+    { 0xB7u, 0x72u, 0xB2u, 0x8Du, 0xABu, 0xE3u, 0xDEu, 0x68u },
+    { 0x51u, 0xA8u, 0x60u, 0xF5u, 0x34u, 0xFBu, 0x5Fu, 0x81u },
+    { 0x29u, 0x35u, 0x9Au, 0xE1u, 0xD7u, 0x50u, 0x69u, 0xFCu },
+    { 0xE6u, 0x0Fu, 0x5Fu, 0x64u, 0xE9u, 0xE1u, 0xF2u, 0x23u }
+};
+#elif (uECC_SHA_COMPACT == 2)
+static const uint16_t uECC_sha512_k0_ipad[8][4] uECC_COMB_PROGMEM = {
+    { 0xA9CFu, 0x196Au, 0xCAACu, 0x1AA8u },
+    { 0xB113u, 0xFACBu, 0xC66Fu, 0x157Bu },
+    { 0x99FBu, 0x1A6Du, 0x13B0u, 0x2F58u },
+    { 0x8282u, 0x2ED2u, 0xA012u, 0x6B15u },
+    { 0x1FA6u, 0x96D8u, 0xDCD9u, 0xB31Bu },
+    { 0x87C1u, 0x57CBu, 0x61AFu, 0x1519u },
+    { 0x21C9u, 0x6427u, 0xBA3Au, 0xDB05u },
+    { 0x9812u, 0xC542u, 0x1644u, 0x3AA1u }
+};
+static const uint16_t uECC_sha512_k0_opad[8][4] uECC_COMB_PROGMEM = {
+    { 0x255Bu, 0x03F7u, 0x832Eu, 0x1EFEu },
+    { 0x0445u, 0x32F6u, 0xB33Fu, 0x2B9Bu },
+    { 0xB0A3u, 0x2EC5u, 0x07F5u, 0xF9D6u },
+    { 0xB83Du, 0x1F43u, 0xE348u, 0x11AFu },
+    { 0x72B7u, 0x8DB2u, 0xE3ABu, 0x68DEu },
+    { 0xA851u, 0xF560u, 0xFB34u, 0x815Fu },
+    { 0x3529u, 0xE19Au, 0x50D7u, 0xFC69u },
+    { 0x0FE6u, 0x645Fu, 0xE1E9u, 0x23F2u }
+};
+#else
+static const uint64_t uECC_sha512_k0_ipad[8] uECC_COMB_PROGMEM = {
+    0x1AA8CAAC196AA9CFULL, 0x157BC66FFACBB113ULL, 0x2F5813B01A6D99FBULL, 0x6B15A0122ED28282ULL,
+    0xB31BDCD996D81FA6ULL, 0x151961AF57CB87C1ULL, 0xDB05BA3A642721C9ULL, 0x3AA11644C5429812ULL
+};
+static const uint64_t uECC_sha512_k0_opad[8] uECC_COMB_PROGMEM = {
+    0x1EFE832E03F7255BULL, 0x2B9BB33F32F60445ULL, 0xF9D607F52EC5B0A3ULL, 0x11AFE3481F43B83DULL,
+    0x68DEE3AB8DB272B7ULL, 0x815FFB34F560A851ULL, 0xFC6950D7E19A3529ULL, 0x23F2E1E9645F0FE6ULL
+};
+#endif
+#endif /* uECC_SUPPORTS_SHA512 */
+
+typedef struct {
+    uint8_t mode;  /* 0 = custom callback, 1 = builtin SHA-256, 2 = builtin SHA-512 */
+    union {
+#if uECC_SUPPORTS_SHA256
+        uint32_t s256[2][8]; /* [0] = ipad midstate, [1] = opad midstate */
+#endif
+#if uECC_SUPPORTS_SHA512
+#if (uECC_SHA_COMPACT == 1)
+        uint8_t s512[2][8][8];
+#elif (uECC_SHA_COMPACT == 2)
+        uint16_t s512[2][8][4];
+#else
+        uint64_t s512[2][8];
+#endif
+#endif
+    } u;
+} uECC_hmac_midstate;
+
+#if (uECC_PLATFORM == uECC_pic18)
+/* Keep PIC18 uECC_sign_deterministic() well within XC8's 256-byte compiled-stack bank. */
+static uECC_hmac_midstate uECC_pic18_hmac_cache;
+#endif
+
+uECC_NOINLINE static void uECC_hmac_cache_init(uECC_hmac_midstate *cache,
+                                               const uECC_HashContext *hc) {
+    cache->mode = 0u;
+#if uECC_SUPPORTS_SHA256
+    if ((hc->init_hash == &uECC_sha256_hc_init) &&
+        (hc->block_size == uECC_SHA256_BLOCK_SIZE) &&
+        (hc->result_size == uECC_SHA256_RESULT_SIZE)) {
+        unsigned i;
+        cache->mode = 1u;
+        for (i = 0u; i < 8u; ++i) {
+#if (uECC_PLATFORM == uECC_avr)
+            cache->u.s256[0][i] = (uint32_t)pgm_read_dword(uECC_sha256_k0_ipad + i);
+            cache->u.s256[1][i] = (uint32_t)pgm_read_dword(uECC_sha256_k0_opad + i);
+#else
+            cache->u.s256[0][i] = uECC_sha256_k0_ipad[i];
+            cache->u.s256[1][i] = uECC_sha256_k0_opad[i];
+#endif
+        }
+        return;
+    }
+#endif
+#if uECC_SUPPORTS_SHA512
+    if ((hc->init_hash == &uECC_sha512_hc_init) &&
+        (hc->block_size == uECC_SHA512_BLOCK_SIZE) &&
+        (hc->result_size == uECC_SHA512_RESULT_SIZE)) {
+        cache->mode = 2u;
+#if (uECC_SHA_COMPACT == 1)
+        {
+            unsigned w, b;
+            for (w = 0u; w < 8u; ++w) {
+                uint8_t *d0 = cache->u.s512[0][w];
+                uint8_t *d1 = cache->u.s512[1][w];
+                for (b = 0u; b < 8u; ++b) {
+                    d0[b] = uECC_COMB_READ_BYTE(&uECC_sha512_k0_ipad[w][b]);
+                    d1[b] = uECC_COMB_READ_BYTE(&uECC_sha512_k0_opad[w][b]);
+                }
+            }
+        }
+#elif (uECC_SHA_COMPACT == 2)
+        {
+            unsigned w, b;
+            for (w = 0u; w < 8u; ++w) {
+                uint16_t *d0 = cache->u.s512[0][w];
+                uint16_t *d1 = cache->u.s512[1][w];
+                for (b = 0u; b < 4u; ++b) {
+#if (uECC_PLATFORM == uECC_avr)
+                    d0[b] = (uint16_t)pgm_read_word(&uECC_sha512_k0_ipad[w][b]);
+                    d1[b] = (uint16_t)pgm_read_word(&uECC_sha512_k0_opad[w][b]);
+#else
+                    d0[b] = uECC_sha512_k0_ipad[w][b];
+                    d1[b] = uECC_sha512_k0_opad[w][b];
+#endif
+                }
+            }
+        }
+#else
+        {
+            unsigned i;
+            for (i = 0u; i < 8u; ++i) {
+#if (uECC_PLATFORM == uECC_avr)
+                uint32_t lo0 = pgm_read_dword((const uint8_t *)(uECC_sha512_k0_ipad + i));
+                uint32_t hi0 = pgm_read_dword((const uint8_t *)(uECC_sha512_k0_ipad + i) + 4u);
+                uint32_t lo1 = pgm_read_dword((const uint8_t *)(uECC_sha512_k0_opad + i));
+                uint32_t hi1 = pgm_read_dword((const uint8_t *)(uECC_sha512_k0_opad + i) + 4u);
+                cache->u.s512[0][i] = ((uint64_t)hi0 << 32) | lo0;
+                cache->u.s512[1][i] = ((uint64_t)hi1 << 32) | lo1;
+#else
+                cache->u.s512[0][i] = uECC_sha512_k0_ipad[i];
+                cache->u.s512[1][i] = uECC_sha512_k0_opad[i];
+#endif
+            }
+        }
+#endif
+        return;
+    }
+#endif
+}
+
+uECC_NOINLINE static void uECC_hmac_restore_state(const uECC_HashContext *hc,
+                                                  const uECC_hmac_midstate *cache,
+                                                  unsigned slot) {
+#if uECC_SUPPORTS_SHA256
+    if (cache->mode == 1u) {
+        unsigned i;
+        uECC_SHA256_State *st =
+            &((uECC_SHA256_HashContext *)(void *)(uintptr_t)(hc))->state_buf;
+        for (i = 0u; i < 8u; ++i) {
+            st->state[i] = cache->u.s256[slot][i];
+        }
+        st->blocks_lo = 1u;
+        st->blocks_hi = 0u;
+        st->buflen = 0u;
+        return;
+    }
+#endif
+#if uECC_SUPPORTS_SHA512
+    if (cache->mode == 2u) {
+#if (uECC_SHA_COMPACT == 1)
+        /* Take state_buf.u8 directly (avoids >256 B struct pointer on PIC18 XC8). */
+        uECC_SHA512_State8 *st =
+            &((uECC_SHA512_HashContext *)(void *)(uintptr_t)(hc))->state_buf.u8;
+        unsigned w, b;
+        for (w = 0u; w < 8u; ++w) {
+            uint8_t *dst = st->state[w];
+            const uint8_t *src = cache->u.s512[slot][w];
+            for (b = 0u; b < 8u; ++b) {
+                dst[b] = src[b];
+            }
+        }
+        st->blocks_lo = 1u;
+        st->blocks_hi = 0u;
+        st->buflen = 0u;
+#elif (uECC_SHA_COMPACT == 2)
+        uECC_SHA512_State16 *st =
+            &((uECC_SHA512_HashContext *)(void *)(uintptr_t)(hc))->state_buf.u16;
+        unsigned w, b;
+        for (w = 0u; w < 8u; ++w) {
+            uint16_t *dst = st->state[w];
+            const uint16_t *src = cache->u.s512[slot][w];
+            for (b = 0u; b < 4u; ++b) {
+                dst[b] = src[b];
+            }
+        }
+        st->blocks_lo = 1u;
+        st->blocks_hi = 0u;
+        st->buflen = 0u;
+#else
+        uECC_SHA512_State64 *st =
+            &((uECC_SHA512_HashContext *)(void *)(uintptr_t)(hc))->state_buf.u64;
+        unsigned i;
+        for (i = 0u; i < 8u; ++i) {
+            st->state[i] = cache->u.s512[slot][i];
+        }
+        st->total_bytes = 128u;
+        st->buflen = 0u;
+#endif
+        return;
+    }
+#endif
+}
+
+/* Precompute and cache inner (K ^ 0x36) and outer (K ^ 0x5c) SHA midstates once per K update. */
+uECC_NOINLINE static void HMAC_set_key_cached(uECC_hmac_midstate *cache,
+                                              const uECC_HashContext *hash_context,
+                                              const uint8_t *K) {
+    uint8_t *pad;
+    unsigned slot, i;
+    if (cache->mode == 0u) {
+        return;
+    }
+    pad = hash_context->tmp + 2u * hash_context->result_size;
+    for (slot = 0u; slot < 2u; ++slot) {
+        uint8_t x = (slot == 0u) ? 0x36u : 0x5cu;
+        for (i = 0u; i < hash_context->result_size; ++i) {
+            pad[i] = (uint8_t)(K[i] ^ x);
+        }
+        for (; i < hash_context->block_size; ++i) {
+            pad[i] = x;
+        }
+        hash_context->init_hash(hash_context);
+        hash_context->update_hash(hash_context, pad, hash_context->block_size);
+#if uECC_SUPPORTS_SHA256
+        if (cache->mode == 1u) {
+            /* Cast via non-const (void *) so Harvard compilers (PIC18 XC8) keep a RAM pointer. */
+            uECC_SHA256_State *st =
+                &((uECC_SHA256_HashContext *)(void *)(uintptr_t)(hash_context))->state_buf;
+            for (i = 0u; i < 8u; ++i) {
+                cache->u.s256[slot][i] = st->state[i];
+            }
+        }
+#endif
+#if uECC_SUPPORTS_SHA512
+        if (cache->mode == 2u) {
+#if (uECC_SHA_COMPACT == 1)
+            uECC_SHA512_State8 *st =
+                &((uECC_SHA512_HashContext *)(void *)(uintptr_t)(hash_context))->state_buf.u8;
+            unsigned w, b;
+            for (w = 0u; w < 8u; ++w) {
+                uint8_t *dst = cache->u.s512[slot][w];
+                const uint8_t *src = st->state[w];
+                for (b = 0u; b < 8u; ++b) {
+                    dst[b] = src[b];
+                }
+            }
+#elif (uECC_SHA_COMPACT == 2)
+            uECC_SHA512_State16 *st =
+                &((uECC_SHA512_HashContext *)(void *)(uintptr_t)(hash_context))->state_buf.u16;
+            unsigned w, b;
+            for (w = 0u; w < 8u; ++w) {
+                uint16_t *dst = cache->u.s512[slot][w];
+                const uint16_t *src = st->state[w];
+                for (b = 0u; b < 4u; ++b) {
+                    dst[b] = src[b];
+                }
+            }
+#else
+            uECC_SHA512_State64 *st =
+                &((uECC_SHA512_HashContext *)(void *)(uintptr_t)(hash_context))->state_buf.u64;
+            for (i = 0u; i < 8u; ++i) {
+                cache->u.s512[slot][i] = st->state[i];
+            }
+#endif
+        }
+#endif
+    }
+}
+
+uECC_NOINLINE static void HMAC_init_cached(const uECC_hmac_midstate *cache,
+                                           const uECC_HashContext *hash_context,
+                                           const uint8_t *K) {
+    if (cache->mode != 0u) {
+        uECC_hmac_restore_state(hash_context, cache, 0u);
+    } else {
+        HMAC_init(hash_context, K);
+    }
+}
+
+uECC_NOINLINE static void HMAC_finish_cached(const uECC_hmac_midstate *cache,
+                                             const uECC_HashContext *hash_context,
+                                             const uint8_t *K,
+                                             uint8_t *result) {
+    if (cache->mode != 0u) {
+        hash_context->finish_hash(hash_context, result);
+        uECC_hmac_restore_state(hash_context, cache, 1u);
+        hash_context->update_hash(hash_context, result, hash_context->result_size);
+        hash_context->finish_hash(hash_context, result);
+    } else {
+        HMAC_finish(hash_context, K, result);
+    }
+}
+
+uECC_NOINLINE static void update_V_cached(const uECC_hmac_midstate *cache,
+                                          const uECC_HashContext *hash_context,
+                                          uint8_t *K,
+                                          uint8_t *V) {
+    HMAC_init_cached(cache, hash_context, K);
+    HMAC_update(hash_context, V, hash_context->result_size);
+    HMAC_finish_cached(cache, hash_context, K, V);
+}
+#else
 /* V = HMAC_K(V) */
 static void update_V(const uECC_HashContext *hash_context, uint8_t *K, uint8_t *V) {
     HMAC_init(hash_context, K);
     HMAC_update(hash_context, V, hash_context->result_size);
     HMAC_finish(hash_context, K, V);
 }
+#endif /* uECC_SHA_OPT && (uECC_SUPPORTS_SHA256 || uECC_SUPPORTS_SHA512) */
 
 #if uECC_RFC6979_CONFORMANT
 
@@ -6649,6 +6989,82 @@ int uECC_sign_deterministic(const uint8_t *private_key,
     }
 #endif
 
+#if uECC_SHA_OPT && (uECC_SUPPORTS_SHA256 || uECC_SUPPORTS_SHA512)
+    {
+#if (uECC_PLATFORM == uECC_pic18)
+        uECC_hmac_midstate *cache = &uECC_pic18_hmac_cache;
+#else
+        uECC_hmac_midstate cache_buf;
+        uECC_hmac_midstate *cache = &cache_buf;
+#endif
+        int ok = 0;
+
+        uECC_hmac_cache_init(cache, hash_context);
+        rfc6979_bits2octets(octets, message_hash, hash_size, curve);
+
+        for (i = 0; i < hash_context->result_size; ++i) {
+            V[i] = 0x01;
+            K[i] = 0;
+        }
+
+        /* K = HMAC_K(V || 0x00 || int2octets(x) || bits2octets(h1)) */
+        HMAC_init_cached(cache, hash_context, K);
+        V[hash_context->result_size] = 0x00;
+        HMAC_update(hash_context, V, hash_context->result_size + 1);
+        HMAC_update(hash_context, private_key, num_n_bytes);
+        HMAC_update(hash_context, octets, num_n_bytes);
+        HMAC_finish_cached(cache, hash_context, K, K);
+
+        HMAC_set_key_cached(cache, hash_context, K);
+        update_V_cached(cache, hash_context, K, V);
+
+        /* K = HMAC_K(V || 0x01 || int2octets(x) || bits2octets(h1)) */
+        HMAC_init_cached(cache, hash_context, K);
+        V[hash_context->result_size] = 0x01;
+        HMAC_update(hash_context, V, hash_context->result_size + 1);
+        HMAC_update(hash_context, private_key, num_n_bytes);
+        HMAC_update(hash_context, octets, num_n_bytes);
+        HMAC_finish_cached(cache, hash_context, K, K);
+
+        HMAC_set_key_cached(cache, hash_context, K);
+        update_V_cached(cache, hash_context, K, V);
+
+        for (tries = 0; tries < uECC_RNG_MAX_TRIES; ++tries) {
+            uECC_word_t T[uECC_MAX_WORDS];
+            unsigned t_len = 0;
+            while (t_len < num_n_bytes) {
+                update_V_cached(cache, hash_context, K, V);
+                for (i = 0; i < hash_context->result_size && t_len < num_n_bytes; ++i) {
+                    octets[t_len++] = V[i];
+                }
+            }
+            rfc6979_bits2int_be(T, octets, num_n_bytes, curve);
+
+            if (uECC_sign_with_k_internal(private_key, message_hash, hash_size, T,
+                                          signature, uECC_RECID_ARG(recovery_id) curve)) {
+                uECC_wipe_bytes(T, sizeof(T));
+                ok = 1;
+                break;
+            }
+            uECC_wipe_bytes(T, sizeof(T));
+
+            /* K = HMAC_K(V || 0x00) */
+            HMAC_init_cached(cache, hash_context, K);
+            V[hash_context->result_size] = 0x00;
+            HMAC_update(hash_context, V, hash_context->result_size + 1);
+            HMAC_finish_cached(cache, hash_context, K, K);
+
+            HMAC_set_key_cached(cache, hash_context, K);
+            update_V_cached(cache, hash_context, K, V);
+        }
+        /* Mandatory secure wipe of cached HMAC ipad/opad midstates and scratch buffers. */
+        uECC_wipe_bytes(cache, sizeof(*cache));
+        uECC_wipe_bytes(octets, sizeof(octets));
+        uECC_wipe_bytes(hash_context->tmp + 2u * hash_context->result_size,
+                        hash_context->block_size);
+        return ok;
+    }
+#else
     rfc6979_bits2octets(octets, message_hash, hash_size, curve);
 
     for (i = 0; i < hash_context->result_size; ++i) {
@@ -6701,6 +7117,7 @@ int uECC_sign_deterministic(const uint8_t *private_key,
         update_V(hash_context, K, V);
     }
     return 0;
+#endif
 }
 
 #else /* !uECC_RFC6979_CONFORMANT (legacy behavior) */
@@ -6742,6 +7159,89 @@ int uECC_sign_deterministic(const uint8_t *private_key,
     }
 #endif
 
+#if uECC_SHA_OPT && (uECC_SUPPORTS_SHA256 || uECC_SUPPORTS_SHA512)
+    {
+#if (uECC_PLATFORM == uECC_pic18)
+        uECC_hmac_midstate *cache = &uECC_pic18_hmac_cache;
+#else
+        uECC_hmac_midstate cache_buf;
+        uECC_hmac_midstate *cache = &cache_buf;
+#endif
+        int ok = 0;
+
+        uECC_hmac_cache_init(cache, hash_context);
+
+        for (i = 0; i < hash_context->result_size; ++i) {
+            V[i] = 0x01;
+            K[i] = 0;
+        }
+
+        /* K = HMAC_K(V || 0x00 || private_key || message_hash) */
+        HMAC_init_cached(cache, hash_context, K);
+        V[hash_context->result_size] = 0x00;
+        HMAC_update(hash_context, V, hash_context->result_size + 1);
+        HMAC_update(hash_context, private_key, (unsigned)num_bytes);
+        HMAC_update(hash_context, message_hash, hash_size);
+        HMAC_finish_cached(cache, hash_context, K, K);
+
+        HMAC_set_key_cached(cache, hash_context, K);
+        update_V_cached(cache, hash_context, K, V);
+
+        /* K = HMAC_K(V || 0x01 || private_key || message_hash) */
+        HMAC_init_cached(cache, hash_context, K);
+        V[hash_context->result_size] = 0x01;
+        HMAC_update(hash_context, V, hash_context->result_size + 1);
+        HMAC_update(hash_context, private_key, (unsigned)num_bytes);
+        HMAC_update(hash_context, message_hash, hash_size);
+        HMAC_finish_cached(cache, hash_context, K, K);
+
+        HMAC_set_key_cached(cache, hash_context, K);
+        update_V_cached(cache, hash_context, K, V);
+
+        for (tries = 0; tries < uECC_RNG_MAX_TRIES; ++tries) {
+            uECC_word_t T[uECC_MAX_WORDS];
+            uint8_t *T_ptr = (uint8_t *)T;
+            wordcount_t T_bytes = 0;
+            for (;;) {
+                update_V_cached(cache, hash_context, K, V);
+                for (i = 0; i < hash_context->result_size; ++i) {
+                    T_ptr[T_bytes++] = V[i];
+                    if (T_bytes >= num_n_words * uECC_WORD_SIZE) {
+                        goto filled_cached;
+                    }
+                }
+            }
+        filled_cached:
+            if ((bitcount_t)num_n_words * uECC_WORD_SIZE * 8 > num_n_bits) {
+                uECC_word_t mask = (uECC_word_t)-1;
+                T[num_n_words - 1] &=
+                    mask >> ((bitcount_t)(num_n_words * uECC_WORD_SIZE * 8 - num_n_bits));
+            }
+
+            if (uECC_sign_with_k_internal(private_key, message_hash, hash_size, T,
+                                          signature, uECC_RECID_ARG(recovery_id) curve)) {
+                uECC_wipe_bytes(T, sizeof(T));
+                ok = 1;
+                break;
+            }
+            uECC_wipe_bytes(T, sizeof(T));
+
+            /* K = HMAC_K(V || 0x00) */
+            HMAC_init_cached(cache, hash_context, K);
+            V[hash_context->result_size] = 0x00;
+            HMAC_update(hash_context, V, hash_context->result_size + 1);
+            HMAC_finish_cached(cache, hash_context, K, K);
+
+            HMAC_set_key_cached(cache, hash_context, K);
+            update_V_cached(cache, hash_context, K, V);
+        }
+        /* Mandatory secure wipe of cached HMAC ipad/opad midstates and scratch buffers. */
+        uECC_wipe_bytes(cache, sizeof(*cache));
+        uECC_wipe_bytes(hash_context->tmp + 2u * hash_context->result_size,
+                        hash_context->block_size);
+        return ok;
+    }
+#else
     for (i = 0; i < hash_context->result_size; ++i) {
         V[i] = 0x01;
         K[i] = 0;
@@ -6801,6 +7301,7 @@ int uECC_sign_deterministic(const uint8_t *private_key,
         update_V(hash_context, K, V);
     }
     return 0;
+#endif
 }
 
 #endif /* uECC_RFC6979_CONFORMANT */

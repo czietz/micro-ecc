@@ -18,15 +18,21 @@ static const uECC_word_t ed25519_sqrt_m1[uECC_X25519_WORDS] uECC_COMB_PROGMEM = 
 static const uECC_word_t ed25519_L[uECC_X25519_WORDS] uECC_COMB_PROGMEM = {
     0xEDu, 0xD3u, 0xF5u, 0x5Cu, 0x1Au, 0x63u, 0x12u, 0x58u, 0xD6u, 0x9Cu, 0xF7u, 0xA2u, 0xDEu, 0xF9u, 0xDEu, 0x14u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x10u
 };
+#if !uECC_SC25519_FOLD
 static const uECC_word_t ed25519_L_mu[uECC_X25519_WORDS] uECC_COMB_PROGMEM = {
     0x31u, 0xC1u, 0xA2u, 0x30u, 0x5Au, 0xCEu, 0xD9u, 0x7Eu, 0x9Au, 0x32u, 0x86u, 0xD0u, 0x15u, 0x62u, 0x10u, 0xB2u, 0xFEu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu
 };
 static const uECC_word_t ed25519_L_R1[uECC_X25519_WORDS] uECC_COMB_PROGMEM = {
     0x1Du, 0x95u, 0x98u, 0x8Du, 0x74u, 0x31u, 0xECu, 0xD6u, 0x70u, 0xCFu, 0x7Du, 0x73u, 0xF4u, 0x5Bu, 0xEFu, 0xC6u, 0xFEu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0x0Fu
 };
+#endif /* !uECC_SC25519_FOLD */
+#if defined(uECC_HAVE_C25519_L_C)
+#define ed25519_L_c c25519_L_c
+#else
 static const uECC_word_t ed25519_L_c[uECC_X25519_WORDS / 2] uECC_COMB_PROGMEM = {
     0xEDu, 0xD3u, 0xF5u, 0x5Cu, 0x1Au, 0x63u, 0x12u, 0x58u, 0xD6u, 0x9Cu, 0xF7u, 0xA2u, 0xDEu, 0xF9u, 0xDEu, 0x14u
 };
+#endif
 
 #if uECC_ED25519_NEED_B_ODD
 /* Odd multiples {1, 3, ..., 2^(wB-1)-1} * B in affine Niels form (y+x, y-x, 2*d*x*y). */
@@ -183,15 +189,21 @@ static const uECC_word_t ed25519_sqrt_m1[uECC_X25519_WORDS] uECC_COMB_PROGMEM = 
 static const uECC_word_t ed25519_L[uECC_X25519_WORDS] uECC_COMB_PROGMEM = {
     0xD3EDu, 0x5CF5u, 0x631Au, 0x5812u, 0x9CD6u, 0xA2F7u, 0xF9DEu, 0x14DEu, 0x0000u, 0x0000u, 0x0000u, 0x0000u, 0x0000u, 0x0000u, 0x0000u, 0x1000u
 };
+#if !uECC_SC25519_FOLD
 static const uECC_word_t ed25519_L_mu[uECC_X25519_WORDS] uECC_COMB_PROGMEM = {
     0xC131u, 0x30A2u, 0xCE5Au, 0x7ED9u, 0x329Au, 0xD086u, 0x6215u, 0xB210u, 0xFFFEu, 0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu
 };
 static const uECC_word_t ed25519_L_R1[uECC_X25519_WORDS] uECC_COMB_PROGMEM = {
     0x951Du, 0x8D98u, 0x3174u, 0xD6ECu, 0xCF70u, 0x737Du, 0x5BF4u, 0xC6EFu, 0xFFFEu, 0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu, 0x0FFFu
 };
+#endif /* !uECC_SC25519_FOLD */
+#if defined(uECC_HAVE_C25519_L_C)
+#define ed25519_L_c c25519_L_c
+#else
 static const uECC_word_t ed25519_L_c[uECC_X25519_WORDS / 2] uECC_COMB_PROGMEM = {
     0xD3EDu, 0x5CF5u, 0x631Au, 0x5812u, 0x9CD6u, 0xA2F7u, 0xF9DEu, 0x14DEu
 };
+#endif
 
 #if uECC_ED25519_NEED_B_ODD
 /* Odd multiples {1, 3, ..., 2^(wB-1)-1} * B in affine Niels form (y+x, y-x, 2*d*x*y). */
@@ -348,15 +360,21 @@ static const uECC_word_t ed25519_sqrt_m1[uECC_X25519_WORDS] uECC_COMB_PROGMEM = 
 static const uECC_word_t ed25519_L[uECC_X25519_WORDS] uECC_COMB_PROGMEM = {
     0x5CF5D3EDul, 0x5812631Aul, 0xA2F79CD6ul, 0x14DEF9DEul, 0x00000000ul, 0x00000000ul, 0x00000000ul, 0x10000000ul
 };
+#if !uECC_SC25519_FOLD
 static const uECC_word_t ed25519_L_mu[uECC_X25519_WORDS] uECC_COMB_PROGMEM = {
     0x30A2C131ul, 0x7ED9CE5Aul, 0xD086329Aul, 0xB2106215ul, 0xFFFFFFFEul, 0xFFFFFFFFul, 0xFFFFFFFFul, 0xFFFFFFFFul
 };
 static const uECC_word_t ed25519_L_R1[uECC_X25519_WORDS] uECC_COMB_PROGMEM = {
     0x8D98951Dul, 0xD6EC3174ul, 0x737DCF70ul, 0xC6EF5BF4ul, 0xFFFFFFFEul, 0xFFFFFFFFul, 0xFFFFFFFFul, 0x0FFFFFFFul
 };
+#endif /* !uECC_SC25519_FOLD */
+#if defined(uECC_HAVE_C25519_L_C)
+#define ed25519_L_c c25519_L_c
+#else
 static const uECC_word_t ed25519_L_c[uECC_X25519_WORDS / 2] uECC_COMB_PROGMEM = {
     0x5CF5D3EDul, 0x5812631Aul, 0xA2F79CD6ul, 0x14DEF9DEul
 };
+#endif
 
 #if uECC_ED25519_NEED_B_ODD
 /* Odd multiples {1, 3, ..., 2^(wB-1)-1} * B in affine Niels form (y+x, y-x, 2*d*x*y). */
@@ -513,15 +531,21 @@ static const uECC_word_t ed25519_sqrt_m1[uECC_X25519_WORDS] uECC_COMB_PROGMEM = 
 static const uECC_word_t ed25519_L[uECC_X25519_WORDS] uECC_COMB_PROGMEM = {
     0x5812631A5CF5D3EDull, 0x14DEF9DEA2F79CD6ull, 0x0000000000000000ull, 0x1000000000000000ull
 };
+#if !uECC_SC25519_FOLD
 static const uECC_word_t ed25519_L_mu[uECC_X25519_WORDS] uECC_COMB_PROGMEM = {
     0x7ED9CE5A30A2C131ull, 0xB2106215D086329Aull, 0xFFFFFFFFFFFFFFFEull, 0xFFFFFFFFFFFFFFFFull
 };
 static const uECC_word_t ed25519_L_R1[uECC_X25519_WORDS] uECC_COMB_PROGMEM = {
     0xD6EC31748D98951Dull, 0xC6EF5BF4737DCF70ull, 0xFFFFFFFFFFFFFFFEull, 0x0FFFFFFFFFFFFFFFull
 };
+#endif /* !uECC_SC25519_FOLD */
+#if defined(uECC_HAVE_C25519_L_C)
+#define ed25519_L_c c25519_L_c
+#else
 static const uECC_word_t ed25519_L_c[uECC_X25519_WORDS / 2] uECC_COMB_PROGMEM = {
     0x5812631A5CF5D3EDull, 0x14DEF9DEA2F79CD6ull
 };
+#endif
 
 #if uECC_ED25519_NEED_B_ODD
 /* Odd multiples {1, 3, ..., 2^(wB-1)-1} * B in affine Niels form (y+x, y-x, 2*d*x*y). */

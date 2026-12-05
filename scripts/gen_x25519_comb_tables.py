@@ -128,6 +128,7 @@ def main():
     out.append("#endif")
     out.append("#endif /* BYTES_TO_WORDS_8 */")
     out.append("")
+    out.append("#if uECC_NEED_X25519_COMB_NEG_B")
     out.append("/* Affine Niels representation of -B (used to adjust [k+1]B -> [k]B for even k). */")
     out.append("static const uECC_word_t x25519_comb_neg_B[3 * uECC_X25519_WORDS] uECC_COMB_PROGMEM = {")
     for k, v in enumerate(neg_B):
@@ -136,6 +137,7 @@ def main():
             s = s.rstrip(",")
         out.append(s)
     out.append("};")
+    out.append("#endif /* uECC_NEED_X25519_COMB_NEG_B */")
     out.append("")
 
     configs = [

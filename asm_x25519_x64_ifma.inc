@@ -552,20 +552,26 @@ static void x64_ed25519_scalarmult_base_comb_ifma(uint64_t X_out[4],
                                                   uint64_t Y_out[4],
                                                   uint64_t Z_out[4],
                                                   const uint64_t Z_init[4],
+#if uECC_C25519_COMB_ODD
+                                                  const uint8_t m[33],
+                                                  const uint64_t *comb_table) {
+#else
                                                   const uint8_t scalar[32],
                                                   const uint64_t *comb_table,
                                                   const uint64_t *neg_B) {
     uint8_t m[33];
+    unsigned u;
+#if uECC_SUPPORTS_ed25519
+    uint64_t is_even = (uint64_t)((scalar[0] & 1u) ^ 1u);
+#endif
+#endif
     uint64_t z_51[5];
     x64_u64x4 P[5], C[5];
     uint64_t niels[12];
     int j, t, i;
-    unsigned u;
     const int b = uECC_X25519_COMB_D / uECC_X25519_COMB_TABLES;
-#if uECC_SUPPORTS_ed25519
-    uint64_t is_even = (uint64_t)((scalar[0] & 1u) ^ 1u);
-#endif
 
+#if !uECC_C25519_COMB_ODD
     for (u = 0; u < 31u; ++u) {
         m[u] = (uint8_t)((scalar[u] >> 1) | (scalar[u + 1u] << 7));
     }
@@ -575,6 +581,7 @@ static void x64_ed25519_scalarmult_base_comb_ifma(uint64_t X_out[4],
     m[31] |= 0x80u;
 #else
     m[32] |= 0x08u;
+#endif
 #endif
 
     /* Identity (0 : Z : Z : 0) in 5x51 IFMA lanes. */
@@ -662,6 +669,7 @@ static void x64_ed25519_scalarmult_base_comb_ifma(uint64_t X_out[4],
         }
     }
 
+#if !uECC_C25519_COMB_ODD
     /* Final even-scalar adjustment: add (-B if is_even else identity). */
 #if uECC_SUPPORTS_ed25519
     {
@@ -681,6 +689,7 @@ static void x64_ed25519_scalarmult_base_comb_ifma(uint64_t X_out[4],
 #endif
     x64_ifma_load_niels(C, niels);
     x64_ifma_ed_add(P, C);
+#endif /* !uECC_C25519_COMB_ODD */
 
     {
         uint64_t x51[5], y51[5], z51[5];
@@ -693,7 +702,9 @@ static void x64_ed25519_scalarmult_base_comb_ifma(uint64_t X_out[4],
         x64_ifma_51_to_fe(Y_out, y51);
         x64_ifma_51_to_fe(Z_out, z51);
     }
+#if !uECC_C25519_COMB_ODD
     X64_WIPE(m);
+#endif
 }
 #endif /* uECC_X25519_COMB */
 

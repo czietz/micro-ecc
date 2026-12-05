@@ -2613,6 +2613,155 @@ static void ed25519_scalarmult_base_comb(uECC_word_t *X,
 /* Constant-time fixed-base Ed25519 scalar multiplication: (X:Y:Z) = [scalar]B
    for any 255-bit scalar 0 <= scalar < 2^255 when uECC_SUPPORTS_ed25519 is enabled,
    or any even 255-bit scalar (clamped X25519 scalars) otherwise. */
+#if uECC_C25519_COMB_ODD
+/* Low 128 bits c = L - 2^252 of Ed25519 group order L (shared with ed25519_L_c when
+   Ed25519 is enabled so zero extra ROM is added). */
+#define uECC_HAVE_C25519_L_C 1
+static const uECC_word_t c25519_L_c[uECC_X25519_WORDS / 2] uECC_COMB_PROGMEM = {
+    BYTES_TO_WORDS_8(ED, D3, F5, 5C, 1A, 63, 12, 58),
+    BYTES_TO_WORDS_8(D6, 9C, F7, A2, DE, F9, DE, 14)
+};
+
+static uint8_t c25519_read_Lc_byte(unsigned idx) {
+    uECC_word_t w = uECC_COMB_READ_WORD(c25519_L_c + (idx / uECC_WORD_SIZE));
+    return (uint8_t)(w >> ((idx % uECC_WORD_SIZE) * 8u));
+}
+
+/* Constant-time signed-binary comb encoding for any 255-bit scalar 0 <= s < 2^255:
+   converts even scalars to odd k_odd = s + L (for Ed25519: s + is_even * L; for
+   X25519-only: s + L since clamped scalars are always even), satisfying 1 <= k_odd < 2^256
+   and [k_odd]B == [s]B (including s = 0 -> k_odd = L -> identity point O), then forms
+   m = (k_odd >> 1) | 2^(wd - 1) in one streaming pass with zero stack buffer. */
+static void c25519_comb_encode_odd(uint8_t m[33], const uint8_t scalar[32]) {
+#if uECC_SUPPORTS_ed25519
+    uECC_word_t mask = (uECC_word_t)0 - (uECC_word_t)((scalar[0] & 1u) ^ 1u);
+    uint8_t mask8;
+    uECC_BARRIER_G(mask);
+    mask8 = (uint8_t)mask;
+#else
+    const uint8_t mask8 = 0xFFu;
+#endif
+    unsigned u;
+    unsigned sum = (unsigned)scalar[0] + (unsigned)(c25519_read_Lc_byte(0u) & mask8);
+    unsigned carry = sum >> 8;
+    uint8_t prev = (uint8_t)sum;
+    for (u = 1u; u < 32u; ++u) {
+        uint8_t lb = (u < 16u) ? (uint8_t)(c25519_read_Lc_byte(u) & mask8)
+                               : ((u == 31u) ? (uint8_t)(0x10u & mask8) : 0u);
+        uint8_t sb = (u == 31u) ? (uint8_t)(scalar[31] & 0x7Fu) : scalar[u];
+        uint8_t cur;
+        sum = (unsigned)sb + (unsigned)lb + carry;
+        carry = sum >> 8;
+        cur = (uint8_t)sum;
+        m[u - 1u] = (uint8_t)((prev >> 1) | (uint8_t)(cur << 7));
+        prev = cur;
+    }
+    m[31] = (uint8_t)(prev >> 1);
+    m[32] = 0u;
+#if (uECC_X25519_COMB_TEETH == 4)
+    m[31] |= 0x80u; /* bit 255 = 1 */
+#else /* uECC_X25519_COMB_TEETH == 5, d = 52 -> wd - 1 = 259 */
+    m[32] |= 0x08u; /* bit 259 = 1 */
+#endif
+}
+
+#if (uECC_PLATFORM == uECC_x86_64) && !asm_x25519_rv64_51
+/* Keep the one-time comb init from inlining 3 copies of x64 asm fe25519_mul (~2.4 KB). */
+uECC_CT_NOINLINE static void c25519_fe_mul_comb_init(uECC_word_t *r,
+                                                  const uECC_word_t *a,
+                                                  const uECC_word_t *b) {
+    fe25519_mul(r, a, b);
+}
+#else
+#define c25519_fe_mul_comb_init(r, a, b) fe25519_mul((r), (a), (b))
+#endif
+
+#if uECC_SUPPORTS_ed25519
+uECC_NOINLINE
+#endif
+static void ed25519_scalarmult_base_comb(uECC_word_t *X,
+                                         uECC_word_t *Y,
+                                         uECC_word_t *Z,
+                                         const uint8_t scalar[32],
+                                         int need_X) {
+#if asm_x25519_rv64_51
+    uint8_t m[33];
+    c25519_comb_encode_odd(m, scalar);
+    (void)fe25519_random_z(Z);
+    rv64_ed25519_scalarmult_base_comb_51(X, Y, Z, Z, m, x25519_comb_table, need_X);
+#else
+    uint8_t m[33];
+    uECC_word_t T[uECC_X25519_WORDS];
+    uECC_word_t niels[3 * uECC_X25519_WORDS];
+    uECC_word_t t0[uECC_X25519_WORDS], t1[uECC_X25519_WORDS], t2[uECC_X25519_WORDS];
+    int j, t, i;
+    const int b = uECC_X25519_COMB_D / uECC_X25519_COMB_TABLES;
+
+    c25519_comb_encode_odd(m, scalar);
+
+#if asm_x25519_x64_ifma
+    if (uECC_X64_HAS_IFMA()) {
+        (void)fe25519_random_z(Z);
+        x64_ed25519_scalarmult_base_comb_ifma(X, Y, Z, Z, m, x25519_comb_table);
+        X64_WIPE(m);
+        return;
+    }
+#endif
+#if asm_x25519_x64_avx2
+    if (uECC_X64_HAS_AVX2()) {
+        (void)fe25519_random_z(Z);
+        x64_ed25519_scalarmult_base_comb_avx2(X, Y, Z, Z, m, x25519_comb_table);
+        X64_WIPE(m);
+        return;
+    }
+#endif
+    /* Random projective Z blinding (when an RNG is set) applied directly at first-point init. */
+    (void)fe25519_random_z(Z);
+
+    for (j = b - 1; j >= 0; --j) {
+        if (j < b - 1) {
+            ed25519_ge_dbl(X, Y, Z, T, t0, t1, t2, 1);
+        }
+        for (t = 0; t < uECC_X25519_COMB_TABLES; ++t) {
+            int col = j + t * b;
+            int top_pos = col + (uECC_X25519_COMB_TEETH - 1) * uECC_X25519_COMB_D;
+            uint8_t neg = (uint8_t)(((m[top_pos >> 3] >> (top_pos & 7)) & 1u) ^ 1u);
+            uint8_t idx = 0;
+            const uECC_word_t *tbl = x25519_comb_table +
+                (unsigned)t * (unsigned)uECC_X25519_COMB_PTS * 3u * uECC_X25519_WORDS;
+
+            for (i = 0; i < uECC_X25519_COMB_TEETH - 1; ++i) {
+                int pos = col + i * uECC_X25519_COMB_D;
+                uint8_t bit = (uint8_t)((m[pos >> 3] >> (pos & 7)) & 1u);
+                idx |= (uint8_t)((bit ^ neg) << i);
+            }
+            fe25519_comb_select(niels, t0, tbl, idx, neg);
+            if ((j == b - 1) && (t == 0)) {
+                /* Initialize directly from first Niels point (y+x, y-x) with random-Z blinding:
+                   2y = yp + ym, 2x = yp - ym -> (4x*Z0 : 4y*Z0 : 4*Z0 : 4xy*Z0) in 3M
+                   (or (2x*Z0 : 2y*Z0 : 2*Z0) in 2M when TABLES == 1 and next op is dbl). */
+                fe25519_addsub(t0, t1, niels, niels + uECC_X25519_WORDS);
+                c25519_fe_mul_comb_init(X, t1, Z);
+                c25519_fe_mul_comb_init(Y, t0, Z);
+#if (uECC_X25519_COMB_TABLES > 1)
+                c25519_fe_mul_comb_init(T, X, t0);
+                fe25519_add(X, X, X);
+                fe25519_add(Y, Y, Y);
+                fe25519_add(Z, Z, Z);
+                fe25519_add(Z, Z, Z);
+#else
+                fe25519_add(Z, Z, Z);
+#endif
+            } else {
+                int need_T = (t != uECC_X25519_COMB_TABLES - 1);
+                int step_need_X = (j != 0) || (t != uECC_X25519_COMB_TABLES - 1) || need_X;
+                ed25519_ge_add_niels(X, Y, Z, T, niels, t0, t1, t2, need_T, step_need_X);
+            }
+        }
+    }
+#endif /* asm_x25519_rv64_51 */
+}
+#else /* !uECC_C25519_COMB_ODD */
 #if uECC_SUPPORTS_ed25519
 uECC_NOINLINE
 #endif
@@ -2715,6 +2864,7 @@ static void ed25519_scalarmult_base_comb(uECC_word_t *X,
     ed25519_ge_add_niels(X, Y, Z, T, niels, t0, t1, t2, 0, need_X);
 #endif /* asm_x25519_rv64_51 */
 }
+#endif /* uECC_C25519_COMB_ODD */
 #endif /* asm_ed25519_scalarmult_base_desktop */
 
 #if uECC_SUPPORTS_x25519
