@@ -2675,15 +2675,18 @@ static uint8_t c25519_read_Lc_byte(unsigned idx) {
 static void c25519_comb_encode_odd(uint8_t m[33], const uint8_t scalar[32]) {
 #if uECC_SUPPORTS_ed25519
     uECC_word_t mask = (uECC_word_t)0 - (uECC_word_t)((scalar[0] & 1u) ^ 1u);
+#else
+    uECC_word_t mask = (uECC_word_t)0xFFu;
+#endif
     uint8_t mask8;
+    unsigned u;
+    unsigned sum;
+    unsigned carry;
     uECC_BARRIER_G(mask);
     mask8 = (uint8_t)mask;
-#else
-    const uint8_t mask8 = 0xFFu;
-#endif
-    unsigned u;
-    unsigned sum = (unsigned)scalar[0] + (unsigned)(c25519_read_Lc_byte(0u) & mask8);
-    unsigned carry = sum >> 8;
+    sum = (unsigned)scalar[0] + (unsigned)(c25519_read_Lc_byte(0u) & mask8);
+    uECC_BARRIER_R(sum);
+    carry = sum >> 8;
     uint8_t prev = (uint8_t)sum;
     for (u = 1u; u < 32u; ++u) {
         uint8_t lb = (u < 16u) ? (uint8_t)(c25519_read_Lc_byte(u) & mask8)
