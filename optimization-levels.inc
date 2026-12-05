@@ -943,6 +943,21 @@
     #define uECC_COMB_PTS (1 << (uECC_COMB_TEETH - 1))
 #endif
 
+/* uECC_RCB_COMB_ENDGAME - If nonzero (with uECC_CONSTANT_TIME == 1 and uECC_FIXED_BASE_COMB > 0),
+   converts the fixed-base comb Jacobian accumulator to homogeneous projective coordinates before
+   the final outer iteration (i == 0) and executes all T endgame affine additions using
+   Renes-Costello-Batina complete projective mixed addition (madd-2015-rcb, ePrint 2015/1060
+   Algorithms 2/5/8), then finalizes directly from projective to affine with a single modular
+   inversion (X*Z^-1, Y*Z^-1). Eliminates the T extra doublings + CT selects in
+   ct_select_doubled_affine() at i == 0. Clean no-op when 0, at L0, when !uECC_CONSTANT_TIME,
+   when !uECC_FIXED_BASE_COMB, or when !uECC_HAS_WEIERSTRASS. Default 0 until L1-L6 Pareto sweep. */
+#ifndef uECC_RCB_COMB_ENDGAME
+    #define uECC_RCB_COMB_ENDGAME 0
+#endif
+#if (uECC_RCB_COMB_ENDGAME < 0) || (uECC_RCB_COMB_ENDGAME > 1)
+    #error "uECC_RCB_COMB_ENDGAME must be 0 or 1"
+#endif
+
 /* uECC_COMB_SELECT_FAST - Selects the constant-time comb table selection implementation
    (AVR with LPMX+MOVW and PIC18 always use their inline assembly scan for both 4 and 5 teeth):
    0 - portable C loop.
@@ -1817,6 +1832,13 @@
     (uECC_HAS_WEIERSTRASS && uECC_FIXED_BASE_COMB && !uECC_USE_UNIFIED_MONT && \
      (uECC_ARM64_DESKTOP_TABLES || \
       (uECC_X64_DESKTOP_TABLES && (uECC_MULT_WINDOW || uECC_CONSTANT_TIME))))
+
+/* Effective ALGO-9 predicate: active only when fixed-base comb is actually used in CT mode
+   (clean no-op when desktop w=7 tables already cover all enabled curves). */
+#define uECC_USE_RCB_COMB_ENDGAME \
+    (uECC_RCB_COMB_ENDGAME && uECC_CONSTANT_TIME && uECC_FIXED_BASE_COMB && \
+     uECC_HAS_WEIERSTRASS && \
+     !(uECC_WEIER_DESKTOP_ACTIVE && (!uECC_SUPPORTS_secp256r1 || uECC_USE_P256_MONT)))
 
 /* Effective verify comb-reuse predicates (0 whenever uECC_VERIFY_COMB_REUSE == 0 or
    when no fixed-base table is compiled in). */
