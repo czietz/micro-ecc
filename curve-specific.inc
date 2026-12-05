@@ -744,6 +744,9 @@ uECC_MAYBE_UNUSED uECC_INLINE const uECC_word_t *vli_field_load_G(uECC_word_t *b
 #endif
 
 uECC_MONT_NOINLINE
+#if uECC_USE_COZ_DBLU
+uECC_MAYBE_UNUSED
+#endif
 static void vli_field_set_one(uECC_word_t *z, uECC_Curve curve) {
     (void)curve;
 #if uECC_USE_UNIFIED_MONT
@@ -858,8 +861,8 @@ uECC_MAYBE_UNUSED static void vli_field_inv_pub(uECC_word_t *z, uECC_Curve curve
 #undef uECC_MONT_NOINLINE
 
 #define uECC_NEED_JACOBIAN_DBL \
-    (!uECC_HAMBURG_COZ || uECC_MULT_WINDOW || uECC_FIXED_BASE_COMB || \
-     uECC_HAS_ECDSA || uECC_ENABLE_VLI_API)
+    ((!uECC_HAMBURG_COZ && !uECC_USE_COZ_DBLU) || uECC_MULT_WINDOW || \
+     uECC_FIXED_BASE_COMB || uECC_HAS_ECDSA || uECC_ENABLE_VLI_API)
 
 #if uECC_NEED_JACOBIAN_DBL && (((!uECC_DBL_3M5S) && uECC_SUPPORTS_A_MINUS_3) || \
     uECC_SUPPORTS_secp256k1)

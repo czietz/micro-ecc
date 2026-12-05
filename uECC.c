@@ -3023,7 +3023,7 @@ static uECC_Curve load_curve(uECC_Curve curve) {
 From http://eprint.iacr.org/2011/338.pdf
 */
 
-#if uECC_NEED_JACOBIAN_DBL
+#if uECC_NEED_JACOBIAN_DBL || (uECC_USE_COZ_DBLU && !uECC_HAMBURG_COZ)
 /* Modify (x1, y1) => (x1 * z^2, y1 * z^3) */
 #if uECC_POINT_VM
 uECC_NOINLINE
@@ -3052,7 +3052,216 @@ static void apply_z(uECC_word_t * X1,
     vli_field_mult(Y1, Y1, t1, curve); /* y1 * z^3 */
 #endif
 }
-#endif /* uECC_NEED_JACOBIAN_DBL */
+#endif /* uECC_NEED_JACOBIAN_DBL || (uECC_USE_COZ_DBLU && !uECC_HAMBURG_COZ) */
+
+#if uECC_USE_COZ_DBLU && (!uECC_HAMBURG_COZ || uECC_MULT_WINDOW || \
+    (uECC_SUPPORTS_ECDSA && ((uECC_VERIFY_METHOD == 2) || (uECC_VERIFY_METHOD == 3))))
+#define uECC_DBLU_NEED_INITIAL_Z \
+    ((!uECC_MULT_WINDOW && !uECC_HAMBURG_COZ) || (uECC_MULT_WINDOW && !uECC_PUB_INV_DISTINCT))
+
+/* On 32/64-bit targets where vli_field_mult/square and modAdd/modSub may be inlined asm
+   (e.g. ARM UMAAL, AArch64, x86-64), keep cold once-per-op DBLU calls out-of-line so the
+   compiler never duplicates 13+ inline field-kernel copies inside XYcZ_dblu(). */
+#if !uECC_POINT_VM && (uECC_WORD_SIZE >= 4)
+uECC_NOINLINE uECC_MAYBE_UNUSED
+static void dblu_mul_cold(uECC_word_t *r,
+                          const uECC_word_t *a,
+                          const uECC_word_t *b,
+                          uECC_Curve curve) {
+    vli_field_mult(r, a, b, curve);
+}
+#if uECC_SQUARE_FUNC
+uECC_NOINLINE uECC_MAYBE_UNUSED
+static void dblu_sqr_cold(uECC_word_t *r,
+                          const uECC_word_t *a,
+                          uECC_Curve curve) {
+    vli_field_square(r, a, curve);
+}
+#else
+#define dblu_sqr_cold(r, a, c) dblu_mul_cold((r), (a), (a), (c))
+#endif
+uECC_NOINLINE uECC_MAYBE_UNUSED
+static void dblu_add_cold(uECC_word_t *r,
+                          const uECC_word_t *a,
+                          const uECC_word_t *b,
+                          const uECC_word_t *p,
+                          wordcount_t nw) {
+    uECC_vli_modAdd(r, a, b, p, nw);
+}
+uECC_NOINLINE uECC_MAYBE_UNUSED
+static void dblu_sub_cold(uECC_word_t *r,
+                          const uECC_word_t *a,
+                          const uECC_word_t *b,
+                          const uECC_word_t *p,
+                          wordcount_t nw) {
+    uECC_vli_modSub(r, a, b, p, nw);
+}
+#else
+#define dblu_mul_cold vli_field_mult
+#define dblu_sqr_cold vli_field_square
+#define dblu_add_cold uECC_vli_modAdd
+#define dblu_sub_cold uECC_vli_modSub
+#endif
+
+/* Rivain ePrint 2011/338 Co-Z affine initial doubling (DBLU):
+   Input:  (X1, Y1) = affine P = (x, y) in active field domain (Z = 1).
+   Output: (X1, Y1) = 2P and (X2, Y2) = P' sharing Z' = 2*y (or 2*y*initial_Z when
+           initial_Z != NULL). If Z_out != NULL, writes Z' to Z_out.
+   Cost (Z = 1): 1M + 5S when uECC_SQUARE_FUNC == 1, 2M + 4S when uECC_SQUARE_FUNC == 0
+   (with 2 stack temporaries and 0 .rodata). If initial_Z != NULL, applies shared z^2, z^3
+   projective blinding to both 2P and P' (plus Z_out *= initial_Z) in 5M + 1S (+1M if Z_out).
+   X1, Y1, X2, Y2, Z_out (if non-NULL), and initial_Z (if non-NULL) must not alias. */
+uECC_NOINLINE uECC_MAYBE_UNUSED
+static void XYcZ_dblu(uECC_word_t *X1,
+                      uECC_word_t *Y1,
+                      uECC_word_t *X2,
+                      uECC_word_t *Y2,
+                      uECC_word_t *Z_out,
+                      const uECC_word_t *initial_Z,
+                      uECC_Curve curve) {
+    uECC_word_t t1[uECC_MAX_WORDS];
+    uECC_word_t t2[uECC_MAX_WORDS];
+    wordcount_t num_words = uECC_CURVE_NUM_WORDS(curve);
+    const uECC_word_t *p = curve->p;
+#if uECC_POINT_VM
+    uECC_word_t *regs[6] = {X1, Y1, X2, Y2, t1, t2};
+#endif
+
+    if (Z_out) {
+        dblu_add_cold(Z_out, Y1, Y1, p, num_words); /* Z' = 2*y */
+    }
+
+#if uECC_POINT_VM
+    {
+        /* regs: 0=X1, 1=Y1, 2=X2, 3=Y2, 4=t1, 5=t2 */
+        static const uint8_t prog_p1[] uECC_COMB_PROGMEM = {
+            uECC_VM_SQR(4, 0),    /* t1 = x^2 */
+            uECC_VM_SQR(5, 1),    /* t2 = y^2 */
+            uECC_VM_ADD(5, 5, 5), /* t2 = 2*y^2 */
+#if uECC_SQUARE_FUNC
+            uECC_VM_ADD(2, 0, 5), /* X2 = x + 2*y^2 */
+            uECC_VM_SQR(2, 2),    /* X2 = (x + 2*y^2)^2 */
+            uECC_VM_SUB(2, 2, 4), /* X2 = 4*x*y^2 + 4*y^4 */
+            uECC_VM_SQR(3, 5),    /* Y2 = 4*y^4 */
+            uECC_VM_SUB(2, 2, 3), /* X2 = B = 4*x*y^2 */
+            uECC_VM_ADD(3, 3, 3), /* Y2 = C = 8*y^4 */
+#else
+            uECC_VM_SQR(3, 5),    /* Y2 = 4*y^4 */
+            uECC_VM_ADD(3, 3, 3), /* Y2 = C = 8*y^4 */
+            uECC_VM_ADD(5, 5, 5), /* t2 = 4*y^2 */
+            uECC_VM_MUL(2, 0, 5), /* X2 = B = 4*x*y^2 */
+#endif
+            uECC_VM_END
+        };
+        uECC_point_vm_exec(prog_p1, regs, curve);
+    }
+#else /* !uECC_POINT_VM */
+    dblu_sqr_cold(t1, X1, curve);                  /* t1 = x^2 */
+    dblu_sqr_cold(t2, Y1, curve);                  /* t2 = y^2 */
+    dblu_add_cold(t2, t2, t2, p, num_words);       /* t2 = 2*y^2 */
+#if uECC_SQUARE_FUNC
+    /* 1M + 5S: B = (x + 2*y^2)^2 - x^2 - (2*y^2)^2 = 4*x*y^2, C = 2*(2*y^2)^2 = 8*y^4 */
+    dblu_add_cold(X2, X1, t2, p, num_words);       /* X2 = x + 2*y^2 */
+    dblu_sqr_cold(X2, X2, curve);                  /* X2 = (x + 2*y^2)^2 */
+    dblu_sub_cold(X2, X2, t1, p, num_words);       /* X2 = 4*x*y^2 + 4*y^4 */
+    dblu_sqr_cold(Y2, t2, curve);                  /* Y2 = 4*y^4 */
+    dblu_sub_cold(X2, X2, Y2, p, num_words);       /* X2 = B = 4*x*y^2 */
+    dblu_add_cold(Y2, Y2, Y2, p, num_words);       /* Y2 = C = 8*y^4 */
+#else
+    /* 2M + 4S: avoids 2 extra modAdds when S == M */
+    dblu_sqr_cold(Y2, t2, curve);                  /* Y2 = 4*y^4 */
+    dblu_add_cold(Y2, Y2, Y2, p, num_words);       /* Y2 = C = 8*y^4 */
+    dblu_add_cold(t2, t2, t2, p, num_words);       /* t2 = 4*y^2 */
+    dblu_mul_cold(X2, X1, t2, curve);              /* X2 = B = 4*x*y^2 */
+#endif
+#endif /* uECC_POINT_VM */
+
+    /* Y1 = M = 3*x^2 + a in active field domain (t1 holds x^2). */
+#if uECC_SUPPORTS_A_MINUS_3
+    if (!uECC_IS_SECP256K1(curve)
+#if uECC_SUPPORTS_GENERIC_A
+        && !uECC_IS_BRAINPOOL(curve)
+#endif
+    ) {
+        vli_field_set_one(t2, curve);
+        dblu_sub_cold(t1, t1, t2, p, num_words);   /* t1 = x^2 - 1 */
+    }
+#endif
+    dblu_add_cold(Y1, t1, t1, p, num_words);       /* Y1 = 2*t1 */
+    dblu_add_cold(Y1, Y1, t1, p, num_words);       /* Y1 = 3*t1 */
+#if uECC_SUPPORTS_GENERIC_A
+    if (uECC_IS_BRAINPOOL(curve)) {
+#if (uECC_PLATFORM == uECC_avr) || (uECC_PLATFORM == uECC_pic18)
+        mont_load_const(t2, curve->a_coeff, num_words);
+        dblu_add_cold(Y1, Y1, t2, p, num_words);
+#else
+        dblu_add_cold(Y1, Y1, curve->a_coeff, p, num_words);
+#endif
+    }
+#endif
+
+#if uECC_POINT_VM
+    {
+        static const uint8_t prog_p2[] uECC_COMB_PROGMEM = {
+            uECC_VM_SQR(0, 1),    /* X1 = M^2 */
+            uECC_VM_SUB(0, 0, 2), /* X1 = M^2 - B */
+            uECC_VM_SUB(0, 0, 2), /* X1 = M^2 - 2*B */
+            uECC_VM_SUB(4, 2, 0), /* t1 = B - X1 */
+            uECC_VM_MUL(1, 1, 4), /* Y1 = M*(B - X1) */
+            uECC_VM_SUB(1, 1, 3), /* Y1 = M*(B - X1) - C */
+            uECC_VM_END
+        };
+        uECC_point_vm_exec(prog_p2, regs, curve);
+    }
+#else
+    dblu_sqr_cold(X1, Y1, curve);                  /* X1 = M^2 */
+    dblu_sub_cold(X1, X1, X2, p, num_words);
+    dblu_sub_cold(X1, X1, X2, p, num_words);       /* X1 = M^2 - 2*B */
+    dblu_sub_cold(t1, X2, X1, p, num_words);       /* t1 = B - X1 */
+    dblu_mul_cold(Y1, Y1, t1, curve);              /* Y1 = M*(B - X1) */
+    dblu_sub_cold(Y1, Y1, Y2, p, num_words);       /* Y1 = M*(B - X1) - C */
+#endif
+
+#if uECC_DBLU_NEED_INITIAL_Z
+    if (initial_Z) {
+#if uECC_POINT_VM
+        static const uint8_t prog_blind[] uECC_COMB_PROGMEM = {
+            uECC_VM_SQR(4, 5),    /* t1 = z^2 */
+            uECC_VM_MUL(0, 0, 4), /* X1 *= z^2 */
+            uECC_VM_MUL(2, 2, 4), /* X2 *= z^2 */
+            uECC_VM_MUL(4, 4, 5), /* t1 = z^3 */
+            uECC_VM_MUL(1, 1, 4), /* Y1 *= z^3 */
+            uECC_VM_MUL(3, 3, 4), /* Y2 *= z^3 */
+            uECC_VM_END
+        };
+        regs[5] = (uECC_word_t *)initial_Z;
+        uECC_point_vm_exec(prog_blind, regs, curve);
+#else
+        dblu_sqr_cold(t1, initial_Z, curve);       /* t1 = z^2 */
+        dblu_mul_cold(X1, X1, t1, curve);          /* X1 *= z^2 */
+        dblu_mul_cold(X2, X2, t1, curve);          /* X2 *= z^2 */
+        dblu_mul_cold(t1, t1, initial_Z, curve);   /* t1 = z^3 */
+        dblu_mul_cold(Y1, Y1, t1, curve);          /* Y1 *= z^3 */
+        dblu_mul_cold(Y2, Y2, t1, curve);          /* Y2 *= z^3 */
+#endif
+        if (Z_out) {
+            dblu_mul_cold(Z_out, Z_out, initial_Z, curve); /* Z' = 2*y*z */
+        }
+    }
+#else
+    (void)initial_Z;
+#endif /* uECC_DBLU_NEED_INITIAL_Z */
+}
+#undef uECC_DBLU_NEED_INITIAL_Z
+#if uECC_POINT_VM || (uECC_WORD_SIZE < 4)
+#undef dblu_mul_cold
+#undef dblu_sqr_cold
+#undef dblu_add_cold
+#undef dblu_sub_cold
+#elif !uECC_SQUARE_FUNC
+#undef dblu_sqr_cold
+#endif
+#endif /* uECC_USE_COZ_DBLU && ... */
 
 #if !uECC_MULT_WINDOW && !uECC_HAMBURG_COZ
 /* P = (x1, y1) => 2P, (x2, y2) => P' */
@@ -3062,6 +3271,9 @@ static void XYcZ_initial_double(uECC_word_t * X1,
                                 uECC_word_t * Y2,
                                 const uECC_word_t * const initial_Z,
                                 uECC_Curve curve) {
+#if uECC_USE_COZ_DBLU
+    XYcZ_dblu(X1, Y1, X2, Y2, 0, initial_Z, curve);
+#else
     uECC_word_t z[uECC_MAX_WORDS];
     wordcount_t num_words = uECC_CURVE_NUM_WORDS(curve);
     if (initial_Z) {
@@ -3076,6 +3288,7 @@ static void XYcZ_initial_double(uECC_word_t * X1,
     apply_z(X1, Y1, z, curve);
     curve_double_jacobian(X1, Y1, z, curve);
     apply_z(X2, Y2, z, curve);
+#endif
 }
 #endif /* !uECC_MULT_WINDOW && !uECC_HAMBURG_COZ */
 
@@ -4387,6 +4600,9 @@ static void precomp_windowed_coz(uECC_word_t *tab_x,
 
     uECC_vli_set(x2, point, nw);
     uECC_vli_set(y2, point + nw, nw);
+#if uECC_USE_COZ_DBLU
+    XYcZ_dblu(x2, y2, px, py, z_out, initial_Z, curve);
+#else
     if (initial_Z) {
         uECC_vli_set(z_out, initial_Z, nw);
         apply_z(x2, y2, z_out, curve);
@@ -4399,6 +4615,7 @@ static void precomp_windowed_coz(uECC_word_t *tab_x,
     uECC_vli_set(px, point, nw);
     uECC_vli_set(py, point + nw, nw);
     apply_z(px, py, z_out, curve);
+#endif
 
     for (i = 0; i < uECC_MW_NUM_PTS; ++i) {
         unsigned off = (unsigned)i * (unsigned)nw;
@@ -8622,9 +8839,12 @@ static void precomp_odd3_coz(uECC_word_t *tab,
     wordcount_t nw = uECC_CURVE_NUM_WORDS(curve);
     int i;
 
-    /* (x2, y2, z_out) = 2P */
+    /* (x2, y2, z_out) = 2P and (px, py, z_out) = P' (Co-Z) */
     uECC_vli_set(x2, P, nw);
     uECC_vli_set(y2, P + nw, nw);
+#if uECC_USE_COZ_DBLU
+    XYcZ_dblu(x2, y2, px, py, z_out, 0, curve);
+#else
     vli_field_set_one(z_out, curve);
     curve_double_jacobian(x2, y2, z_out, curve);
 
@@ -8632,6 +8852,7 @@ static void precomp_odd3_coz(uECC_word_t *tab,
     uECC_vli_set(px, P, nw);
     uECC_vli_set(py, P + nw, nw);
     apply_z(px, py, z_out, curve);
+#endif
 
     for (i = 0; i < 3; ++i) {
         uECC_word_t *dst = tab + (unsigned)(2 * i) * (unsigned)nw;
@@ -9092,11 +9313,15 @@ static void precomp_wmof_q_chain(uECC_word_t *tab,
     /* (x2, y2, z) = 2Q and tab[0] = (Q, z) (Co-Z). */
     uECC_vli_set(x2, Q, nw);
     uECC_vli_set(y2, Q + nw, nw);
+#if uECC_USE_COZ_DBLU
+    XYcZ_dblu(x2, y2, tab, tab + nw, z, 0, curve);
+#else
     vli_field_set_one(z, curve);
     curve_double_jacobian(x2, y2, z, curve);
     uECC_vli_set(tab, Q, nw);
     uECC_vli_set(tab + nw, Q + nw, nw);
     apply_z(tab, tab + nw, z, curve);
+#endif
 
     for (i = 0; i < uECC_VERIFY_Q_EXTRA; ++i) {
         uECC_word_t *dst = tab + (unsigned)i * 2u * (unsigned)nw;

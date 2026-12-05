@@ -25,6 +25,11 @@
 #define X64_P384_OP_COZ_STEP        4ull
 #define X64_P384_OP_FROM_MONT       5ull
 #define X64_P384_OP_TO_MONT_Q       6ull
+#define uECC_X64_P384_USE_DBLU \
+    (uECC_USE_COZ_DBLU && (uECC_MULT_WINDOW || (uECC_HAS_ECDSA && (uECC_VERIFY_METHOD == 3))))
+#if uECC_X64_P384_USE_DBLU
+#define X64_P384_OP_DBLU            7ull
+#endif
 
 typedef struct {
     uint64_t X[6];     /*   0 */
@@ -743,6 +748,43 @@ static void x64_p384_mont_sqr_base(uint64_t *r, const uint64_t *a) {
    Fused Single-Dispatch P-384 Montgomery Point Engine (ADX & Baseline)
    ============================================================================ */
 
+#if uECC_X64_P384_USE_DBLU
+#define X64_P384_DBLU_CASE(MUL_FN, SQR_FN) \
+    if (op == X64_P384_OP_DBLU) { \
+        x64_p384_mod_add(ws->Z, ws->Y, ws->Y);       /* Z  = 2*y */ \
+        SQR_FN(ws->T1, ws->X);                       /* T1 = x^2 */ \
+        SQR_FN(ws->T2, ws->Y);                       /* T2 = y^2 */ \
+        x64_p384_mod_add(ws->T2, ws->T2, ws->T2);    /* T2 = 2*y^2 */ \
+        x64_p384_mod_add(ws->Qx, ws->X, ws->T2);     /* Qx = x + 2*y^2 */ \
+        SQR_FN(ws->Qx, ws->Qx);                      /* Qx = (x + 2*y^2)^2 */ \
+        x64_p384_mod_sub(ws->Qx, ws->Qx, ws->T1);    /* Qx = 4*x*y^2 + 4*y^4 */ \
+        SQR_FN(ws->Qy, ws->T2);                      /* Qy = 4*y^4 */ \
+        x64_p384_mod_sub(ws->Qx, ws->Qx, ws->Qy);    /* Qx = B = 4*x*y^2 */ \
+        x64_p384_mod_add(ws->Qy, ws->Qy, ws->Qy);    /* Qy = C = 8*y^4 */ \
+        x64_p384_mod_sub(ws->T1, ws->T1, ws->T0);    /* T1 = x^2 - 1 (T0 = R) */ \
+        x64_p384_mod_add(ws->T2, ws->T1, ws->T1);    /* T2 = 2*(x^2 - 1) */ \
+        x64_p384_mod_add(ws->T1, ws->T2, ws->T1);    /* T1 = M = 3*(x^2 - 1) */ \
+        SQR_FN(ws->X, ws->T1);                       /* X  = M^2 */ \
+        x64_p384_mod_sub(ws->X, ws->X, ws->Qx); \
+        x64_p384_mod_sub(ws->X, ws->X, ws->Qx);      /* X  = M^2 - 2*B */ \
+        x64_p384_mod_sub(ws->T2, ws->Qx, ws->X);     /* T2 = B - X */ \
+        MUL_FN(ws->Y, ws->T1, ws->T2);               /* Y  = M*(B - X) */ \
+        x64_p384_mod_sub(ws->Y, ws->Y, ws->Qy);      /* Y  = M*(B - X) - C */ \
+        if (nd != 0ull) { \
+            SQR_FN(ws->T0, ws->T4);                  /* T0 = z^2 */ \
+            MUL_FN(ws->T1, ws->T0, ws->T4);          /* T1 = z^3 */ \
+            MUL_FN(ws->X, ws->X, ws->T0); \
+            MUL_FN(ws->Qx, ws->Qx, ws->T0); \
+            MUL_FN(ws->Y, ws->Y, ws->T1); \
+            MUL_FN(ws->Qy, ws->Qy, ws->T1); \
+            MUL_FN(ws->Z, ws->Z, ws->T4); \
+        } \
+        return; \
+    }
+#else
+#define X64_P384_DBLU_CASE(MUL_FN, SQR_FN)
+#endif
+
 #define X64_P384_ENGINE_BODY(HMUL, HSQR, MUL_FN, SQR_FN) do { \
     uint64_t op = ws->op; \
     uint64_t nd = ws->n_dbl; \
@@ -838,6 +880,7 @@ static void x64_p384_mont_sqr_base(uint64_t *r, const uint64_t *a) {
         x64_p384_to_mont(ws->Qy, ws->Qy); \
         return; \
     } \
+    X64_P384_DBLU_CASE(MUL_FN, SQR_FN) \
 } while (0)
 
 #if uECC_X64_CAN_ADX
@@ -919,9 +962,28 @@ static void x64_p384_precomp_coz(uint64_t *out_pts,
                                  unsigned num_pts,
                                  x64_p384_engine_fn_t engine) {
     x64_p384_ws ws __attribute__((aligned(32)));
+#if !uECC_X64_P384_USE_DBLU
     uint64_t x2[6], y2[6];
+#endif
     unsigned i, k;
 
+#if uECC_X64_P384_USE_DBLU
+    for (k = 0; k < 6u; ++k) {
+        ws.X[k] = base_pt_mont[k];
+        ws.Y[k] = base_pt_mont[6u + k];
+        ws.T0[k] = x64_p384_mont_one[k];
+    }
+    if (initial_Z_mont) {
+        for (k = 0; k < 6u; ++k) {
+            ws.T4[k] = initial_Z_mont[k];
+        }
+        ws.n_dbl = 1ull;
+    } else {
+        ws.n_dbl = 0ull;
+    }
+    ws.op = X64_P384_OP_DBLU;
+    engine(&ws); /* (ws.X, ws.Y)=2*P, (ws.Qx, ws.Qy)=1*P, ws.Z=Z' */
+#else
     for (k = 0; k < 6u; ++k) {
         ws.X[k] = base_pt_mont[k];
         ws.Y[k] = base_pt_mont[6u + k];
@@ -958,6 +1020,7 @@ static void x64_p384_precomp_coz(uint64_t *out_pts,
         ws.X[k] = x2[k];
         ws.Y[k] = y2[k];
     }
+#endif
 
     for (i = 0; i < num_pts; ++i) {
         uint64_t *dst = out_pts + (size_t)i * 12u;

@@ -1103,6 +1103,20 @@
     #error "uECC_HAMBURG_COZ must be 0 or 1"
 #endif
 
+/* uECC_COZ_DBLU - Enables Rivain ePrint 2011/338 Co-Z affine initial doubling (DBLU:
+   1M + 5S when uECC_SQUARE_FUNC == 1, 2M + 4S when uECC_SQUARE_FUNC == 0) with free P'
+   extraction across XYcZ_initial_double(), windowed ECDH table precomputation, wNAF4/wMOF
+   ECDSA Verify Q-table precomputation, and x86-64 P-256/P-384 ASM Co-Z precomputation.
+   Preserves full initial_Z projective randomization when RNG blinding is active.
+   Clean no-op when 0, at L0, or when !uECC_HAS_WEIERSTRASS.
+   Default: 0 (opt-in until Pareto sweep). */
+#ifndef uECC_COZ_DBLU
+    #define uECC_COZ_DBLU 0
+#endif
+#if (uECC_COZ_DBLU < 0) || (uECC_COZ_DBLU > 1)
+    #error "uECC_COZ_DBLU must be 0 or 1"
+#endif
+
 /* uECC_POINT_VM - Replaces straight-line C point-arithmetic formulas (Weierstrass Co-Z,
    Hamburg Co-Z, Jacobian doubling/madd, X25519 Montgomery ladder, and Ed25519 Edwards ops)
    with a compact 2-byte-per-instruction register-file bytecode interpreter reading ROM
@@ -1875,6 +1889,11 @@
 #define uECC_USE_ED25519_FAST_SUBGROUP \
     (uECC_ED25519_FAST_SUBGROUP && (uECC_OPTIMIZATION_LEVEL >= 1) && \
      uECC_SUPPORTS_ed25519 && uECC_SUPPORTS_x25519)
+
+/* Effective ALGO-12 predicate: active only when uECC_COZ_DBLU=1 at L1..L6 with at least
+   one Weierstrass curve enabled (clean no-op at L0 or Curve25519-only builds). */
+#define uECC_USE_COZ_DBLU \
+    (uECC_COZ_DBLU && (uECC_OPTIMIZATION_LEVEL >= 1) && uECC_HAS_WEIERSTRASS)
 
 /* ---- Compile-time diagnostics for broken or strictly-lossy option combinations ---- */
 
