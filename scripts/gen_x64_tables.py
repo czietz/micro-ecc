@@ -318,14 +318,50 @@ def main():
         lines.append(f"#define uECC_X64_DTBL_TOP_{name} {top_entries}")
         R_mont = (1 << (64 * nw)) if mont_guard else 1
         def emit_dtbl(sx=1, sy=1):
-            lines.append(f"uECC_ALIGN_PREFIX(64) static const uint64_t x64_dtbl_{name}[{tot_pts} * {2 * nw}] uECC_ALIGN_SUFFIX(64) = {{")
+            if name == "secp160r1":
+                lines.extend([
+                    "#if uECC_PACK32_64",
+                    "#define uECC_DTBL160_PT(x0, x1, x2, y0, y1, y2) \\",
+                    "    (uint32_t)(x0), (uint32_t)((x0) >> 32), (uint32_t)(x1), (uint32_t)((x1) >> 32), (uint32_t)(x2), \\",
+                    "    (uint32_t)(y0), (uint32_t)((y0) >> 32), (uint32_t)(y1), (uint32_t)((y1) >> 32), (uint32_t)(y2)",
+                    f"uECC_ALIGN_PREFIX(64) static const uint32_t x64_dtbl_{name}[{tot_pts} * 10] uECC_ALIGN_SUFFIX(64) = {{",
+                    "#else",
+                    "#define uECC_DTBL160_PT(x0, x1, x2, y0, y1, y2) x0, x1, x2, y0, y1, y2",
+                    f"uECC_ALIGN_PREFIX(64) static const uint64_t x64_dtbl_{name}[{tot_pts} * {2 * nw}] uECC_ALIGN_SUFFIX(64) = {{",
+                    "#endif",
+                ])
+            elif name == "secp224r1":
+                lines.extend([
+                    "#if uECC_PACK32_64",
+                    "#define uECC_DTBL224_PT(x0, x1, x2, x3, y0, y1, y2, y3) \\",
+                    "    (uint32_t)(x0), (uint32_t)((x0) >> 32), (uint32_t)(x1), (uint32_t)((x1) >> 32), \\",
+                    "    (uint32_t)(x2), (uint32_t)((x2) >> 32), (uint32_t)(x3), \\",
+                    "    (uint32_t)(y0), (uint32_t)((y0) >> 32), (uint32_t)(y1), (uint32_t)((y1) >> 32), \\",
+                    "    (uint32_t)(y2), (uint32_t)((y2) >> 32), (uint32_t)(y3)",
+                    f"uECC_ALIGN_PREFIX(64) static const uint32_t x64_dtbl_{name}[{tot_pts} * 14] uECC_ALIGN_SUFFIX(64) = {{",
+                    "#else",
+                    "#define uECC_DTBL224_PT(x0, x1, x2, x3, y0, y1, y2, y3) x0, x1, x2, x3, y0, y1, y2, y3",
+                    f"uECC_ALIGN_PREFIX(64) static const uint64_t x64_dtbl_{name}[{tot_pts} * {2 * nw}] uECC_ALIGN_SUFFIX(64) = {{",
+                    "#endif",
+                ])
+            else:
+                lines.append(f"uECC_ALIGN_PREFIX(64) static const uint64_t x64_dtbl_{name}[{tot_pts} * {2 * nw}] uECC_ALIGN_SUFFIX(64) = {{")
             for j, win in enumerate(windows):
                 for idx, (x, y) in enumerate(win):
                     xm = (x * sx * R_mont) % p if mont_guard else x
                     ym = (y * sy * R_mont) % p if mont_guard else y
                     comma = "," if not (j == num_windows - 1 and idx == len(win) - 1) else ""
-                    lines.append(f"    {fmt_u64_words(xm, nw)}, {fmt_u64_words(ym, nw)}{comma}")
+                    if name == "secp160r1":
+                        lines.append(f"    uECC_DTBL160_PT({fmt_u64_words(xm, nw)}, {fmt_u64_words(ym, nw)}){comma}")
+                    elif name == "secp224r1":
+                        lines.append(f"    uECC_DTBL224_PT({fmt_u64_words(xm, nw)}, {fmt_u64_words(ym, nw)}){comma}")
+                    else:
+                        lines.append(f"    {fmt_u64_words(xm, nw)}, {fmt_u64_words(ym, nw)}{comma}")
             lines.append("};")
+            if name == "secp160r1":
+                lines.append("#undef uECC_DTBL160_PT")
+            elif name == "secp224r1":
+                lines.append("#undef uECC_DTBL224_PT")
         if name.startswith("brainpool"):
             Z = BRAINPOOL_TWIST_Z[name]
             z2 = (Z * Z) % p

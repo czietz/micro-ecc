@@ -1442,7 +1442,9 @@ static s14_t s14_divsteps_var(s14_t eta, s14_ut f, s14_ut g, s14_trans *t) {
 #if !asm_s14_update
 /* With both the constant-time and the variable-time loop (uECC_SAFEGCD_CT &&
    uECC_SAFEGCD_VT), the C matrix updates are inlined into each loop. */
-#if uECC_SAFEGCD_CT && uECC_SAFEGCD_VT && defined(__GNUC__) && !defined(S14_NO_FORCE_INLINE)
+#if uECC_SIZE_CLEANUPS
+    #define S14_UPDATE_ATTR uECC_NOINLINE static
+#elif uECC_SAFEGCD_CT && uECC_SAFEGCD_VT && defined(__GNUC__) && !defined(S14_NO_FORCE_INLINE)
     #define S14_UPDATE_ATTR static __inline__ __attribute__((always_inline))
 #else
     #define S14_UPDATE_ATTR static

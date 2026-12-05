@@ -5,7 +5,16 @@
 #if uECC_HAS_ECDSA && (uECC_VERIFY_METHOD == 3) && !uECC_WEIER_VERIFY_COMB_REUSE
 
 #if uECC_SUPPORTS_secp160r1
-static const uECC_word_t verify_G_secp160r1[] uECC_COMB_PROGMEM = {
+#if uECC_PACK32_64
+#undef BYTES_TO_WORDS_8
+#undef BYTES_TO_WORDS_4
+#define BYTES_TO_WORDS_8(a, b, c, d, e, f, g, h) 0x##d##c##b##a##u, 0x##h##g##f##e##u
+#define BYTES_TO_WORDS_4(a, b, c, d) 0x##d##c##b##a##u
+#define uECC_PACK32_ELEM_T uint32_t
+#else
+#define uECC_PACK32_ELEM_T uECC_word_t
+#endif
+static const uECC_PACK32_ELEM_T verify_G_secp160r1[] uECC_COMB_PROGMEM = {
     /* 1 * G */
     BYTES_TO_WORDS_8(82, FC, CB, 13, B9, 8B, C3, 68),
     BYTES_TO_WORDS_8(89, 69, 64, 46, 28, 73, F5, 8E),
@@ -463,6 +472,13 @@ static const uECC_word_t verify_G_secp160r1[] uECC_COMB_PROGMEM = {
     BYTES_TO_WORDS_4(44, DD, 54, A3),
 #endif
 };
+#undef uECC_PACK32_ELEM_T
+#if uECC_PACK32_64
+#undef BYTES_TO_WORDS_8
+#undef BYTES_TO_WORDS_4
+#define BYTES_TO_WORDS_8(a, b, c, d, e, f, g, h) 0x##h##g##f##e##d##c##b##a##ull
+#define BYTES_TO_WORDS_4(a, b, c, d) 0x##d##c##b##a##ull
+#endif
 #endif /* uECC_SUPPORTS_secp160r1 */
 
 #if uECC_SUPPORTS_secp192r1
@@ -927,7 +943,16 @@ static const uECC_word_t verify_G_secp192r1[] uECC_COMB_PROGMEM = {
 #endif /* uECC_SUPPORTS_secp192r1 */
 
 #if uECC_SUPPORTS_secp224r1
-static const uECC_word_t verify_G_secp224r1[] uECC_COMB_PROGMEM = {
+#if uECC_PACK32_64
+#undef BYTES_TO_WORDS_8
+#undef BYTES_TO_WORDS_4
+#define BYTES_TO_WORDS_8(a, b, c, d, e, f, g, h) 0x##d##c##b##a##u, 0x##h##g##f##e##u
+#define BYTES_TO_WORDS_4(a, b, c, d) 0x##d##c##b##a##u
+#define uECC_PACK32_ELEM_T uint32_t
+#else
+#define uECC_PACK32_ELEM_T uECC_word_t
+#endif
+static const uECC_PACK32_ELEM_T verify_G_secp224r1[] uECC_COMB_PROGMEM = {
     /* 1 * G */
     BYTES_TO_WORDS_8(21, 1D, 5C, 11, D6, 80, 32, 34),
     BYTES_TO_WORDS_8(22, 11, C2, 56, D3, C1, 03, 4A),
@@ -1513,6 +1538,13 @@ static const uECC_word_t verify_G_secp224r1[] uECC_COMB_PROGMEM = {
     BYTES_TO_WORDS_4(A1, 0D, 7C, F8),
 #endif
 };
+#undef uECC_PACK32_ELEM_T
+#if uECC_PACK32_64
+#undef BYTES_TO_WORDS_8
+#undef BYTES_TO_WORDS_4
+#define BYTES_TO_WORDS_8(a, b, c, d, e, f, g, h) 0x##h##g##f##e##d##c##b##a##ull
+#define BYTES_TO_WORDS_4(a, b, c, d) 0x##d##c##b##a##ull
+#endif
 #endif /* uECC_SUPPORTS_secp224r1 */
 
 #if uECC_SUPPORTS_secp256r1

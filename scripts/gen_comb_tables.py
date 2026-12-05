@@ -183,6 +183,19 @@ def main():
         assert (gy * gy - (gx * gx * gx + a * gx + b)) % p == 0
         nbits = n.bit_length()
         lines.append(f"#if uECC_SUPPORTS_{name}")
+        is_pack32 = name in ("secp160r1", "secp224r1")
+        if is_pack32:
+            lines.extend([
+                "#if uECC_PACK32_64",
+                "#undef BYTES_TO_WORDS_8",
+                "#undef BYTES_TO_WORDS_4",
+                "#define BYTES_TO_WORDS_8(a, b, c, d, e, f, g, h) 0x##d##c##b##a##u, 0x##h##g##f##e##u",
+                "#define BYTES_TO_WORDS_4(a, b, c, d) 0x##d##c##b##a##u",
+                "#define uECC_PACK32_ELEM_T uint32_t",
+                "#else",
+                "#define uECC_PACK32_ELEM_T uECC_word_t",
+                "#endif",
+            ])
         for teeth, tables in configs:
             d = comb_d(nbits, teeth, tables)
             tbls = build_tables(G, p, a, d, teeth, tables)
@@ -196,7 +209,8 @@ def main():
             lines.append(f"#if (uECC_COMB_TEETH == {teeth}) && (uECC_COMB_TABLES == {tables})")
             lines.append(f"#define uECC_COMB_D_{name} {d}")
             def emit(tb_list):
-                lines.append(f"static const uECC_word_t comb_G_{name}[] uECC_COMB_PROGMEM = {{")
+                elem_t = "uECC_PACK32_ELEM_T" if is_pack32 else "uECC_word_t"
+                lines.append(f"static const {elem_t} comb_G_{name}[] uECC_COMB_PROGMEM = {{")
                 allpts = [(t, m, pt) for t, tb in enumerate(tb_list) for m, pt in enumerate(tb)]
                 for i, (t, m, (x, y)) in enumerate(allpts):
                     lines.append(f"    /* Table {t}, entry {m} */")
@@ -234,6 +248,16 @@ def main():
             else:
                 emit(tbls)
             lines.append(f"#endif /* teeth {teeth}, tables {tables} */")
+        if is_pack32:
+            lines.extend([
+                "#undef uECC_PACK32_ELEM_T",
+                "#if uECC_PACK32_64",
+                "#undef BYTES_TO_WORDS_8",
+                "#undef BYTES_TO_WORDS_4",
+                "#define BYTES_TO_WORDS_8(a, b, c, d, e, f, g, h) 0x##h##g##f##e##d##c##b##a##ull",
+                "#define BYTES_TO_WORDS_4(a, b, c, d) 0x##d##c##b##a##ull",
+                "#endif",
+            ])
         lines.append(f"#endif /* uECC_SUPPORTS_{name} */")
         lines.append("")
     lines.append("#endif /* uECC_FIXED_BASE_COMB */")

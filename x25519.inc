@@ -318,6 +318,11 @@ uECC_NOINLINE uECC_MAYBE_UNUSED static void fe25519_cswap(uint32_t *a, uint32_t 
     );
 }
 #else
+#if uECC_SIZE_CLEANUPS && !uECC_PTR_SWAP && (asm_ct_cswap || (uECC_HAS_WEIERSTRASS && !uECC_MULT_WINDOW))
+uECC_MAYBE_UNUSED static void fe25519_cswap(uECC_word_t *a, uECC_word_t *b, uECC_word_t swap) {
+    ct_cswap(a, b, swap, uECC_X25519_WORDS);
+}
+#else
 #if !uECC_X25519_X64_ASM
 uECC_NOINLINE
 #endif
@@ -331,6 +336,7 @@ uECC_MAYBE_UNUSED static void fe25519_cswap(uECC_word_t *a, uECC_word_t *b, uECC
         b[i] ^= diff;
     }
 }
+#endif
 #endif
 #endif /* !asm_fe25519_cswap */
 #endif /* (uECC_SUPPORTS_x25519 && !uECC_X25519_PTR_SWAP) || (uECC_X25519_COMB && !asm_fe25519_comb_select) || (uECC_SUPPORTS_ed25519 && !uECC_X25519_COMB) */

@@ -2364,7 +2364,11 @@ static void ct_cswap(uECC_word_t *a,
 #define uECC_COMB_SELECT_CONTIG 1
 uECC_MAYBE_UNUSED uECC_CT_NOINLINE
 static void ct_select_comb_point(uECC_word_t *out,
+#if uECC_PACK32_64
+                                 const void *tbl_in,
+#else
                                  const uECC_word_t *tbl,
+#endif
                                  uint8_t idx,
                                  uint8_t neg,
                                  uECC_Curve curve) {
@@ -2375,9 +2379,18 @@ static void ct_select_comb_point(uECC_word_t *out,
     unsigned nw_u = (unsigned)nw;
     uECC_word_t *oy = out + nw_u;
     unsigned j;
+#if uECC_PACK32_64
+    const uECC_word_t *tbl = (const uECC_word_t *)tbl_in;
+#endif
     uECC_BARRIER_R(bn);
     nmask = (uECC_word_t)0 - bn;
 
+#if uECC_PACK32_64
+    if (uECC_IS_PACK32_CURVE(curve)) {
+        ct_select_pack32_point(out, oy, (const uint32_t *)tbl_in,
+                               (uint32_t)uECC_COMB_PTS, idx, uECC_PACK32_N32(curve));
+    } else
+#endif
 #if uECC_ARM64_NEED_4
     if (nw == 4) {
         const uint64_t *p = tbl;

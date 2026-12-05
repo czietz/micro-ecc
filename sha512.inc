@@ -112,6 +112,29 @@ static const sha512_cell_t sha512_IV[8u * SHA512_CELLS] uECC_COMB_PROGMEM = {
 };
 #undef SHA512_K64
 
+#if uECC_SIZE_CLEANUPS && uECC_SUPPORTS_SHA256
+/* Read the upper 32 bits of sha512_K[idx] or sha512_IV[idx] for FIPS 180-4 SHA-256 table sharing
+   (sha256_K[0..63] == upper 32 bits of sha512_K[0..63]; sha256_IV[0..7] == upper 32 bits of sha512_IV[0..7]). */
+uECC_NOINLINE uECC_MAYBE_UNUSED static uint32_t sha512_read_hi32_rom(const sha512_cell_t *tbl, unsigned idx) {
+#if (uECC_SHA_COMPACT == 1)
+    const sha512_cell_t *p = tbl + idx * 8u + 4u;
+    return ((uint32_t)sha512_read_cell_rom(p + 0u)) |
+           ((uint32_t)sha512_read_cell_rom(p + 1u) << 8) |
+           ((uint32_t)sha512_read_cell_rom(p + 2u) << 16) |
+           ((uint32_t)sha512_read_cell_rom(p + 3u) << 24);
+#else /* uECC_SHA_COMPACT == 2 */
+    const sha512_cell_t *p = tbl + idx * 4u + 2u;
+    uint32_t k = ((uint32_t)sha512_read_cell_rom(p + 0u)) |
+                 ((uint32_t)sha512_read_cell_rom(p + 1u) << 16);
+#if (uECC_PLATFORM == uECC_msp430) && uECC_HAVE_GNU_ASM
+    __asm__("" : "+r" (k));
+#endif
+    return k;
+#endif
+}
+#define uECC_SHA512_HAS_HI32_ROM 1
+#endif
+
 #if !asm_sha512_compress || asm_sha512_need_c_fallback
 uECC_NOINLINE static void sha512_add64(sha512_cell_t dst[SHA512_CELLS],
                                        const sha512_cell_t src[SHA512_CELLS]) {
@@ -491,6 +514,21 @@ static uint64_t sha512_read_u64_rom(const uint64_t *p) {
     return *p;
 #endif
 }
+
+#if uECC_SIZE_CLEANUPS && uECC_SUPPORTS_SHA256
+uECC_MAYBE_UNUSED static uint32_t sha512_read_hi32_rom(const uint64_t *tbl, unsigned idx) {
+#if (uECC_PLATFORM == uECC_avr)
+    return pgm_read_dword((const uint8_t *)&tbl[idx] + 4);
+#elif (uECC_PLATFORM == uECC_msp430) && uECC_HAVE_GNU_ASM
+    uint32_t k = (uint32_t)(tbl[idx] >> 32);
+    __asm__("" : "+r" (k));
+    return k;
+#else
+    return (uint32_t)(tbl[idx] >> 32);
+#endif
+}
+#define uECC_SHA512_HAS_HI32_ROM 1
+#endif
 
 #if !asm_sha512_compress || asm_sha512_need_c_fallback
 #if (uECC_SHA_COMPACT == 3)

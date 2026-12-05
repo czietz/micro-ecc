@@ -2222,7 +2222,7 @@ static void x64_ifma_mult_comb_G_##C(uECC_word_t *result, \
     bitcount_t total_bits = (bitcount_t)(d * uECC_COMB_TEETH); \
     bitcount_t cols = (bitcount_t)(d / uECC_COMB_TABLES); \
     unsigned tbl_words = (unsigned)uECC_COMB_PTS * (2u * NW); \
-    const uint64_t *last_tbl = curve->comb_G + (unsigned)(uECC_COMB_TABLES - 1) * tbl_words; \
+    const uint64_t *last_tbl = (const uint64_t *)curve->comb_G + (unsigned)(uECC_COMB_TABLES - 1) * tbl_words; \
     uint8_t idx, neg; \
     int have_d = 0; \
     bitcount_t i; \
@@ -2377,7 +2377,7 @@ static void x64_ifma_mult_comb_G_##C(uECC_word_t *result, \
     #define IW_VER_G_TBL(DTBL_SYM) (DTBL_SYM)
     #define IW_VER_G_WIN 8
 #else
-    #define IW_VER_G_TBL(DTBL_SYM) (curve->verify_G)
+    #define IW_VER_G_TBL(DTBL_SYM) ((const uint64_t *)curve->verify_G)
     #define IW_VER_G_WIN uECC_VERIFY_G_WINDOW
 #endif
 #define IW_VERIFY_LOOP_BODY(C, NL, NW, IS_A3, FE_STRIDE, U64_TO_52, DTBL_SYM, NBITS) \
@@ -2438,7 +2438,7 @@ static void x64_ifma_mult_comb_G_##C(uECC_word_t *result, \
             bitcount_t total_bits = (bitcount_t)(d * uECC_COMB_TEETH); \
             bitcount_t cols = (bitcount_t)(d / uECC_COMB_TABLES); \
             unsigned tbl_words = (unsigned)uECC_COMB_PTS * (2u * NW); \
-            const uint64_t *last_tbl = curve->comb_G + (unsigned)(uECC_COMB_TABLES - 1) * tbl_words; \
+            const uint64_t *last_tbl = (const uint64_t *)curve->comb_G + (unsigned)(uECC_COMB_TABLES - 1) * tbl_words; \
             int p1_zero = 1, nd1 = 0, hd1 = 0; \
             bitcount_t ci; \
             if (u1_even) { uECC_vli_sub(k_odd, curve->n, u1, NW); } \

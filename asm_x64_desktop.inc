@@ -388,7 +388,11 @@ static void x64_dtbl_sel_48b_sse2(uint64_t *ox,
 
 static void x64_dtbl_select_point(uECC_word_t *ox,
                                   uECC_word_t *oy,
+#if uECC_PACK32_64
+                                  const void *tbl_in,
+#else
                                   const uint64_t *tbl,
+#endif
                                   uint32_t count,
                                   uint8_t idx,
                                   uint8_t neg,
@@ -398,7 +402,16 @@ static void x64_dtbl_select_point(uECC_word_t *ox,
     uECC_word_t bn = (uECC_word_t)neg;
     uECC_word_t nmask;
     unsigned j;
+#if uECC_PACK32_64
+    const uint64_t *tbl = (const uint64_t *)tbl_in;
+#endif
 
+#if uECC_PACK32_64
+    if (uECC_IS_PACK32_CURVE(curve)) {
+        ct_select_pack32_point(ox, oy, (const uint32_t *)tbl_in,
+                               count, idx, uECC_PACK32_N32(curve));
+    } else
+#endif
     if (nw == 4) {
 #if uECC_X64_CAN_IFMA
         if (uECC_X64_HAS_IFMA()) {
@@ -459,9 +472,15 @@ static void x64_dtbl_select_point(uECC_word_t *ox,
     }
 }
 
+#if uECC_PACK32_64
+static const void *x64_dtbl_lookup(uECC_Curve curve,
+                                   uint32_t *num_win_out,
+                                   uint32_t *top_cnt_out) {
+#else
 static const uint64_t *x64_dtbl_lookup(uECC_Curve curve,
                                        uint32_t *num_win_out,
                                        uint32_t *top_cnt_out) {
+#endif
 #if uECC_SUPPORTS_secp256r1 && uECC_USE_P256_MONT
     if (curve == &curve_secp256r1) {
         *num_win_out = uECC_X64_DTBL_W_secp256r1;
@@ -768,7 +787,11 @@ static int x64_ecc_mult_G_desktop(uECC_word_t *result,
                                   uECC_Curve curve) {
 #endif
     uint32_t num_win = 0u, top_cnt = 0u;
+#if uECC_PACK32_64
+    const void *dtbl = x64_dtbl_lookup(curve, &num_win, &top_cnt);
+#else
     const uint64_t *dtbl = x64_dtbl_lookup(curve, &num_win, &top_cnt);
+#endif
     uECC_word_t k_red[uECC_MAX_WORDS], k_odd[uECC_MAX_WORDS];
     uECC_word_t rx[uECC_MAX_WORDS], ry[uECC_MAX_WORDS], rz[uECC_MAX_WORDS];
     uECC_word_t tx[uECC_MAX_WORDS], ty[uECC_MAX_WORDS];
@@ -810,7 +833,13 @@ static int x64_ecc_mult_G_desktop(uECC_word_t *result,
         uint64_t wv = (wi < nnw_u) ? (k_odd[wi] >> sh) : 0ull;
         uint8_t raw, c_next, neg, idx;
         uint32_t cnt = (j == num_win - 1u) ? top_cnt : 64u;
+#if uECC_PACK32_64
+        const void *win_ptr = uECC_IS_PACK32_CURVE(curve)
+            ? (const void *)((const uint32_t *)dtbl + (size_t)j * 64u * (size_t)(2u * uECC_PACK32_N32(curve)))
+            : (const void *)((const uint64_t *)dtbl + (size_t)j * 64u * 2u * (size_t)nw_u);
+#else
         const uint64_t *win_ptr = dtbl + (size_t)j * 64u * 2u * (size_t)nw_u;
+#endif
 
         if (sh > 58u && (wi + 1u) < nnw_u) {
             wv |= k_odd[wi + 1u] << (64u - sh);

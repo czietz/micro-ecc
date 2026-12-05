@@ -5,9 +5,18 @@
 #if uECC_FIXED_BASE_COMB
 
 #if uECC_SUPPORTS_secp160r1
+#if uECC_PACK32_64
+#undef BYTES_TO_WORDS_8
+#undef BYTES_TO_WORDS_4
+#define BYTES_TO_WORDS_8(a, b, c, d, e, f, g, h) 0x##d##c##b##a##u, 0x##h##g##f##e##u
+#define BYTES_TO_WORDS_4(a, b, c, d) 0x##d##c##b##a##u
+#define uECC_PACK32_ELEM_T uint32_t
+#else
+#define uECC_PACK32_ELEM_T uECC_word_t
+#endif
 #if (uECC_COMB_TEETH == 4) && (uECC_COMB_TABLES == 1)
 #define uECC_COMB_D_secp160r1 41
-static const uECC_word_t comb_G_secp160r1[] uECC_COMB_PROGMEM = {
+static const uECC_PACK32_ELEM_T comb_G_secp160r1[] uECC_COMB_PROGMEM = {
     /* Table 0, entry 0 */
     BYTES_TO_WORDS_8(5B, 4B, D8, 5F, 75, 82, 93, 0E),
         BYTES_TO_WORDS_8(A2, 65, 6D, 1F, CD, 16, EF, DC),
@@ -68,7 +77,7 @@ static const uECC_word_t comb_G_secp160r1[] uECC_COMB_PROGMEM = {
 #endif /* teeth 4, tables 1 */
 #if (uECC_COMB_TEETH == 4) && (uECC_COMB_TABLES == 2)
 #define uECC_COMB_D_secp160r1 42
-static const uECC_word_t comb_G_secp160r1[] uECC_COMB_PROGMEM = {
+static const uECC_PACK32_ELEM_T comb_G_secp160r1[] uECC_COMB_PROGMEM = {
     /* Table 0, entry 0 */
     BYTES_TO_WORDS_8(3D, 6A, 2E, 2C, 69, 3E, 94, ED),
         BYTES_TO_WORDS_8(64, F1, 07, 9D, 9E, 03, 7B, D7),
@@ -185,7 +194,7 @@ static const uECC_word_t comb_G_secp160r1[] uECC_COMB_PROGMEM = {
 #endif /* teeth 4, tables 2 */
 #if (uECC_COMB_TEETH == 4) && (uECC_COMB_TABLES == 4)
 #define uECC_COMB_D_secp160r1 44
-static const uECC_word_t comb_G_secp160r1[] uECC_COMB_PROGMEM = {
+static const uECC_PACK32_ELEM_T comb_G_secp160r1[] uECC_COMB_PROGMEM = {
     /* Table 0, entry 0 */
     BYTES_TO_WORDS_8(F1, 87, C5, 0F, 8D, 7C, 80, 49),
         BYTES_TO_WORDS_8(1B, A5, 72, 11, 2E, 99, C6, 4C),
@@ -414,7 +423,7 @@ static const uECC_word_t comb_G_secp160r1[] uECC_COMB_PROGMEM = {
 #endif /* teeth 4, tables 4 */
 #if (uECC_COMB_TEETH == 5) && (uECC_COMB_TABLES == 1)
 #define uECC_COMB_D_secp160r1 33
-static const uECC_word_t comb_G_secp160r1[] uECC_COMB_PROGMEM = {
+static const uECC_PACK32_ELEM_T comb_G_secp160r1[] uECC_COMB_PROGMEM = {
     /* Table 0, entry 0 */
     BYTES_TO_WORDS_8(84, 69, 63, 97, 0B, 77, 07, 5B),
         BYTES_TO_WORDS_8(63, 36, 4C, 17, 3F, FF, F4, 0D),
@@ -531,7 +540,7 @@ static const uECC_word_t comb_G_secp160r1[] uECC_COMB_PROGMEM = {
 #endif /* teeth 5, tables 1 */
 #if (uECC_COMB_TEETH == 5) && (uECC_COMB_TABLES == 2)
 #define uECC_COMB_D_secp160r1 34
-static const uECC_word_t comb_G_secp160r1[] uECC_COMB_PROGMEM = {
+static const uECC_PACK32_ELEM_T comb_G_secp160r1[] uECC_COMB_PROGMEM = {
     /* Table 0, entry 0 */
     BYTES_TO_WORDS_8(D0, 30, 25, C1, 46, C7, 9C, 05),
         BYTES_TO_WORDS_8(B0, 69, 45, 02, A9, 42, 6B, 36),
@@ -760,7 +769,7 @@ static const uECC_word_t comb_G_secp160r1[] uECC_COMB_PROGMEM = {
 #endif /* teeth 5, tables 2 */
 #if (uECC_COMB_TEETH == 5) && (uECC_COMB_TABLES == 4)
 #define uECC_COMB_D_secp160r1 36
-static const uECC_word_t comb_G_secp160r1[] uECC_COMB_PROGMEM = {
+static const uECC_PACK32_ELEM_T comb_G_secp160r1[] uECC_COMB_PROGMEM = {
     /* Table 0, entry 0 */
     BYTES_TO_WORDS_8(BF, 18, EA, 1E, 44, 5C, FB, C8),
         BYTES_TO_WORDS_8(CE, E7, 37, 17, E4, 4A, A3, 98),
@@ -1211,6 +1220,13 @@ static const uECC_word_t comb_G_secp160r1[] uECC_COMB_PROGMEM = {
         BYTES_TO_WORDS_4(76, 66, 98, FF)
 };
 #endif /* teeth 5, tables 4 */
+#undef uECC_PACK32_ELEM_T
+#if uECC_PACK32_64
+#undef BYTES_TO_WORDS_8
+#undef BYTES_TO_WORDS_4
+#define BYTES_TO_WORDS_8(a, b, c, d, e, f, g, h) 0x##h##g##f##e##d##c##b##a##ull
+#define BYTES_TO_WORDS_4(a, b, c, d) 0x##d##c##b##a##ull
+#endif
 #endif /* uECC_SUPPORTS_secp160r1 */
 
 #if uECC_SUPPORTS_secp192r1
@@ -2423,9 +2439,18 @@ static const uECC_word_t comb_G_secp192r1[] uECC_COMB_PROGMEM = {
 #endif /* uECC_SUPPORTS_secp192r1 */
 
 #if uECC_SUPPORTS_secp224r1
+#if uECC_PACK32_64
+#undef BYTES_TO_WORDS_8
+#undef BYTES_TO_WORDS_4
+#define BYTES_TO_WORDS_8(a, b, c, d, e, f, g, h) 0x##d##c##b##a##u, 0x##h##g##f##e##u
+#define BYTES_TO_WORDS_4(a, b, c, d) 0x##d##c##b##a##u
+#define uECC_PACK32_ELEM_T uint32_t
+#else
+#define uECC_PACK32_ELEM_T uECC_word_t
+#endif
 #if (uECC_COMB_TEETH == 4) && (uECC_COMB_TABLES == 1)
 #define uECC_COMB_D_secp224r1 56
-static const uECC_word_t comb_G_secp224r1[] uECC_COMB_PROGMEM = {
+static const uECC_PACK32_ELEM_T comb_G_secp224r1[] uECC_COMB_PROGMEM = {
     /* Table 0, entry 0 */
     BYTES_TO_WORDS_8(EB, 64, C8, 7C, 99, 31, 9F, 4C),
         BYTES_TO_WORDS_8(5E, 8B, D2, 91, CD, 06, 73, A9),
@@ -2502,7 +2527,7 @@ static const uECC_word_t comb_G_secp224r1[] uECC_COMB_PROGMEM = {
 #endif /* teeth 4, tables 1 */
 #if (uECC_COMB_TEETH == 4) && (uECC_COMB_TABLES == 2)
 #define uECC_COMB_D_secp224r1 56
-static const uECC_word_t comb_G_secp224r1[] uECC_COMB_PROGMEM = {
+static const uECC_PACK32_ELEM_T comb_G_secp224r1[] uECC_COMB_PROGMEM = {
     /* Table 0, entry 0 */
     BYTES_TO_WORDS_8(EB, 64, C8, 7C, 99, 31, 9F, 4C),
         BYTES_TO_WORDS_8(5E, 8B, D2, 91, CD, 06, 73, A9),
@@ -2651,7 +2676,7 @@ static const uECC_word_t comb_G_secp224r1[] uECC_COMB_PROGMEM = {
 #endif /* teeth 4, tables 2 */
 #if (uECC_COMB_TEETH == 4) && (uECC_COMB_TABLES == 4)
 #define uECC_COMB_D_secp224r1 56
-static const uECC_word_t comb_G_secp224r1[] uECC_COMB_PROGMEM = {
+static const uECC_PACK32_ELEM_T comb_G_secp224r1[] uECC_COMB_PROGMEM = {
     /* Table 0, entry 0 */
     BYTES_TO_WORDS_8(EB, 64, C8, 7C, 99, 31, 9F, 4C),
         BYTES_TO_WORDS_8(5E, 8B, D2, 91, CD, 06, 73, A9),
@@ -2944,7 +2969,7 @@ static const uECC_word_t comb_G_secp224r1[] uECC_COMB_PROGMEM = {
 #endif /* teeth 4, tables 4 */
 #if (uECC_COMB_TEETH == 5) && (uECC_COMB_TABLES == 1)
 #define uECC_COMB_D_secp224r1 45
-static const uECC_word_t comb_G_secp224r1[] uECC_COMB_PROGMEM = {
+static const uECC_PACK32_ELEM_T comb_G_secp224r1[] uECC_COMB_PROGMEM = {
     /* Table 0, entry 0 */
     BYTES_TO_WORDS_8(2B, DD, 77, 91, 60, EA, FD, D3),
         BYTES_TO_WORDS_8(7D, D3, B5, D6, 90, 17, 0E, 1A),
@@ -3093,7 +3118,7 @@ static const uECC_word_t comb_G_secp224r1[] uECC_COMB_PROGMEM = {
 #endif /* teeth 5, tables 1 */
 #if (uECC_COMB_TEETH == 5) && (uECC_COMB_TABLES == 2)
 #define uECC_COMB_D_secp224r1 46
-static const uECC_word_t comb_G_secp224r1[] uECC_COMB_PROGMEM = {
+static const uECC_PACK32_ELEM_T comb_G_secp224r1[] uECC_COMB_PROGMEM = {
     /* Table 0, entry 0 */
     BYTES_TO_WORDS_8(18, 58, F2, 89, B4, C2, 65, 09),
         BYTES_TO_WORDS_8(6C, 28, D3, B3, 17, 2B, 05, D6),
@@ -3386,7 +3411,7 @@ static const uECC_word_t comb_G_secp224r1[] uECC_COMB_PROGMEM = {
 #endif /* teeth 5, tables 2 */
 #if (uECC_COMB_TEETH == 5) && (uECC_COMB_TABLES == 4)
 #define uECC_COMB_D_secp224r1 48
-static const uECC_word_t comb_G_secp224r1[] uECC_COMB_PROGMEM = {
+static const uECC_PACK32_ELEM_T comb_G_secp224r1[] uECC_COMB_PROGMEM = {
     /* Table 0, entry 0 */
     BYTES_TO_WORDS_8(5A, C1, DA, E8, 68, 24, 5C, 01),
         BYTES_TO_WORDS_8(7F, BB, C0, 9D, DA, 95, 68, 75),
@@ -3965,6 +3990,13 @@ static const uECC_word_t comb_G_secp224r1[] uECC_COMB_PROGMEM = {
         BYTES_TO_WORDS_4(FA, 61, D9, 88)
 };
 #endif /* teeth 5, tables 4 */
+#undef uECC_PACK32_ELEM_T
+#if uECC_PACK32_64
+#undef BYTES_TO_WORDS_8
+#undef BYTES_TO_WORDS_4
+#define BYTES_TO_WORDS_8(a, b, c, d, e, f, g, h) 0x##h##g##f##e##d##c##b##a##ull
+#define BYTES_TO_WORDS_4(a, b, c, d) 0x##d##c##b##a##ull
+#endif
 #endif /* uECC_SUPPORTS_secp224r1 */
 
 #if uECC_SUPPORTS_secp256r1

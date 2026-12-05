@@ -316,6 +316,49 @@
     #error "uECC_SHA_OPT must be 0 or 1"
 #endif
 
+/* uECC_VERIFY_NO_GPQ - Eliminates the G+Q precomputation and 2*uECC_MAX_WORDS stack
+   buffer in 1-bit Straus verification (uECC_VERIFY_METHOD == 0), conditionally adding
+   G and Q directly per bit iteration (-64..96 B peak verify RAM and smaller .text).
+   Clean no-op when !uECC_HAS_ECDSA or uECC_VERIFY_METHOD != 0.
+   Default: 0 (opt-in via -DuECC_VERIFY_NO_GPQ=1 until Pareto sweep). */
+#ifndef uECC_VERIFY_NO_GPQ
+    #define uECC_VERIFY_NO_GPQ 0
+#endif
+#if (uECC_VERIFY_NO_GPQ < 0) || (uECC_VERIFY_NO_GPQ > 1)
+    #error "uECC_VERIFY_NO_GPQ must be 0 or 1"
+#endif
+
+/* uECC_COMPACT_TABLES - Reduces constant table ROM footprint across multi-curve and
+   64-bit builds without changing the public uECC_Curve API or constant-time guarantees:
+   - Packs variable-length per-curve (p, n, G, b) constant blobs when multiple curves of
+     different word widths are enabled (eliminating trailing uECC_MAX_WORDS zero padding).
+   - On 64-bit targets (uECC_WORD_SIZE == 8), packs secp160r1 (5x32 = 20 B vs 24 B) and
+     secp224r1 (7x32 = 28 B vs 32 B) comb, verify, and desktop tables as tight 32-bit
+     words, unpacking on read with constant-time linear scans.
+   Default: 0 (opt-in via -DuECC_COMPACT_TABLES=1 until Pareto sweep). */
+#ifndef uECC_COMPACT_TABLES
+    #define uECC_COMPACT_TABLES 0
+#endif
+#if (uECC_COMPACT_TABLES < 0) || (uECC_COMPACT_TABLES > 1)
+    #error "uECC_COMPACT_TABLES must be 0 or 1"
+#endif
+
+/* uECC_SIZE_CLEANUPS - Enables zero-risk ROM/code-size and verify cleanups:
+   - Shares SHA-256 K[0..63] and IV[0..7] from the upper 32 bits of SHA-512 K/IV when
+     both built-in SHA-256 and SHA-512 are compiled in.
+   - Deduplicates verify_add_affine(_ram) -> jacobian_madd(_fast), wMOF next-digit
+     scanning (strict-aliasing-safe little-endian), GLV split core, bits2int, and cswap;
+     outlines mod_sqrt_secp224r1_cmul; and avoids over-inlining s14_update_de/fg.
+   - Enables hardware CLZ in public wMOF verification across AArch64, ARM/Thumb-2,
+     MIPS32, PIC24 (ff1l), dsPIC33A, and RISC-V Zbb.
+   Default: 0 (opt-in via -DuECC_SIZE_CLEANUPS=1 until Pareto sweep). */
+#ifndef uECC_SIZE_CLEANUPS
+    #define uECC_SIZE_CLEANUPS 0
+#endif
+#if (uECC_SIZE_CLEANUPS < 0) || (uECC_SIZE_CLEANUPS > 1)
+    #error "uECC_SIZE_CLEANUPS must be 0 or 1"
+#endif
+
 /* uECC_ASM_384_OPT - Enables 384-bit and fused assembly kernel closure across ARM32/Thumb-2
    (secp384r1 Solinas reduction, nw=12 CT modAdd/modSub, out-of-line UMAAL 12-word mult/square,
    fused 12-word CIOS Montgomery mult), RISC-V RV64/RV32 (native secp384r1 Solinas reduction,
@@ -2024,3 +2067,9 @@
     #endif
 #endif /* uECC_WORD_SIZE */
 #endif /* uECC_MAX_WORDS */
+
+/* True on 64-bit targets when uECC_COMPACT_TABLES=1 and at least one odd-32-bit curve
+   (secp160r1 = 5x32 B or secp224r1 = 7x32 B) is enabled, enabling 32-bit packed ROM tables. */
+#define uECC_PACK32_64 \
+    (uECC_COMPACT_TABLES && (uECC_WORD_SIZE == 8) && \
+     (uECC_SUPPORTS_secp160r1 || uECC_SUPPORTS_secp224r1))

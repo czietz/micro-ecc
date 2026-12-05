@@ -148,7 +148,8 @@ def main():
         print(f"Verified {name}: {len(tbl)} odd multiples of G")
 
         def emit_tbl(t):
-            lines.append(f"static const uECC_word_t verify_G_{name}[] uECC_COMB_PROGMEM = {{")
+            elem_t = "uECC_PACK32_ELEM_T" if name in ("secp160r1", "secp224r1") else "uECC_word_t"
+            lines.append(f"static const {elem_t} verify_G_{name}[] uECC_COMB_PROGMEM = {{")
             for lo, hi, guard in SECTIONS:
                 if guard is not None:
                     lines.append(f"#if (uECC_VERIFY_G_WINDOW >= {guard})")
@@ -162,6 +163,19 @@ def main():
             lines.append("};")
 
         lines.append(f"#if uECC_SUPPORTS_{name}")
+        is_pack32 = name in ("secp160r1", "secp224r1")
+        if is_pack32:
+            lines.extend([
+                "#if uECC_PACK32_64",
+                "#undef BYTES_TO_WORDS_8",
+                "#undef BYTES_TO_WORDS_4",
+                "#define BYTES_TO_WORDS_8(a, b, c, d, e, f, g, h) 0x##d##c##b##a##u, 0x##h##g##f##e##u",
+                "#define BYTES_TO_WORDS_4(a, b, c, d) 0x##d##c##b##a##u",
+                "#define uECC_PACK32_ELEM_T uint32_t",
+                "#else",
+                "#define uECC_PACK32_ELEM_T uECC_word_t",
+                "#endif",
+            ])
         if name == "secp256r1":
             R = 1 << 256
             mt = [((x * R) % p, (y * R) % p) for (x, y) in tbl]
@@ -191,6 +205,16 @@ def main():
             lines.append("#endif /* uECC_USE_BRAINPOOL_TWIST / uECC_USE_BRAINPOOL_MONT */")
         else:
             emit_tbl(tbl)
+        if is_pack32:
+            lines.extend([
+                "#undef uECC_PACK32_ELEM_T",
+                "#if uECC_PACK32_64",
+                "#undef BYTES_TO_WORDS_8",
+                "#undef BYTES_TO_WORDS_4",
+                "#define BYTES_TO_WORDS_8(a, b, c, d, e, f, g, h) 0x##h##g##f##e##d##c##b##a##ull",
+                "#define BYTES_TO_WORDS_4(a, b, c, d) 0x##d##c##b##a##ull",
+                "#endif",
+            ])
         lines.append(f"#endif /* uECC_SUPPORTS_{name} */")
         lines.append("")
     lines.append("#endif /* uECC_HAS_ECDSA && (uECC_VERIFY_METHOD == 3) && !uECC_WEIER_VERIFY_COMB_REUSE */")

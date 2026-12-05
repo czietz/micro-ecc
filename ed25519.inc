@@ -950,6 +950,14 @@ static void ed25519_scalarmult_base_bytes(uint8_t out[32],
 
 /* ---- Variable-Time Multi-Scalar Multiplication ([s]B + [k](-A)) via On-the-Fly wMOF ---- */
 
+#if uECC_USE_SHARED_WMOF_LE
+static int8_t ed25519_wmof_next(const uint8_t k[32], int *pos, uint8_t w) {
+    bitcount_t bpos = (bitcount_t)*pos;
+    int8_t d = wmof_next_le(k, &bpos, w, (wordcount_t)(32 / uECC_WORD_SIZE));
+    *pos = (int)bpos;
+    return d;
+}
+#else
 static uint8_t ed25519_wmof_byte(const uint8_t k[32], int idx) {
     return (idx >= 0 && idx < 32) ? k[idx] : 0u;
 }
@@ -974,7 +982,15 @@ static int8_t ed25519_wmof_next(const uint8_t k[32], int *pos, uint8_t w) {
         uint8_t m = (uint8_t)(1u << b);
         x &= (uint8_t)(((unsigned)m << 1) - 1u);
         if (x) {
-#if (((uECC_PLATFORM == uECC_x86_64) || uECC_ARM64_ASM) && uECC_HAVE_GNU_ASM) || uECC_RV_HAS_ZBB
+#if uECC_SIZE_CLEANUPS && uECC_HW_CLZ_32
+            b = (uint8_t)(31 - __builtin_clz((unsigned)x));
+#elif uECC_SIZE_CLEANUPS && uECC_HW_CLZ_16_PIC24
+            {
+                uint16_t r_;
+                __asm__("ff1l %1, %0" : "=r"(r_) : "r"((uint16_t)x) : "cc");
+                b = (uint8_t)(16u - r_);
+            }
+#elif (((uECC_PLATFORM == uECC_x86_64) || uECC_ARM64_ASM) && uECC_HAVE_GNU_ASM) || uECC_RV_HAS_ZBB
             b = (uint8_t)(31 - __builtin_clz((unsigned)x));
 #else
             while (!(x & m)) {
@@ -1017,6 +1033,7 @@ static int8_t ed25519_wmof_next(const uint8_t k[32], int *pos, uint8_t w) {
     *pos = lo;
     return (int8_t)d;
 }
+#endif /* uECC_USE_SHARED_WMOF_LE */
 
 #define uECC_ED25519_VERIFY_A_PTS (1 << (uECC_ED25519_VERIFY_WA - 2))
 

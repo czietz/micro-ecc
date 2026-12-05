@@ -92,9 +92,19 @@ static void make_custom_curve(struct uECC_Curve_t *dst,
                               const uECC_word_t *Gy) {
     wordcount_t nw = base->num_words;
     *dst = *base;
+#if uECC_PACK_CURVE_PARAMS && (uECC_PLATFORM != uECC_pic18)
+    {
+        uECC_word_t *G_dst = mont_G_buf + 2 * uECC_MAX_WORDS;
+        uECC_vli_clear(G_dst, (wordcount_t)(2 * uECC_MAX_WORDS));
+        uECC_vli_set(G_dst, Gx, nw);
+        uECC_vli_set(G_dst + nw, Gy, nw);
+        dst->G = G_dst;
+    }
+#else
     uECC_vli_clear(dst->G, (wordcount_t)(2 * uECC_MAX_WORDS));
     uECC_vli_set(dst->G, Gx, nw);
     uECC_vli_set(dst->G + nw, Gy, nw);
+#endif
 #if uECC_USE_BRAINPOOL_MONT && !uECC_USE_UNIFIED_MONT
     if (dst->mont_one != 0) {
         uECC_vli_set(mont_G_buf, dst->G, (wordcount_t)(2 * nw));
@@ -239,7 +249,7 @@ static int make_curve_for_target(struct uECC_Curve_t *out_curve,
                                  const uECC_word_t *target_y,
                                  const uECC_word_t *k_inv) {
     struct uECC_Curve_t tmp_curve;
-    uECC_word_t tmp_mont_G[uECC_MAX_WORDS * 2];
+    uECC_word_t tmp_mont_G[uECC_MAX_WORDS * 4];
     uECC_word_t g_prime[uECC_MAX_WORDS * 2];
     uECC_word_t tmp1[uECC_MAX_WORDS], tmp2[uECC_MAX_WORDS];
     wordcount_t nw = base->num_words;
@@ -284,14 +294,14 @@ static int test_curve_r_mod_n(const char *name, uECC_Curve base, int expect_x_eq
     uECC_word_t k3_w[uECC_MAX_WORDS], k3_inv[uECC_MAX_WORDS];
 #if uECC_RFC6979_CONFORMANT && uECC_SUPPORTS_SHA256
     uECC_word_t k1_w[uECC_MAX_WORDS], k2_w[uECC_MAX_WORDS], k1_inv[uECC_MAX_WORDS];
-    uECC_word_t mont_G_det_buf[uECC_MAX_WORDS * 2];
+    uECC_word_t mont_G_det_buf[uECC_MAX_WORDS * 4];
     struct uECC_Curve_t custom_det;
     uECC_SHA256_HashContext hc;
 #endif
     uECC_word_t x_cand[uECC_MAX_WORDS], y_cand[uECC_MAX_WORDS];
     uECC_word_t r_got[uECC_MAX_WORDS], s_got[uECC_MAX_WORDS];
     uECC_word_t d_w[uECC_MAX_WORDS];
-    uECC_word_t mont_G_buf[uECC_MAX_WORDS * 2];
+    uECC_word_t mont_G_buf[uECC_MAX_WORDS * 4];
     struct uECC_Curve_t custom;
     unsigned i;
 

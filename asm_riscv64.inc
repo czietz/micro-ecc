@@ -2009,7 +2009,11 @@ static void vli_mmod_fast_secp384r1(uECC_word_t *result, uECC_word_t *product) {
 #define uECC_COMB_SELECT_CONTIG 1
 uECC_NOINLINE
 static void ct_select_comb_point(uECC_word_t *out,
+#if uECC_PACK32_64
+                                 const void *tbl_in,
+#else
                                  const uECC_word_t *tbl,
+#endif
                                  uint8_t idx,
                                  uint8_t neg,
                                  uECC_Curve curve) {
@@ -2020,6 +2024,16 @@ static void ct_select_comb_point(uECC_word_t *out,
     uint64_t st = (uint64_t)n2 * 8u;
     uECC_word_t *oy = out + nw_u;
 
+#if uECC_PACK32_64
+    if (uECC_IS_PACK32_CURVE(curve)) {
+        ct_select_pack32_point(out, oy, (const uint32_t *)tbl_in,
+                               (uint32_t)uECC_COMB_PTS, idx, uECC_PACK32_N32(curve));
+    } else
+#endif
+    {
+#if uECC_PACK32_64
+    const uECC_word_t *tbl = (const uECC_word_t *)tbl_in;
+#endif
     for (j = 0; j + 4u <= n2; j += 4u) {
         const uECC_word_t *p = tbl + j;
         uint64_t a0 = 0, a1 = 0, a2 = 0, a3 = 0, k = 0, mask, t0, t1, t2, t3;
@@ -2079,6 +2093,7 @@ static void ct_select_comb_point(uECC_word_t *out,
         );
         out[j] = a0;
         out[j + 1] = a1;
+    }
     }
     uECC_vli_sub(ny, curve->p, oy, nw);
     uECC_BARRIER_G(nmask);

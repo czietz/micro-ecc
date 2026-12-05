@@ -16,6 +16,15 @@
     #define uECC_SHA_COMPACT 0
 #endif
 
+#if uECC_SIZE_CLEANUPS && defined(uECC_SHA512_HAS_HI32_ROM)
+    #define uECC_SHA_SHARE_IV 1
+    #define uECC_SHA_SHARE_K  (!asm_sha256_compress)
+#else
+    #define uECC_SHA_SHARE_IV 0
+    #define uECC_SHA_SHARE_K  0
+#endif
+
+#if !uECC_SHA_SHARE_K
 static const uint32_t sha256_K[64] uECC_COMB_PROGMEM = {
     0x428a2f98UL, 0x71374491UL, 0xb5c0fbcfUL, 0xe9b5dba5UL, 0x3956c25bUL, 0x59f111f1UL, 0x923f82a4UL, 0xab1c5ed5UL,
     0xd807aa98UL, 0x12835b01UL, 0x243185beUL, 0x550c7dc3UL, 0x72be5d74UL, 0x80deb1feUL, 0x9bdc06a7UL, 0xc19bf174UL,
@@ -26,11 +35,14 @@ static const uint32_t sha256_K[64] uECC_COMB_PROGMEM = {
     0x19a4c116UL, 0x1e376c08UL, 0x2748774cUL, 0x34b0bcb5UL, 0x391c0cb3UL, 0x4ed8aa4aUL, 0x5b9cca4fUL, 0x682e6ff3UL,
     0x748f82eeUL, 0x78a5636fUL, 0x84c87814UL, 0x8cc70208UL, 0x90befffaUL, 0xa4506cebUL, 0xbef9a3f7UL, 0xc67178f2UL
 };
+#endif /* !uECC_SHA_SHARE_K */
 
+#if !uECC_SHA_SHARE_IV
 static const uint32_t sha256_IV[8] uECC_COMB_PROGMEM = {
     0x6a09e667UL, 0xbb67ae85UL, 0x3c6ef372UL, 0xa54ff53aUL,
     0x510e527fUL, 0x9b05688cUL, 0x1f83d9abUL, 0x5be0cd19UL
 };
+#endif /* !uECC_SHA_SHARE_IV */
 
 #if (uECC_PLATFORM == uECC_avr)
     #define sha256_read_u32_rom(p) ((uint32_t)pgm_read_dword(p))
@@ -38,14 +50,30 @@ static const uint32_t sha256_IV[8] uECC_COMB_PROGMEM = {
 /* Work around an msp430-elf-gcc -Os codegen bug where folding a spilled
    post-increment pointer into a 32-bit addsi3 emits incd/add #-2 between
    add and addc, clobbering SR.C. Loading into a register pair first avoids it. */
+#if !uECC_SHA_SHARE_K || !uECC_SHA_SHARE_IV
+#if uECC_SIZE_CLEANUPS
+uECC_MAYBE_UNUSED
+#endif
 static uint32_t sha256_read_u32_msp430(const uint32_t *p) {
     uint32_t k = *p;
     __asm__("" : "+r" (k));
     return k;
 }
+#endif
     #define sha256_read_u32_rom(p) sha256_read_u32_msp430(p)
 #else
     #define sha256_read_u32_rom(p) (*(p))
+#endif
+
+#if uECC_SHA_SHARE_K
+    #define sha256_read_K(idx) sha512_read_hi32_rom(sha512_K, (idx))
+#else
+    #define sha256_read_K(idx) sha256_read_u32_rom(&sha256_K[(idx)])
+#endif
+#if uECC_SHA_SHARE_IV
+    #define sha256_read_IV(idx) sha512_read_hi32_rom(sha512_IV, (idx))
+#else
+    #define sha256_read_IV(idx) sha256_read_u32_rom(&sha256_IV[(idx)])
 #endif
 
 #if !asm_sha256_compress || asm_sha256_need_c_fallback
@@ -199,7 +227,7 @@ uECC_NOINLINE static void sha256_compress(uint32_t state[8], const uint8_t block
 #else
             ch = v[ig] ^ (v[ie] & (v[if_] ^ v[ig]));
 #endif
-            temp1 = v[ih] + s1 + ch + sha256_read_u32_rom(&sha256_K[i]) + w;
+            temp1 = v[ih] + s1 + ch + sha256_read_K(i) + w;
             maj = (v[ia] & v[ib]) | (v[ic] & (v[ia] | v[ib]));
             temp2 = s0 + maj;
 
@@ -219,7 +247,7 @@ uECC_NOINLINE static void sha256_compress(uint32_t state[8], const uint8_t block
 #else
             ch = (v[4] & v[5]) ^ ((~v[4]) & v[6]);
 #endif
-            temp1 = v[7] + s1 + ch + sha256_read_u32_rom(&sha256_K[i]) + w;
+            temp1 = v[7] + s1 + ch + sha256_read_K(i) + w;
             maj = (v[0] & v[1]) ^ (v[0] & v[2]) ^ (v[1] & v[2]);
             temp2 = s0 + maj;
 
@@ -241,7 +269,7 @@ uECC_NOINLINE static void sha256_compress(uint32_t state[8], const uint8_t block
 #else
         ch = (e & f) ^ ((~e) & g);
 #endif
-        temp1 = h + s1 + ch + sha256_read_u32_rom(&sha256_K[i]) + w;
+        temp1 = h + s1 + ch + sha256_read_K(i) + w;
         s0 = sha256_rotr(a, 2u) ^ sha256_rotr(a, 13u) ^ sha256_rotr(a, 22u);
 #if uECC_SHA_OPT
         maj = (b & c) | (a & (b | c));
@@ -291,7 +319,7 @@ typedef uECC_SHA256_State uECC_sha256_builtin_ctx;
 uECC_NOINLINE static void uECC_sha256_builtin_init(uECC_sha256_builtin_ctx *ctx) {
     unsigned i;
     for (i = 0; i < 8u; ++i) {
-        ctx->state[i] = sha256_read_u32_rom(&sha256_IV[i]);
+        ctx->state[i] = sha256_read_IV(i);
     }
     ctx->blocks_lo = 0;
     ctx->blocks_hi = 0;
@@ -437,6 +465,10 @@ int uECC_recover_public_key_sha256(const uint8_t *message,
 
 #undef uECC_SHA256_CTX_PTR
 #undef sha256_read_u32_rom
+#undef sha256_read_K
+#undef sha256_read_IV
+#undef uECC_SHA_SHARE_K
+#undef uECC_SHA_SHARE_IV
 #endif /* uECC_SUPPORTS_SHA256 */
 
 #endif /* _UECC_SHA256_H_ */
