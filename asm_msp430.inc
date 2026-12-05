@@ -94,6 +94,9 @@ static inline __attribute__((always_inline)) uint16_t uECC_msp430_lt(uint16_t a,
 #define uECC_MSP430_SUMEXT     uECC_MSP430_MPY_REG(14)
 /* Address of SUMEXT as an immediate, to load a pointer register. */
 #define uECC_MSP430_SUMEXT_IMM "#((" uECC_MSP430_STR(uECC_MSP430_MPY_BASE) ")+14)"
+#ifndef uECC_MSP430_RES0_IMM
+#define uECC_MSP430_RES0_IMM   "#((" uECC_MSP430_STR(uECC_MSP430_MPY_BASE) ")+0x24)"
+#endif
 /* MPY32 registers (uECC_MSP430_HWMULT == 32). */
 #define uECC_MSP430_MPY32L     uECC_MSP430_MPY_REG(0x10)
 #define uECC_MSP430_MPY32H     uECC_MSP430_MPY_REG(0x12)
@@ -664,6 +667,85 @@ uECC_MSP430_SQUARE16_NAME(uECC_word_t *result,
    32 bits. A 32x32 result and SUMEXT are complete 6 cycles after the OP2H write; SUMEXT
    is read in the 2nd cycle of the add, so 4 cycles are spent before it. */
 __attribute__((noinline))
+#if uECC_MCU_KARATSUBA_PACK
+static void vli_mult32_loop(uECC_word_t *result,
+                            const uECC_word_t *left,
+                            const uECC_word_t *right,
+                            wordcount_t num_words) {
+    register uECC_word_t *r12 __asm__("r12") = result;
+    register const uECC_word_t *r13 __asm__("r13") = left;
+    register const uECC_word_t *r14 __asm__("r14") = right;
+    register uint16_t r15 __asm__("r15") = (uint16_t)num_words;
+    __asm__ volatile (
+        uECC_MSP430_PUSH("r4")
+        uECC_MSP430_DINT
+        "mov r15, r9 \n\t"
+        "rla r9 \n\t"
+        "mov r15, r10 \n\t"
+        "dec r10 \n\t"          /* r10 = 2d - 1 columns (d = n / 2 digits) */
+        uECC_MSP430_ADDA " r14, r9 \n\t"
+        uECC_MSP430_SUBA " #4, r9 \n\t"
+        uECC_MSP430_MOVA " r14, r8 \n\t"
+        "mov #1, r14 \n\t"
+        "clr r11 \n\t"
+        "mov " uECC_MSP430_RES0_IMM ", r4 \n\t"
+        "mov " uECC_MSP430_SUMEXT_IMM ", r5 \n\t"
+        "mov #0, " uECC_MSP430_RES0 " \n\t"
+        "mov #0, " uECC_MSP430_RES1 " \n\t"
+        "mov #0, " uECC_MSP430_RES2 " \n\t"
+        "mov #0, " uECC_MSP430_RES3 " \n\t"
+        "1: \n\t"
+        uECC_MSP430_MOVA " r13, r7 \n\t"
+        uECC_MSP430_MOVA " r8, r6 \n\t"
+        "mov r14, r15 \n\t"
+        /* First product of column (zero nops; dec+jz+suba+MAC32L >= 8 cycles). */
+        "mov @r7+, " uECC_MSP430_MAC32L " \n\t"
+        "mov @r7+, " uECC_MSP430_MAC32H " \n\t"
+        "mov @r6+, " uECC_MSP430_OP2L " \n\t"
+        "mov @r6+, " uECC_MSP430_OP2H " \n\t"
+        "dec r15 \n\t"
+        "jz 21f \n\t"
+        "2: \n\t"
+        uECC_MSP430_SUBA " #8, r6 \n\t"
+        "mov @r7+, " uECC_MSP430_MAC32L " \n\t"
+        "add @r5, r11 \n\t"
+        "mov @r7+, " uECC_MSP430_MAC32H " \n\t"
+        "mov @r6+, " uECC_MSP430_OP2L " \n\t"
+        "mov @r6+, " uECC_MSP430_OP2H " \n\t"
+        "dec r15 \n\t"
+        "jnz 2b \n\t"
+        "21: \n\t"
+        "mov @r4+, 0(r12) \n\t"
+        "mov @r4+, 2(r12) \n\t"
+        "add @r5, r11 \n\t"
+        uECC_MSP430_ADDA " #4, r12 \n\t"
+        "mov @r4+, " uECC_MSP430_RES0 " \n\t"
+        "mov @r4+, " uECC_MSP430_RES1 " \n\t"
+        "sub #8, r4 \n\t"
+        "mov r11, " uECC_MSP430_RES2 " \n\t"
+        "mov #0, " uECC_MSP430_RES3 " \n\t"
+        "clr r11 \n\t"
+        uECC_MSP430_CMPA " r9, r8 \n\t"
+        "jeq 3f \n\t"
+        uECC_MSP430_ADDA " #4, r8 \n\t"
+        "inc r14 \n\t"
+        "jmp 4f \n\t"
+        "3: \n\t"
+        uECC_MSP430_ADDA " #4, r13 \n\t"
+        "dec r14 \n\t"
+        "4: \n\t"
+        "dec r10 \n\t"
+        "jnz 1b \n\t"
+        "mov @r4+, 0(r12) \n\t"
+        "mov @r4, 2(r12) \n\t"
+        uECC_MSP430_RINT
+        uECC_MSP430_POP("r4")
+        : "+r" (r12), "+r" (r13), "+r" (r14), "+r" (r15)
+        :
+        : "r5", "r6", "r7", "r8", "r9", "r10", "r11", "cc", "memory"
+    );
+}
+#else /* !uECC_MCU_KARATSUBA_PACK */
 static void vli_mult32_loop(uECC_word_t *result,
                             const uECC_word_t *left,
                             const uECC_word_t *right,
@@ -731,6 +813,7 @@ static void vli_mult32_loop(uECC_word_t *result,
         : "r6", "r7", "r8", "r9", "r10", "r11", "cc", "memory"
     );
 }
+#endif /* uECC_MCU_KARATSUBA_PACK */
 
 /* Computes result = left * right (32-bit digits; an odd size uses the 16-bit loop). */
 uECC_MSP430_LOOPED_MULT_NAME(uECC_word_t *result,
@@ -1624,9 +1707,14 @@ uECC_VLI_API void uECC_vli_modSub(uECC_word_t *result,
 #include "asm_msp430_mult_square.inc"
 
 #if (uECC_MSP430_HWMULT == 32)
-    #define uECC_MSP430_MULT(N) uECC_MSP430_MULT32_##N
-    /* Symmetric squaring (about half the 32x32 products). */
-    #define uECC_MSP430_SQUARE(N) uECC_MSP430_SQUARE32_##N
+    #if uECC_MCU_KARATSUBA_PACK
+        #define uECC_MSP430_MULT(N) uECC_MSP430_MULT32_STREAM_##N
+        #define uECC_MSP430_SQUARE(N) uECC_MSP430_SQUARE32_STREAM_##N
+    #else
+        #define uECC_MSP430_MULT(N) uECC_MSP430_MULT32_##N
+        /* Symmetric squaring (about half the 32x32 products). */
+        #define uECC_MSP430_SQUARE(N) uECC_MSP430_SQUARE32_##N
+    #endif
 #elif (uECC_MSP430_HWMULT != 0)
     #define uECC_MSP430_MULT(N) uECC_MSP430_MULT_##N
     #define uECC_MSP430_SQUARE(N) uECC_MSP430_SQUARE_##N
@@ -2286,6 +2374,27 @@ static void uECC_vli_mont_redc(uECC_word_t *result,
             uECC_MSP430_MOVA " r13, r7 \n\t"
             uECC_MSP430_MOVA " r8, r6 \n\t"
             "mov r14, r15 \n\t"
+#if uECC_MCU_KARATSUBA_PACK
+            "mov @r7+, " uECC_MSP430_MAC32L " \n\t"
+            "mov @r7+, " uECC_MSP430_MAC32H " \n\t"
+            "mov @r6+, " uECC_MSP430_OP2L " \n\t"
+            "mov @r6+, " uECC_MSP430_OP2H " \n\t"
+            "dec r15 \n\t"
+            "jz 21f \n\t"
+            "2: \n\t"
+            uECC_MSP430_SUBA " #8, r6 \n\t"
+            "mov @r7+, " uECC_MSP430_MAC32L " \n\t"
+            "add " uECC_MSP430_SUMEXT ", r11 \n\t"
+            "mov @r7+, " uECC_MSP430_MAC32H " \n\t"
+            "mov @r6+, " uECC_MSP430_OP2L " \n\t"
+            "mov @r6+, " uECC_MSP430_OP2H " \n\t"
+            "dec r15 \n\t"
+            "jnz 2b \n\t"
+            "21: \n\t"
+            "jmp $+2 \n\t"
+            "nop \n\t"
+            "add " uECC_MSP430_SUMEXT ", r11 \n\t"
+#else
             "2: \n\t"
             "mov @r7+, " uECC_MSP430_MAC32L " \n\t"
             "mov @r7+, " uECC_MSP430_MAC32H " \n\t"
@@ -2297,6 +2406,7 @@ static void uECC_vli_mont_redc(uECC_word_t *result,
             "add " uECC_MSP430_SUMEXT ", r11 \n\t"
             "dec r15 \n\t"
             "jnz 2b \n\t"
+#endif
             "3: \n\t"
             /* acc += product[k] (0(r12), 2(r12)). */
             "add 0(r12), " uECC_MSP430_RES0 " \n\t"
@@ -2363,6 +2473,27 @@ static void uECC_vli_mont_redc(uECC_word_t *result,
             uECC_MSP430_MOVA " r13, r7 \n\t"
             uECC_MSP430_MOVA " r8, r6 \n\t"
             "mov r14, r15 \n\t"
+#if uECC_MCU_KARATSUBA_PACK
+            "mov @r7+, " uECC_MSP430_MAC32L " \n\t"
+            "mov @r7+, " uECC_MSP430_MAC32H " \n\t"
+            "mov @r6+, " uECC_MSP430_OP2L " \n\t"
+            "mov @r6+, " uECC_MSP430_OP2H " \n\t"
+            "dec r15 \n\t"
+            "jz 51f \n\t"
+            "5: \n\t"
+            uECC_MSP430_SUBA " #8, r6 \n\t"
+            "mov @r7+, " uECC_MSP430_MAC32L " \n\t"
+            "add " uECC_MSP430_SUMEXT ", r11 \n\t"
+            "mov @r7+, " uECC_MSP430_MAC32H " \n\t"
+            "mov @r6+, " uECC_MSP430_OP2L " \n\t"
+            "mov @r6+, " uECC_MSP430_OP2H " \n\t"
+            "dec r15 \n\t"
+            "jnz 5b \n\t"
+            "51: \n\t"
+            "jmp $+2 \n\t"
+            "nop \n\t"
+            "add " uECC_MSP430_SUMEXT ", r11 \n\t"
+#else
             "5: \n\t"
             "mov @r7+, " uECC_MSP430_MAC32L " \n\t"
             "mov @r7+, " uECC_MSP430_MAC32H " \n\t"
@@ -2374,6 +2505,7 @@ static void uECC_vli_mont_redc(uECC_word_t *result,
             "add " uECC_MSP430_SUMEXT ", r11 \n\t"
             "dec r15 \n\t"
             "jnz 5b \n\t"
+#endif
             "6: \n\t"
             "mov " uECC_MSP430_RES0 ", 0(r12) \n\t"
             "mov " uECC_MSP430_RES1 ", 2(r12) \n\t"

@@ -200,6 +200,25 @@
     #define uECC_MCU_X25519_COMB_ASM 0
 #endif
 
+/* uECC_MCU_KARATSUBA_PACK - Enables embedded Karatsuba and streaming optimizations at
+   optimization level >= 1 across four MCUs (strictly integer ALU/multiply: zero DSP
+   instructions and zero PIC24 DO instructions):
+   - PIC24: 1-level Karatsuba vli_mult_16 (3x 128x128) and 2-half register-resident
+     P-256 Montgomery reduction (vli_mmod_fast_secp256r1).
+   - MSP430 MPY32 (small & -mlarge): @rX+ auto-increment streaming in MPY32 mult/square
+     kernels and 1-level Karatsuba 256x256.
+   - dsPIC33A: 3x 4x4 1-level Karatsuba vli_mult_8 (48 MULUU.d instead of 64).
+   - PIC18: 3-level Karatsuba 256x256 (32->16->8->4 bytes) within the 256-byte
+     uECC_pic18_k RAM bank.
+   Clean no-op at L0 or on other targets.
+   Default: 0 (opt-in via -DuECC_MCU_KARATSUBA_PACK=1 until Pareto sweep). */
+#ifndef uECC_MCU_KARATSUBA_PACK
+    #define uECC_MCU_KARATSUBA_PACK 0
+#endif
+#if (uECC_MCU_KARATSUBA_PACK < 0) || (uECC_MCU_KARATSUBA_PACK > 1)
+    #error "uECC_MCU_KARATSUBA_PACK must be 0 or 1"
+#endif
+
 /* uECC_RV_BITMANIP - Enables standard RVA22/RVA23 RISC-V Zba (__riscv_zba) and Zbb
    (__riscv_zbb) bitmanip optimizations (rori/roriw, rev8, andn, clz/ctz, sh1add/sh2add/sh3add)
    in SHA-256/SHA-512, wMOF, SafeGCD, and RISC-V assembly kernels. Clean no-op on base
