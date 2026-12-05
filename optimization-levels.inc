@@ -174,6 +174,32 @@
     #define uECC_EMBEDDED_SHA_ASM 0
 #endif
 
+/* uECC_MCU_X25519_FUSED - Enables zero-stack fused fe25519_mul / fe25519_sq folding *38
+   inline on embedded MCUs (dsPIC33A, MIPS32/microMIPS, PIC24, MSP430 MPY16/MPY32, AVR)
+   at optimization level >= 1. Clean no-op at L0, on non-MCU targets, or when
+   !uECC_SUPPORTS_CURVE25519.
+   Default: 0 (opt-in via -DuECC_MCU_X25519_FUSED=1 until Pareto sweep). */
+#ifndef uECC_MCU_X25519_FUSED
+    #define uECC_MCU_X25519_FUSED 0
+#endif
+
+/* uECC_MCU_SAFEGCD_ASM - Enables native integer-only SafeGCD assembly on dsPIC33A (s30)
+   and PIC24 (s14) at optimization level >= 1 (zero DSP, zero PIC24 DO instructions).
+   Clean no-op at L0, when uECC_SAFEGCD == 0, or on other targets.
+   Default: 0 (opt-in via -DuECC_MCU_SAFEGCD_ASM=1 until Pareto sweep). */
+#ifndef uECC_MCU_SAFEGCD_ASM
+    #define uECC_MCU_SAFEGCD_ASM 0
+#endif
+
+/* uECC_MCU_X25519_COMB_ASM - Enables constant-time assembly fe25519_comb_select on
+   all 6 embedded MCUs (dsPIC33A, PIC24, MIPS32/microMIPS, MSP430/MSP430X, PIC18, AVR)
+   at optimization level >= 1. Clean no-op at L0, when !uECC_X25519_COMB, or on non-MCU
+   targets.
+   Default: 0 (opt-in via -DuECC_MCU_X25519_COMB_ASM=1 until Pareto sweep). */
+#ifndef uECC_MCU_X25519_COMB_ASM
+    #define uECC_MCU_X25519_COMB_ASM 0
+#endif
+
 /* uECC_RV_BITMANIP - Enables standard RVA22/RVA23 RISC-V Zba (__riscv_zba) and Zbb
    (__riscv_zbb) bitmanip optimizations (rori/roriw, rev8, andn, clz/ctz, sh1add/sh2add/sh3add)
    in SHA-256/SHA-512, wMOF, SafeGCD, and RISC-V assembly kernels. Clean no-op on base
@@ -1644,6 +1670,15 @@
 #endif
 #if (uECC_EMBEDDED_SHA_ASM < 0) || (uECC_EMBEDDED_SHA_ASM > 1)
     #error "uECC_EMBEDDED_SHA_ASM must be 0 or 1"
+#endif
+#if (uECC_MCU_X25519_FUSED < 0) || (uECC_MCU_X25519_FUSED > 1)
+    #error "uECC_MCU_X25519_FUSED must be 0 or 1"
+#endif
+#if (uECC_MCU_SAFEGCD_ASM < 0) || (uECC_MCU_SAFEGCD_ASM > 1)
+    #error "uECC_MCU_SAFEGCD_ASM must be 0 or 1"
+#endif
+#if (uECC_MCU_X25519_COMB_ASM < 0) || (uECC_MCU_X25519_COMB_ASM > 1)
+    #error "uECC_MCU_X25519_COMB_ASM must be 0 or 1"
 #endif
 #if (uECC_RV_BITMANIP < 0) || (uECC_RV_BITMANIP > 1)
     #error "uECC_RV_BITMANIP must be 0 or 1"

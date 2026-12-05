@@ -410,6 +410,9 @@ uECC_MAYBE_UNUSED static uECC_word_t ct_eq_mask(uint8_t a, uint8_t b) {
 #endif
 #endif /* (uECC_OPTIMIZATION_LEVEL >= 1) */
 /* Default undefined assembly-override and feature-detection macros to 0 for -Wundef cleanliness. */
+#ifndef uECC_ACTIVE_X64_IFMA_WEIER
+    #define uECC_ACTIVE_X64_IFMA_WEIER 0
+#endif
 #ifndef default_RNG_defined
     #define default_RNG_defined 0
 #endif

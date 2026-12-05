@@ -674,6 +674,8 @@ typedef struct {
 
 #if uECC_IS_RISCV32_ASM && uECC_RV_SAFEGCD_ASM
     #include "asm_riscv32_safegcd.inc"
+#elif (uECC_PLATFORM == uECC_dspic33a) && uECC_MCU_SAFEGCD_ASM && (uECC_OPTIMIZATION_LEVEL >= 1)
+    #include "asm_dspic33a_safegcd.inc"
 #endif
 #ifndef asm_s30_divsteps
     #define asm_s30_divsteps 0
@@ -1240,6 +1242,16 @@ typedef struct {
     s14_t u, v, q, r;
 } s14_trans;
 
+#if (uECC_PLATFORM == uECC_pic24) && uECC_MCU_SAFEGCD_ASM && (uECC_OPTIMIZATION_LEVEL >= 1)
+    #include "asm_pic24_safegcd.inc"
+#endif
+#ifndef asm_s14_divsteps
+    #define asm_s14_divsteps 0
+#endif
+#ifndef asm_s14_divsteps_var
+    #define asm_s14_divsteps_var 0
+#endif
+
 /* Converts a (num_words words) to len unsigned 14-bit limbs in r. */
 static void vli_to_s14(s14_t *r,
                        const uECC_word_t *a,
@@ -1309,7 +1321,7 @@ static void s14_to_vli(uECC_word_t *result,
     }
 }
 
-#if uECC_SAFEGCD_CT
+#if uECC_SAFEGCD_CT && !asm_s14_divsteps
 /* 14 half-delta divsteps on the low bits of f and g (f odd); see s30_divsteps. */
 uECC_NOINLINE static s14_t s14_divsteps(s14_t zeta, s14_ut f, s14_ut g, s14_trans *t) {
     s14_ut u = 1, v = 0, q = 0, r = 1;
@@ -1344,7 +1356,7 @@ uECC_NOINLINE static s14_t s14_divsteps(s14_t zeta, s14_ut f, s14_ut g, s14_tran
 }
 #endif /* uECC_SAFEGCD_CT */
 
-#if uECC_SAFEGCD_VT
+#if uECC_SAFEGCD_VT && !asm_s14_divsteps_var
 #ifndef S14_VT_HALF
     /* 1: half-delta divsteps (fewer divsteps on average, so fewer matrix updates). */
     #define S14_VT_HALF 1
