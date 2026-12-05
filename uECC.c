@@ -11148,10 +11148,19 @@ static int uECC_sign_with_hc(const uint8_t *private_key,
 #elif (uECC_PLATFORM == uECC_pic18)
 #include "asm_pic18_sha.inc"
 #elif (uECC_IS_ARM32_OR_THUMB2 || uECC_IS_ARM_THUMB) && uECC_HAVE_GNU_ASM
+#if uECC_USE_ARM_NEON && (uECC_NEED_BUILTIN_SHA512 || uECC_SUPPORTS_ed25519)
+#define uECC_ASM_ARM_NEON_SHA512 1
+#include "asm_arm_neon.inc"
+#undef uECC_ASM_ARM_NEON_SHA512
+#endif
 #include "asm_arm_sha.inc"
 #elif (uECC_PLATFORM == uECC_avr) && uECC_HAVE_GNU_ASM
 #include "asm_avr_sha.inc"
 #endif
+#elif uECC_USE_ARM_NEON && (uECC_NEED_BUILTIN_SHA512 || uECC_SUPPORTS_ed25519)
+#define uECC_ASM_ARM_NEON_SHA512 1
+#include "asm_arm_neon.inc"
+#undef uECC_ASM_ARM_NEON_SHA512
 #endif
 #ifndef asm_sha256_compress
     #define asm_sha256_compress 0

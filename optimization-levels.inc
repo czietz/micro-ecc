@@ -449,6 +449,77 @@
     #endif
 #endif
 
+/* uECC_ARM_MVE - OPT-IN (default 0): enables Armv8.1-M Helium MVE vector kernels
+   (asm_arm_mve.inc) on Cortex-M55 / Cortex-M85 when compiled with MVE support
+   (__ARM_FEATURE_MVE >= 1, e.g. -mcpu=cortex-m55 -mthumb -mfloat-abi=hard or softfp)
+   at uECC_OPTIMIZATION_LEVEL >= 1.
+   Uses MVE vmlaldav.u32 / vmlaldava.u32 + dls/le hardware loops for radix-<=2^29
+   256-bit and 384-bit multiplication/squaring and F_{2^255-19} arithmetic, plus
+   linear constant-time MVE table scanners (vldrw.u32 + vcmp.u32 + vpsel + dls/le,
+   zero secret-indexed gathers).
+   OPT-IN FPCA NOTICE: MVE uses the FP/vector register file (Q0..Q7 = S0..S31), which
+   sets CONTROL.FPCA=1 on Cortex-M55/M85 (+68 B hardware ISR stack frame unless lazy
+   stacking is managed). Therefore uECC_ARM_MVE remains explicitly opt-in (default 0),
+   and every MVE routine wipes its touched secret vector registers (veor qN, qN, qN)
+   before returning. Clean byte-for-byte no-op at L0 or when __ARM_FEATURE_MVE is
+   absent or on non-ARM32/Thumb-2 targets. */
+#ifndef uECC_ARM_MVE
+    #define uECC_ARM_MVE 0
+#endif
+#if (uECC_ARM_MVE < 0) || (uECC_ARM_MVE > 1)
+    #error "uECC_ARM_MVE must be 0 or 1"
+#endif
+#if uECC_ARM_MVE && uECC_IS_ARM32_OR_THUMB2 && (uECC_OPTIMIZATION_LEVEL >= 1) && \
+    defined(__ARM_FEATURE_MVE) && (__ARM_FEATURE_MVE >= 1)
+    #define uECC_USE_ARM_MVE 1
+#else
+    #define uECC_USE_ARM_MVE 0
+#endif
+
+/* uECC_RVV - OPT-IN (default 0): enables RISC-V Vector Extension (RVV 1.0) kernels
+   (asm_riscv_rvv.inc) on RV64GCV and RV32IMV when compiled with __riscv_vector
+   at uECC_OPTIMIZATION_LEVEL >= 1. VLEN-agnostic for any VLEN >= 128 via vsetvli.
+   Provides strictly linear constant-time table scanners (vle32.v + vmseq.vx +
+   vmerge.vvm; zero secret-indexed vluxei/vloxei/vrgather), 4-way parallel SEW=32->64
+   vwmulu.vv / vwmaccu.vv Curve25519/Ed25519 field & point engine, and radix-2^29
+   RVV wide multiply-accumulate where verified faster. Wipes touched secret vector
+   registers (vxor.vv across full VLEN) before returning. Clean byte-for-byte no-op
+   at L0 or when __riscv_vector is absent or on non-RISC-V targets. */
+#ifndef uECC_RVV
+    #define uECC_RVV 0
+#endif
+#if (uECC_RVV < 0) || (uECC_RVV > 1)
+    #error "uECC_RVV must be 0 or 1"
+#endif
+#if uECC_RVV && uECC_IS_RISCV_ASM && (uECC_OPTIMIZATION_LEVEL >= 1) && \
+    defined(__riscv_vector)
+    #define uECC_USE_RVV 1
+#else
+    #define uECC_USE_RVV 0
+#endif
+
+/* uECC_ARM_NEON - OPT-IN (default 0): enables ARMv7-A NEON vector kernels
+   (asm_arm_neon.inc, compatible with both -marm and -mthumb) when compiled with
+   __ARM_NEON (e.g. -mcpu=cortex-a7 -mfpu=neon) at uECC_OPTIMIZATION_LEVEL >= 1.
+   Provides 2-way parallel radix-2^25.5 Curve25519/Ed25519 field & point engine
+   (vmull.u32 / vmlal.u32), strictly linear constant-time table scanners (vld1.32 +
+   vceq.i32 + vbsl/vbit; zero secret-indexed vtbl/vtbx), and 64-bit NEON SHA-512
+   compression. Wipes touched secret Q/D vector registers (veor) before returning.
+   Clean byte-for-byte no-op at L0 or when __ARM_NEON is absent or on non-ARM32/Thumb-2
+   targets. */
+#ifndef uECC_ARM_NEON
+    #define uECC_ARM_NEON 0
+#endif
+#if (uECC_ARM_NEON < 0) || (uECC_ARM_NEON > 1)
+    #error "uECC_ARM_NEON must be 0 or 1"
+#endif
+#if uECC_ARM_NEON && uECC_IS_ARM32_OR_THUMB2 && (uECC_OPTIMIZATION_LEVEL >= 1) && \
+    defined(__ARM_NEON)
+    #define uECC_USE_ARM_NEON 1
+#else
+    #define uECC_USE_ARM_NEON 0
+#endif
+
 /* Level 1 on ARM with uECC_CONSTANT_TIME == 0 favors code size: it uses the smaller
    (variable-time) C fast reductions, the generic mod-n multiplication (uECC_vli_modMult),
    and the binary extended Euclidean inversion. Levels >= 2 (and level 1 with

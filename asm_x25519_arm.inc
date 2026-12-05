@@ -167,7 +167,7 @@ static void fe25519_mul_small_arm(uint32_t *r, const uint32_t *a, uint32_t k) {
 /* Fused X25519 ladder step tail: computes E = (AA - BB) mod (2^256 - 38) and
    tmp1 = (AA + 121665 * E) mod (2^255 - 19) keeping E in registers across UMAAL.
    Contract: E, tmp1, AA, BB are pairwise distinct buffers. */
-uECC_NOINLINE static void fe25519_sub_mul121665_add(uint32_t *E,
+uECC_MAYBE_UNUSED uECC_NOINLINE static void fe25519_sub_mul121665_add(uint32_t *E,
                                                     uint32_t *tmp1,
                                                     const uint32_t *AA,
                                                     const uint32_t *BB) {
@@ -1592,7 +1592,7 @@ static void fe25519_sq(uint32_t *r uECC_MAYBE_UNUSED, const uint32_t *a uECC_MAY
 #endif /* uECC_X25519_FUSED_MUL */
 
 /* ---- Constant-time Niels comb table selection (mul/mla on ARM32/Thumb-2) ---- */
-#if uECC_X25519_COMB && uECC_X25519_ASM_HELPERS
+#if uECC_X25519_COMB && uECC_X25519_ASM_HELPERS && !uECC_USE_ARM_MVE && !uECC_USE_ARM_NEON
 
 #define uECC_X25519_SC_LD(off) \
     "ldr   %[mk], [%[ms], #" #off "] \n\t" \

@@ -861,9 +861,17 @@ uECC_NOINLINE static void ed25519_scalarmult_base_bin(uECC_word_t *X,
                                                       uECC_word_t *Y,
                                                       uECC_word_t *Z,
                                                       const uint8_t scalar[32]) {
-#if asm_x25519_rv64_51
+#if asm_x25519_rv64_51 || asm_x25519_arm_mve || asm_x25519_rvv || asm_x25519_arm_neon
     (void)fe25519_random_z(Z);
+#if asm_x25519_rv64_51
     rv64_ed25519_scalarmult_base_bin_51(X, Y, Z, Z, scalar, ed25519_B_odd);
+#elif asm_x25519_arm_mve
+    mve_ed25519_scalarmult_base_bin(X, Y, Z, Z, scalar, ed25519_B_odd);
+#elif asm_x25519_rvv
+    rvv_ed25519_scalarmult_base_bin(X, Y, Z, Z, scalar, ed25519_B_odd);
+#else
+    neon_ed25519_scalarmult_base_bin(X, Y, Z, Z, scalar, ed25519_B_odd);
+#endif
 #else
     uint8_t m[32];
     uECC_word_t T[uECC_X25519_WORDS];
@@ -1037,7 +1045,7 @@ static int8_t ed25519_wmof_next(const uint8_t k[32], int *pos, uint8_t w) {
 
 #define uECC_ED25519_VERIFY_A_PTS (1 << (uECC_ED25519_VERIFY_WA - 2))
 
-#if (uECC_ED25519_VERIFY_COMB_REUSE || (uECC_ED25519_HALFSIZE_VERIFY && uECC_X25519_COMB)) && !uECC_DESKTOP_TABLES && !asm_x25519_rv64_51
+#if (uECC_ED25519_VERIFY_COMB_REUSE || (uECC_ED25519_HALFSIZE_VERIFY && uECC_X25519_COMB)) && !uECC_DESKTOP_TABLES && !asm_x25519_rv64_51 && !asm_x25519_arm_mve && !asm_x25519_rvv && !asm_x25519_arm_neon
 /* Returns bit pos of the signed-binary encoding m = (s >> 1) | 2^(wd - 1) for public s < 2^255. */
 static uint8_t ed25519_comb_mbit(const uint8_t s[32], int pos) {
     if (pos == uECC_X25519_COMB_TEETH * uECC_X25519_COMB_D - 1) {
@@ -1067,10 +1075,19 @@ static void ed25519_double_scalarmult_vartime(uECC_word_t *X,
                                                             const uECC_word_t *Ax,
                                                             const uECC_word_t *Ay,
                                                             const uECC_word_t *At) {
+#if asm_x25519_rv64_51 || asm_x25519_arm_mve || asm_x25519_rvv || asm_x25519_arm_neon
 #if asm_x25519_rv64_51
-    rv64_ed25519_double_scalarmult_51(X, Y, Z, s, k, Ax, Ay, At,
+    rv64_ed25519_double_scalarmult_51(
+#elif asm_x25519_arm_mve
+    mve_ed25519_double_scalarmult(
+#elif asm_x25519_rvv
+    rvv_ed25519_double_scalarmult(
+#else
+    neon_ed25519_double_scalarmult(
+#endif
+        X, Y, Z, s, k, Ax, Ay, At,
 #if uECC_ED25519_VERIFY_COMB_REUSE
-                                      (const uint64_t *)0,
+                                      (const uECC_word_t *)0,
                                       (uint8_t)0u,
 #else
                                       ed25519_B_odd,
@@ -2098,7 +2115,7 @@ uECC_CT_NOINLINE static int ed25519_lattice_reduce_8L(uint8_t v0_out[32],
 #endif
 #define uECC_ED25519_HALF_PTS (1 << (uECC_ED25519_HALF_W - 2))
 
-#if !asm_x25519_rv64_51
+#if !asm_x25519_rv64_51 && !asm_x25519_arm_mve && !asm_x25519_rvv && !asm_x25519_arm_neon
 /* Shared helpers for compact half-size MSM on embedded and desktop targets. */
 uECC_NOINLINE static void ed25519_ge_add_cached_signed(uECC_word_t *X,
                                                        uECC_word_t *Y,
@@ -2167,13 +2184,21 @@ static void ed25519_halfsize_scalarmult_vartime(uECC_word_t *X,
                                                 const uECC_word_t *Rx,
                                                 const uECC_word_t *Ry,
                                                 const uECC_word_t *Rt) {
+#if asm_x25519_rv64_51 || asm_x25519_arm_mve || asm_x25519_rvv || asm_x25519_arm_neon
 #if asm_x25519_rv64_51
     rv64_ed25519_halfsize_scalarmult_51(
+#elif asm_x25519_arm_mve
+    mve_ed25519_halfsize_scalarmult(
+#elif asm_x25519_rvv
+    rvv_ed25519_halfsize_scalarmult(
+#else
+    neon_ed25519_halfsize_scalarmult(
+#endif
         X, Y, Z, w, v0, v1, v1_neg, max_pos, Ax, Ay, At, Rx, Ry, Rt,
 #if !uECC_X25519_COMB
         ed25519_B_odd, ed25519_B128, (uint8_t)uECC_ED25519_VERIFY_WB,
 #else
-        (const uint64_t *)0, (const uint64_t *)0, (uint8_t)0u,
+        (const uECC_word_t *)0, (const uECC_word_t *)0, (uint8_t)0u,
 #endif
         (uint8_t)uECC_ED25519_HALF_W, ed25519_wmof_next);
 #else

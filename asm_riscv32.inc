@@ -31,7 +31,7 @@
 #define uECC_RV32_SQUARE_12 (uECC_SQUARE_FUNC && uECC_RV32_MULT_12)
 #define uECC_RV32_HAS_FAST_MULT (uECC_RV32_MULT_8 || uECC_RV32_MULT_6 || uECC_RV32_MULT_12)
 
-#if uECC_RV32_HAS_FAST_MULT
+#if uECC_RV32_HAS_FAST_MULT || (uECC_USE_RVV && (uECC_SUPPORTS_256 || uECC_SUPPORTS_384 || uECC_ENABLE_VLI_API))
     #define uECC_RV32_MULT_LOOP static void vli_mult_loop
 #else
     #define uECC_RV32_MULT_LOOP uECC_VLI_MAYBE_UNUSED uECC_VLI_API void uECC_vli_mult
@@ -1283,7 +1283,7 @@ static void vli_mult_6(uECC_word_t *result,
 
 #endif /* uECC_RV32_MULT_6 || uECC_RV32_SQUARE_12 */
 
-#if uECC_RV32_MULT_12
+#if uECC_RV32_MULT_12 && !uECC_USE_RVV
 /* Register-resident 2-pass (6+6) 12-word (384-bit) multiplication:
    Pass 1 computes left[0..11] * right[0..5] into result[0..17];
    Pass 2 accumulates left[0..11] * right[6..11] into result[6..23] with zero stack temps. */
@@ -1396,21 +1396,45 @@ static void vli_mult_12(uECC_word_t *result,
 }
 #endif /* uECC_RV32_MULT_12 */
 
+#if uECC_USE_RVV
+#include "asm_riscv_rvv.inc"
+#endif
+
 uECC_VLI_MAYBE_UNUSED uECC_VLI_API void uECC_vli_mult(uECC_word_t *result,
                                                       const uECC_word_t *left,
                                                       const uECC_word_t *right,
                                                       wordcount_t num_words) {
-#if uECC_RV32_MULT_12
+#if uECC_USE_RVV && (uECC_SUPPORTS_384 || uECC_ENABLE_VLI_API)
+    if (num_words == 12) { rvv32_vli_mult_12(result, left, right); return; }
+#elif uECC_RV32_MULT_12
     if (num_words == 12) { vli_mult_12(result, left, right); return; }
 #endif
 #if uECC_RV32_MULT_8
     if (num_words == 8) { vli_mult_8(result, left, right); return; }
+#elif uECC_USE_RVV && (uECC_SUPPORTS_256 || uECC_ENABLE_VLI_API)
+    if (num_words == 8) { rvv32_vli_mult_8(result, left, right); return; }
 #endif
 #if uECC_RV32_MULT_6
     if (num_words == 6) { vli_mult_6(result, left, right); return; }
 #endif
     vli_mult_loop(result, left, right, num_words);
 }
+#elif uECC_USE_RVV
+#include "asm_riscv_rvv.inc"
+#if uECC_SUPPORTS_256 || uECC_SUPPORTS_384 || uECC_ENABLE_VLI_API
+uECC_VLI_MAYBE_UNUSED uECC_VLI_API void uECC_vli_mult(uECC_word_t *result,
+                                                      const uECC_word_t *left,
+                                                      const uECC_word_t *right,
+                                                      wordcount_t num_words) {
+#if uECC_SUPPORTS_384 || uECC_ENABLE_VLI_API
+    if (num_words == 12) { rvv32_vli_mult_12(result, left, right); return; }
+#endif
+#if uECC_SUPPORTS_256 || uECC_ENABLE_VLI_API
+    if (num_words == 8) { rvv32_vli_mult_8(result, left, right); return; }
+#endif
+    vli_mult_loop(result, left, right, num_words);
+}
+#endif
 #endif /* uECC_RV32_HAS_FAST_MULT */
 #define asm_mult 1
 
@@ -2762,7 +2786,7 @@ static void vli_mmod_fast_secp384r1(uECC_word_t *result, uECC_word_t *product) {
    Constant-time comb table selection (when uECC_COMB_SELECT_FAST >= 2)
    ============================================================================ */
 
-#if uECC_FIXED_BASE_COMB && (uECC_COMB_SELECT_FAST >= 2)
+#if uECC_FIXED_BASE_COMB && (uECC_COMB_SELECT_FAST >= 2) && !defined(asm_ct_select_comb_point)
 #define asm_ct_select_comb_point 1
 #define uECC_COMB_SELECT_CONTIG 1
 uECC_NOINLINE

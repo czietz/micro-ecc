@@ -505,7 +505,7 @@ uECC_MAYBE_UNUSED uECC_NOINLINE static void fe25519_sub(uint32_t *r, const uint3
     "add   t1, t4, t0 \n\t"
 
 /* Constant-time r = (a * k) mod (2^256 - 38) for small public k <= 121665. */
-uECC_NOINLINE static void fe25519_mul_small_rv32(uint32_t *r, const uint32_t *a, uint32_t k) {
+uECC_MAYBE_UNUSED uECC_NOINLINE static void fe25519_mul_small_rv32(uint32_t *r, const uint32_t *a, uint32_t k) {
     register uint32_t *a0 __asm__("a0") = r;
     register const uint32_t *a1 __asm__("a1") = a;
     register uint32_t a2 __asm__("a2") = k;
@@ -652,7 +652,7 @@ uECC_MAYBE_UNUSED uECC_NOINLINE static void fe25519_addsub(uint32_t *sum,
 
 #endif /* uECC_X25519_ASM_HELPERS */
 
-#if uECC_X25519_COMB && uECC_ASM_384_OPT
+#if uECC_X25519_COMB && uECC_ASM_384_OPT && !uECC_USE_RVV
 /* Constant-time RV32IM Niels comb point selector & conditional negator:
    Pass 1 selects yp[0..7] and ym[0..7] together in registers, conditionally swaps & stores;
    Pass 2 selects d2xy[0..7], conditionally negates mod (2^256 - 38), & stores. Zero stack. */
@@ -1286,7 +1286,7 @@ uECC_MAYBE_UNUSED uECC_NOINLINE static void fe25519_addsub(uint64_t *sum,
 
 #endif /* uECC_X25519_ASM_HELPERS */
 
-#if uECC_X25519_COMB && uECC_ASM_384_OPT
+#if uECC_X25519_COMB && uECC_ASM_384_OPT && !uECC_USE_RVV
 /* Single-pass constant-time RV64IM Niels comb point selector & conditional negator:
    holds all 12 words (96 B) of (yp, ym, d2xy) in s1..s11, a7 with zero stack spills. */
 uECC_MAYBE_UNUSED uECC_NOINLINE static void fe25519_comb_select(uECC_word_t *niels_out,

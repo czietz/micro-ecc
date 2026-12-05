@@ -188,6 +188,16 @@ uECC_NOINLINE static void fe25519_canonical(uECC_word_t *a) {
 #endif
 #if uECC_IS_ARM32_OR_THUMB2 || uECC_IS_ARM_THUMB
     #include "asm_x25519_arm.inc"
+    #if uECC_USE_ARM_MVE
+        #define uECC_ASM_ARM_MVE_X25519 1
+        #include "asm_arm_mve.inc"
+        #undef uECC_ASM_ARM_MVE_X25519
+    #endif
+    #if uECC_USE_ARM_NEON
+        #define uECC_ASM_ARM_NEON_X25519 1
+        #include "asm_arm_neon.inc"
+        #undef uECC_ASM_ARM_NEON_X25519
+    #endif
 #elif (uECC_PLATFORM == uECC_avr) || (uECC_PLATFORM == uECC_msp430)
     #include "asm_x25519_8_16.inc"
 #elif (uECC_PLATFORM == uECC_pic18) || (uECC_PLATFORM == uECC_pic24) || \
@@ -195,6 +205,11 @@ uECC_NOINLINE static void fe25519_canonical(uECC_word_t *a) {
     #include "asm_x25519_pic_mips.inc"
 #elif uECC_IS_RISCV32_ASM || uECC_IS_RISCV64_ASM
     #include "asm_x25519_riscv.inc"
+    #if uECC_USE_RVV
+        #define uECC_ASM_RISCV_RVV_X25519 1
+        #include "asm_riscv_rvv.inc"
+        #undef uECC_ASM_RISCV_RVV_X25519
+    #endif
 #elif uECC_X25519_X64_ASM
     #include "asm_x25519_x64.inc"
 #elif uECC_ARM64_ASM
@@ -252,11 +267,20 @@ uECC_NOINLINE static void fe25519_canonical(uECC_word_t *a) {
 #ifndef asm_x25519_x64_avx2
     #define asm_x25519_x64_avx2 0
 #endif
-#if uECC_RV_REDUNDANT && uECC_IS_RISCV64_ASM && (uECC_OPTIMIZATION_LEVEL >= 1)
+#if uECC_RV_REDUNDANT && uECC_IS_RISCV64_ASM && (uECC_OPTIMIZATION_LEVEL >= 1) && !uECC_USE_RVV
     #include "asm_x25519_riscv_51.inc"
+#endif
+#ifndef asm_x25519_arm_mve
+    #define asm_x25519_arm_mve 0
 #endif
 #ifndef asm_x25519_rv64_51
     #define asm_x25519_rv64_51 0
+#endif
+#ifndef asm_x25519_rvv
+    #define asm_x25519_rvv 0
+#endif
+#ifndef asm_x25519_arm_neon
+    #define asm_x25519_arm_neon 0
 #endif
 
 /* ---- Constant-time conditional swap ---- */
@@ -1472,7 +1496,7 @@ uECC_MAYBE_UNUSED uECC_NOINLINE static void fe25519_sq(uECC_word_t *r, const uEC
 
 #if !asm_fe25519_mul121665 && uECC_X25519_ASM_FE && uECC_IS_ARM32_OR_THUMB2
 
-uECC_NOINLINE static void fe25519_mul_small_arm(uint32_t *r, const uint32_t *a, uint32_t k) {
+uECC_MAYBE_UNUSED uECC_NOINLINE static void fe25519_mul_small_arm(uint32_t *r, const uint32_t *a, uint32_t k) {
     register uint32_t *r0 __asm__("r0") = r;
     register const uint32_t *r1 __asm__("r1") = a;
     register uint32_t r2 __asm__("r2") = k;
@@ -1873,6 +1897,8 @@ static void fe25519_pow250m1(uECC_word_t *out250,
                                            const uECC_word_t *z) {
 #if asm_x25519_rv64_51
     rv64_fe51_pow250m1(out250, out11, z);
+#elif asm_x25519_arm_mve
+    mve_fe25519_pow250m1(out250, out11, z);
 #else
 #if uECC_LOW_RAM_CT
     /* Uses only 2 local field elements (t0, t1) + out250 as scratch after z is consumed
@@ -2186,7 +2212,7 @@ uECC_NOINLINE static void x25519_scalarmult(uint8_t out[32],
 
 #if !uECC_X25519_COMB
     if (base_is_9) {
-#if asm_x25519_x64_ifma || asm_x25519_x64_avx2 || asm_x25519_x64_ladder_adx || asm_x25519_rv64_51
+#if asm_x25519_x64_ifma || asm_x25519_x64_avx2 || asm_x25519_x64_ladder_adx || asm_x25519_rv64_51 || asm_x25519_arm_mve || asm_x25519_rvv || asm_x25519_arm_neon
         uECC_vli_clear(x1, uECC_X25519_WORDS);
         x1[0] = 9u;
         uECC_vli_set(X3_PTR, x1, uECC_X25519_WORDS);
@@ -2201,10 +2227,18 @@ uECC_NOINLINE static void x25519_scalarmult(uint8_t out[32],
         uECC_vli_set(X3_PTR, x1, uECC_X25519_WORDS);
     }
 
-#if asm_x25519_rv64_51
+#if asm_x25519_rv64_51 || asm_x25519_arm_mve || asm_x25519_rvv || asm_x25519_arm_neon
     (void)swap; (void)t; (void)tmp1;
     (void)fe25519_random_z(Z3_PTR);
+#if asm_x25519_rv64_51
     rv64_x25519_ladder_51(X2_PTR, Z2_PTR, x1, Z3_PTR, k,
+#elif asm_x25519_arm_mve
+    mve_x25519_ladder(X2_PTR, Z2_PTR, x1, Z3_PTR, k,
+#elif asm_x25519_rvv
+    rvv_x25519_ladder(X2_PTR, Z2_PTR, x1, Z3_PTR, k,
+#else
+    neon_x25519_ladder(X2_PTR, Z2_PTR, x1, Z3_PTR, k,
+#endif
 #if !uECC_X25519_COMB
                           base_is_9
 #else
@@ -2690,11 +2724,19 @@ static void ed25519_scalarmult_base_comb(uECC_word_t *X,
                                          uECC_word_t *Z,
                                          const uint8_t scalar[32],
                                          int need_X) {
-#if asm_x25519_rv64_51
+#if asm_x25519_rv64_51 || asm_x25519_arm_mve || asm_x25519_rvv || asm_x25519_arm_neon
     uint8_t m[33];
     c25519_comb_encode_odd(m, scalar);
     (void)fe25519_random_z(Z);
+#if asm_x25519_rv64_51
     rv64_ed25519_scalarmult_base_comb_51(X, Y, Z, Z, m, x25519_comb_table, need_X);
+#elif asm_x25519_arm_mve
+    mve_ed25519_scalarmult_base_comb(X, Y, Z, Z, m, x25519_comb_table, need_X);
+#elif asm_x25519_rvv
+    rvv_ed25519_scalarmult_base_comb(X, Y, Z, Z, m, x25519_comb_table, need_X);
+#else
+    neon_ed25519_scalarmult_base_comb(X, Y, Z, Z, m, x25519_comb_table, need_X);
+#endif
 #else
     uint8_t m[33];
     uECC_word_t T[uECC_X25519_WORDS];
@@ -2776,10 +2818,21 @@ static void ed25519_scalarmult_base_comb(uECC_word_t *X,
                                                        uECC_word_t *Z,
                                                        const uint8_t scalar[32],
                                                        int need_X) {
-#if asm_x25519_rv64_51
+#if asm_x25519_rv64_51 || asm_x25519_arm_mve || asm_x25519_rvv || asm_x25519_arm_neon
     (void)fe25519_random_z(Z);
+#if asm_x25519_rv64_51
     rv64_ed25519_scalarmult_base_comb_51(X, Y, Z, Z, scalar,
                                          x25519_comb_table, x25519_comb_neg_B, need_X);
+#elif asm_x25519_arm_mve
+    mve_ed25519_scalarmult_base_comb(X, Y, Z, Z, scalar,
+                                     x25519_comb_neg_B, x25519_comb_table, need_X);
+#elif asm_x25519_rvv
+    rvv_ed25519_scalarmult_base_comb(X, Y, Z, Z, scalar,
+                                     x25519_comb_neg_B, x25519_comb_table, need_X);
+#else
+    neon_ed25519_scalarmult_base_comb(X, Y, Z, Z, scalar,
+                                      x25519_comb_neg_B, x25519_comb_table, need_X);
+#endif
 #else
     uint8_t m[33];
     uECC_word_t T[uECC_X25519_WORDS];

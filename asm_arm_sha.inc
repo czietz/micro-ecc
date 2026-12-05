@@ -201,7 +201,7 @@ static void arm_sha256_compress(uint32_t state[8] uECC_MAYBE_UNUSED,
    Guarded by (uECC_SHA_COMPACT == 0 || 3) so state and sha512_K are 8B-aligned.
    ============================================================================ */
 
-#if uECC_NEED_BUILTIN_SHA512 && ((uECC_SHA_COMPACT == 0) || (uECC_SHA_COMPACT == 3))
+#if uECC_NEED_BUILTIN_SHA512 && ((uECC_SHA_COMPACT == 0) || (uECC_SHA_COMPACT == 3)) && !defined(asm_sha512_compress)
 
 __attribute__((naked, noinline))
 static void arm_sha512_compress(void *state_ptr uECC_MAYBE_UNUSED,

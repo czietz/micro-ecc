@@ -1561,6 +1561,13 @@ uECC_VLI_API uECC_word_t uECC_vli_sub(uECC_word_t *result,
 #endif
 #endif
 
+#if uECC_USE_ARM_MVE
+#include "asm_arm_mve.inc"
+#endif
+#if uECC_USE_ARM_NEON
+#include "asm_arm_neon.inc"
+#endif
+
 #if !defined(asm_mult) || (uECC_ENABLE_VLI_API && (uECC_PLATFORM != uECC_arm_thumb))
 #if defined(asm_mult)
 static void arm_vli_mult_loop(
@@ -1575,6 +1582,20 @@ uECC_VLI_API void uECC_vli_mult(
     if (num_words <= 0) {
         return;
     }
+#endif
+#if uECC_USE_ARM_MVE && !defined(asm_mult)
+#if uECC_ARM_NEED_8 || uECC_ENABLE_VLI_API
+    if (num_words == 8) {
+        mve_vli_mult_8(result, left, right);
+        return;
+    }
+#endif
+#if uECC_ARM_NEED_12 || uECC_ENABLE_VLI_API
+    if (num_words == 12) {
+        mve_vli_mult_12(result, left, right);
+        return;
+    }
+#endif
 #endif
 #if (uECC_PLATFORM != uECC_arm_thumb)
     {
@@ -1759,6 +1780,20 @@ uECC_VLI_API void uECC_vli_square(
     if (num_words <= 0) {
         return;
     }
+#endif
+#if uECC_USE_ARM_MVE && !defined(asm_square)
+#if uECC_ARM_NEED_8 || uECC_ENABLE_VLI_API
+    if (num_words == 8) {
+        mve_vli_mult_8(result, left, left);
+        return;
+    }
+#endif
+#if uECC_ARM_NEED_12 || uECC_ENABLE_VLI_API
+    if (num_words == 12) {
+        mve_vli_mult_12(result, left, left);
+        return;
+    }
+#endif
 #endif
 #if (uECC_PLATFORM != uECC_arm_thumb)
     {
@@ -1953,7 +1988,7 @@ uECC_VLI_API void uECC_vli_square(
 #include "asm_arm_safegcd.inc"
 #endif
 
-#if uECC_FIXED_BASE_COMB && (uECC_COMB_SELECT_FAST >= 2) && uECC_IS_ARM32_OR_THUMB2
+#if uECC_FIXED_BASE_COMB && (uECC_COMB_SELECT_FAST >= 2) && uECC_IS_ARM32_OR_THUMB2 && !defined(asm_ct_select_comb_point)
 /* ARM32 / Thumb-2: 4-word chunks of every entry are loaded with ldm and accumulated in
    registers (and/orr, or mul/mla when uECC_ARM_SELC_MLA is set). */
 #define asm_ct_select_comb_point 1

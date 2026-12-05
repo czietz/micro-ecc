@@ -2004,7 +2004,11 @@ static void vli_mmod_fast_secp384r1(uECC_word_t *result, uECC_word_t *product) {
    Constant-time comb table selection (when uECC_COMB_SELECT_FAST >= 2)
    ============================================================================ */
 
-#if uECC_FIXED_BASE_COMB && (uECC_COMB_SELECT_FAST >= 2)
+#if uECC_USE_RVV
+#include "asm_riscv_rvv.inc"
+#endif
+
+#if uECC_FIXED_BASE_COMB && (uECC_COMB_SELECT_FAST >= 2) && !defined(asm_ct_select_comb_point)
 #define asm_ct_select_comb_point 1
 #define uECC_COMB_SELECT_CONTIG 1
 uECC_NOINLINE
