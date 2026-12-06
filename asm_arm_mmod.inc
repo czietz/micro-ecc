@@ -19,6 +19,7 @@
 #if uECC_SUPPORTS_secp160r1
 /* Computes result = product % p (secp160r1), constant time (Thumb-1).
    lo + hi + hi * 2^31, then folds as in the Thumb-2 version. */
+uECC_NOINLINE
 static void vli_mmod_fast_secp160r1(uint32_t *result, uint32_t *product) {
     register uint32_t *r0 __asm__("r0") = result;
     register uint32_t *r1 __asm__("r1") = product;
@@ -184,6 +185,7 @@ static void vli_mmod_fast_secp160r1(uint32_t *result, uint32_t *product) {
 /* Computes result = product % p (secp192r1), constant time (Thumb-1).
    Column sums of t + s1 + s2 + s3, then folds as in the Thumb-2
    version. */
+uECC_NOINLINE
 static void vli_mmod_fast_secp192r1(uint32_t *result, uint32_t *product) {
     register uint32_t *r0 __asm__("r0") = result;
     register uint32_t *r1 __asm__("r1") = product;
@@ -358,6 +360,7 @@ static void vli_mmod_fast_secp192r1(uint32_t *result, uint32_t *product) {
 /* Computes result = product % p (secp224r1), constant time (Thumb-1).
    Column sums of t + s1 + s2 - d1 - d2, then folds as in the Thumb-2
    version. */
+uECC_NOINLINE
 static void vli_mmod_fast_secp224r1(uint32_t *result, uint32_t *product) {
     register uint32_t *r0 __asm__("r0") = result;
     register uint32_t *r1 __asm__("r1") = product;
@@ -561,6 +564,7 @@ static void vli_mmod_fast_secp224r1(uint32_t *result, uint32_t *product) {
 #if uECC_SUPPORTS_secp256r1 && !uECC_USE_P256_MONT
 /* Computes result = product % p (secp256r1), constant time (Thumb-1).
    Same algorithm as the Thumb-2 version. */
+uECC_NOINLINE
 static void vli_mmod_fast_secp256r1(uint32_t *result uECC_MAYBE_UNUSED, uint32_t *product uECC_MAYBE_UNUSED) {
     register uint32_t *r0 __asm__("r0") = result;
     register uint32_t *r1 __asm__("r1") = product;
@@ -886,6 +890,7 @@ static void vli_mmod_fast_secp256r1(uint32_t *result uECC_MAYBE_UNUSED, uint32_t
 #if uECC_SUPPORTS_secp256r1 && uECC_USE_P256_MONT
 /* Computes result = product * 2^-256 % p (secp256r1), constant time (Thumb-1).
    96-bit block Montgomery reduction (zero multiplies); uses product[0..7] as scratch. */
+uECC_NOINLINE
 static void vli_mmod_fast_secp256r1(uint32_t *result uECC_MAYBE_UNUSED, uint32_t *product uECC_MAYBE_UNUSED) {
     register uint32_t *r0 __asm__("r0") = result;
     register uint32_t *r1 __asm__("r1") = product;
@@ -1116,6 +1121,7 @@ static void vli_mmod_fast_secp256r1(uint32_t *result uECC_MAYBE_UNUSED, uint32_t
 /* Computes result = product % p (secp256k1), constant time (Thumb-1).
    Column sums of lo + hi * 977 + hi * 2^32 (products via 16-bit halves),
    accumulated in product[0..7]; then folds as in the Thumb-2 version. */
+uECC_NOINLINE
 static void vli_mmod_fast_secp256k1(uint32_t *result, uint32_t *product) {
     register uint32_t *r0 __asm__("r0") = result;
     register uint32_t *r1 __asm__("r1") = product;
@@ -1707,6 +1713,7 @@ static void vli_mmod_fast_secp384r1(uint32_t *result uECC_MAYBE_UNUSED,
    lo + hi + hi * 2^31 using 2^160 = 2^31 + 1 (mod p), then the carry is
    folded back the same way. For small c, folding c adds the two's complement
    words of c * (2^31 + 1): [c + (c << 31), s, s, s, s] (s = c >> 31). */
+uECC_NOINLINE
 static void vli_mmod_fast_secp160r1(uint32_t *result, uint32_t *product) {
     register uint32_t *r0 __asm__("r0") = result;
     register uint32_t *r1 __asm__("r1") = product;
@@ -1790,6 +1797,7 @@ static void vli_mmod_fast_secp160r1(uint32_t *result, uint32_t *product) {
    http://www.isys.uni-klu.ac.at/PDF/2001-0126-MT.pdf), then the carry is
    folded back using 2^192 = 2^64 + 1 (mod p). Folding c adds the two's
    complement words of c * (2^64 + 1): [c, s, c + s, s, s, s] (s = c >> 31). */
+uECC_NOINLINE
 static void vli_mmod_fast_secp192r1(uint32_t *result, uint32_t *product) {
     register uint32_t *r0 __asm__("r0") = result;
     register uint32_t *r1 __asm__("r1") = product;
@@ -1872,6 +1880,7 @@ static void vli_mmod_fast_secp192r1(uint32_t *result, uint32_t *product) {
    B = (a0, a1, a2, a3) + (a4, a5, a6, 0). The carry is folded back using
    2^224 = 2^96 - 1 (mod p): folding c adds the two's complement words of
    c * (2^96 - 1): [-c, m, m, c + m, s, s, s] (s = c >> 31, m = -c >> 31). */
+uECC_NOINLINE
 static void vli_mmod_fast_secp224r1(uint32_t *result, uint32_t *product) {
     register uint32_t *r0 __asm__("r0") = result;
     register uint32_t *r1 __asm__("r1") = product;
@@ -1975,6 +1984,7 @@ static void vli_mmod_fast_secp224r1(uint32_t *result, uint32_t *product) {
    [c, s, s, s - c, m, m, m - c, c + m] (s = c >> 31, m = -c >> 31).
    This version accumulates positive terms with umlal (multipliers 1 and 2
    in registers) and uses product[] as scratch. */
+uECC_NOINLINE
 static void vli_mmod_fast_secp256r1(uint32_t *result uECC_MAYBE_UNUSED, uint32_t *product uECC_MAYBE_UNUSED) {
     register uint32_t *r0 __asm__("r0") = result;
     register uint32_t *r1 __asm__("r1") = product;
@@ -2157,6 +2167,7 @@ static void vli_mmod_fast_secp256r1(uint32_t *result uECC_MAYBE_UNUSED, uint32_t
 }
 #else
 /* Same as above, accumulating with adds/adc. */
+uECC_NOINLINE
 static void vli_mmod_fast_secp256r1(uint32_t *result uECC_MAYBE_UNUSED, uint32_t *product uECC_MAYBE_UNUSED) {
     register uint32_t *r0 __asm__("r0") = result;
     register uint32_t *r1 __asm__("r1") = product;
@@ -3577,6 +3588,7 @@ static void vli_field_square_secp256r1(uint32_t *result uECC_MAYBE_UNUSED,
 
 #endif /* uECC_ARM_USE_UMAAL && Thumb-2 */
 #else /* !uECC_ARM_P256_FUSED */
+uECC_NOINLINE
 static void vli_mmod_fast_secp256r1(uint32_t *result uECC_MAYBE_UNUSED, uint32_t *product uECC_MAYBE_UNUSED) {
     register uint32_t *r0 __asm__("r0") = result;
     register uint32_t *r1 __asm__("r1") = product;
@@ -3599,6 +3611,7 @@ static void vli_mmod_fast_secp256r1(uint32_t *result uECC_MAYBE_UNUSED, uint32_t
    lo + hi * 977 + hi * 2^32 using 2^256 = 2^32 + 977 (mod p); the top
    carry is folded back the same way, then p is subtracted once (and added
    back if that was not needed). */
+uECC_NOINLINE
 static void vli_mmod_fast_secp256k1(uint32_t *result, uint32_t *product) {
     register uint32_t *r0 __asm__("r0") = result;
     register uint32_t *r1 __asm__("r1") = product;
@@ -3700,6 +3713,7 @@ static void vli_mmod_fast_secp256k1(uint32_t *result, uint32_t *product) {
 }
 #else
 /* Same as above, without UMAAL. */
+uECC_NOINLINE
 static void vli_mmod_fast_secp256k1(uint32_t *result, uint32_t *product) {
     register uint32_t *r0 __asm__("r0") = result;
     register uint32_t *r1 __asm__("r1") = product;

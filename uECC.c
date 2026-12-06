@@ -5576,6 +5576,50 @@ uECC_MAYBE_UNUSED static void EccPoint_mult_windowed(uECC_word_t *result,
     #define uECC_RCB_B_BUF_ARG ((uECC_word_t *)0)
 #endif
 
+/* Keep cold final-iteration RCB calls out-of-line on 32/64-bit targets (mirrors dblu_*_cold;
+   uECC_NOINLINE is empty on x86-64/AArch64 L2+ so desktop speed is unaffected while ARM/RV
+   never duplicate 15+ inline field-kernel copies inside rcb_proj_madd()). */
+#if !uECC_POINT_VM && (uECC_WORD_SIZE >= 4)
+uECC_NOINLINE uECC_MAYBE_UNUSED
+static void rcb_mul_cold(uECC_word_t *r,
+                         const uECC_word_t *a,
+                         const uECC_word_t *b,
+                         uECC_Curve curve) {
+    vli_field_mult(r, a, b, curve);
+}
+#if uECC_SQUARE_FUNC
+uECC_NOINLINE uECC_MAYBE_UNUSED
+static void rcb_sqr_cold(uECC_word_t *r,
+                         const uECC_word_t *a,
+                         uECC_Curve curve) {
+    vli_field_square(r, a, curve);
+}
+#else
+#define rcb_sqr_cold(r, a, c) rcb_mul_cold((r), (a), (a), (c))
+#endif
+uECC_NOINLINE uECC_MAYBE_UNUSED
+static void rcb_add_cold(uECC_word_t *r,
+                         const uECC_word_t *a,
+                         const uECC_word_t *b,
+                         const uECC_word_t *p,
+                         wordcount_t nw) {
+    uECC_vli_modAdd(r, a, b, p, nw);
+}
+uECC_NOINLINE uECC_MAYBE_UNUSED
+static void rcb_sub_cold(uECC_word_t *r,
+                         const uECC_word_t *a,
+                         const uECC_word_t *b,
+                         const uECC_word_t *p,
+                         wordcount_t nw) {
+    uECC_vli_modSub(r, a, b, p, nw);
+}
+#else
+#define rcb_mul_cold vli_field_mult
+#define rcb_sqr_cold vli_field_square
+#define rcb_add_cold uECC_vli_modAdd
+#define rcb_sub_cold uECC_vli_modSub
+#endif
+
 static void comb_jac_to_proj(uECC_word_t *rx,
                              uECC_word_t *ry,
                              uECC_word_t *rz,
@@ -5586,9 +5630,9 @@ static void comb_jac_to_proj(uECC_word_t *rx,
     uECC_word_t z0_mask = ct_vli_is_zero_mask(rz, nw);
     unsigned i, nw_u = (unsigned)nw;
 
-    vli_field_square(t1, rz, curve);   /* t1 = Z_J^2 */
-    vli_field_mult(rx, rx, rz, curve); /* X_P = X_J * Z_J (0 if Z_J == 0) */
-    vli_field_mult(rz, t1, rz, curve); /* Z_P = Z_J^3     (0 if Z_J == 0) */
+    rcb_sqr_cold(t1, rz, curve);   /* t1 = Z_J^2 */
+    rcb_mul_cold(rx, rx, rz, curve); /* X_P = X_J * Z_J (0 if Z_J == 0) */
+    rcb_mul_cold(rz, t1, rz, curve); /* Z_P = Z_J^3     (0 if Z_J == 0) */
     vli_field_set_one(t2, curve);      /* t2 = 1 in active domain */
     uECC_BARRIER_G(z0_mask);
     for (i = 0; i < nw_u; ++i) {
@@ -5617,8 +5661,8 @@ static const uECC_word_t *rcb_prepare_b(uECC_word_t *b_buf,
     {
         wordcount_t nw = uECC_CURVE_NUM_WORDS(curve);
         vli_field_to_internal(tmp, curve->b, curve);
-        uECC_vli_modAdd(b_buf, tmp, tmp, curve->p, nw);
-        uECC_vli_modAdd(b_buf, b_buf, tmp, curve->p, nw);
+        rcb_add_cold(b_buf, tmp, tmp, curve->p, nw);
+        rcb_add_cold(b_buf, b_buf, tmp, curve->p, nw);
         return b_buf;
     }
 #endif
@@ -5652,12 +5696,12 @@ static void rcb_mul21_mod(uECC_word_t *out,
                           const uECC_word_t *in,
                           const uECC_word_t *p,
                           wordcount_t nw) {
-    uECC_vli_modAdd(out, in, in, p, nw);   /* 2*in */
-    uECC_vli_modAdd(out, out, out, p, nw); /* 4*in */
-    uECC_vli_modAdd(out, out, in, p, nw);  /* 5*in */
-    uECC_vli_modAdd(out, out, out, p, nw); /* 10*in */
-    uECC_vli_modAdd(out, out, out, p, nw); /* 20*in */
-    uECC_vli_modAdd(out, out, in, p, nw);  /* 21*in */
+    rcb_add_cold(out, in, in, p, nw);   /* 2*in */
+    rcb_add_cold(out, out, out, p, nw); /* 4*in */
+    rcb_add_cold(out, out, in, p, nw);  /* 5*in */
+    rcb_add_cold(out, out, out, p, nw); /* 10*in */
+    rcb_add_cold(out, out, out, p, nw); /* 20*in */
+    rcb_add_cold(out, out, in, p, nw);  /* 21*in */
 }
 #endif
 
@@ -5682,17 +5726,17 @@ static void rcb_proj_madd(uECC_word_t *X1,
 
     /* Common prefix (5M + 6A):
        t0 = X1*x2, t1 = Y1*y2, t3 = X1*y2 + x2*Y1, t4 = Y1 + y2*Z1, Y1 = X1 + x2*Z1. */
-    vli_field_mult(t0, X1, x2, curve);
-    vli_field_mult(t1, Y1, y2, curve);
-    uECC_vli_modAdd(t3, x2, y2, p, nw);
-    uECC_vli_modAdd(t4, X1, Y1, p, nw);
-    vli_field_mult(t3, t3, t4, curve);
-    uECC_vli_modAdd(t4, t0, t1, p, nw);
-    uECC_vli_modSub(t3, t3, t4, p, nw);
-    vli_field_mult(t4, y2, Z1, curve);
-    uECC_vli_modAdd(t4, t4, Y1, p, nw);
-    vli_field_mult(Y1, x2, Z1, curve);
-    uECC_vli_modAdd(Y1, Y1, X1, p, nw);
+    rcb_mul_cold(t0, X1, x2, curve);
+    rcb_mul_cold(t1, Y1, y2, curve);
+    rcb_add_cold(t3, x2, y2, p, nw);
+    rcb_add_cold(t4, X1, Y1, p, nw);
+    rcb_mul_cold(t3, t3, t4, curve);
+    rcb_add_cold(t4, t0, t1, p, nw);
+    rcb_sub_cold(t3, t3, t4, p, nw);
+    rcb_mul_cold(t4, y2, Z1, curve);
+    rcb_add_cold(t4, t4, Y1, p, nw);
+    rcb_mul_cold(Y1, x2, Z1, curve);
+    rcb_add_cold(Y1, Y1, X1, p, nw);
 
     /* Curve-family middle block -> sets X1=X3_pre, t2=Z3_pre, Y1=Y3_pre, t0=A. */
 #if uECC_SUPPORTS_secp256k1
@@ -5701,13 +5745,13 @@ static void rcb_proj_madd(uECC_word_t *X1,
 #endif
     {
         /* Algorithm 8 (a = 0, b = 7 -> 3*b = 21 via modAdd only; 11M total). */
-        uECC_vli_modAdd(X1, t0, t0, p, nw);
-        uECC_vli_modAdd(t0, X1, t0, p, nw);          /* t0 = 3*X1*x2 */
-        rcb_mul21_mod(X1, Z1, p, nw);                /* X1 = 21*Z1 */
-        uECC_vli_modAdd(t2, t1, X1, p, nw);          /* t2 = Z3_pre = t1 + 21*Z1 */
-        uECC_vli_modSub(X1, t1, X1, p, nw);          /* X1 = X3_pre = t1 - 21*Z1 */
-        rcb_mul21_mod(Z1, Y1, p, nw);                /* Z1 = 21*(X1_old + x2*Z1) */
-        uECC_vli_set(Y1, Z1, nw);                    /* Y1 = Y3_pre */
+        rcb_add_cold(X1, t0, t0, p, nw);
+        rcb_add_cold(t0, X1, t0, p, nw);          /* t0 = 3*X1*x2 */
+        rcb_mul21_mod(X1, Z1, p, nw);             /* X1 = 21*Z1 */
+        rcb_add_cold(t2, t1, X1, p, nw);          /* t2 = Z3_pre = t1 + 21*Z1 */
+        rcb_sub_cold(X1, t1, X1, p, nw);          /* X1 = X3_pre = t1 - 21*Z1 */
+        rcb_mul21_mod(Z1, Y1, p, nw);             /* Z1 = 21*(X1_old + x2*Z1) */
+        uECC_vli_set(Y1, Z1, nw);                 /* Y1 = Y3_pre */
     }
 #if uECC_SUPPORTS_GENERIC_A || uECC_SUPPORTS_A_MINUS_3
     else
@@ -5726,19 +5770,19 @@ static void rcb_proj_madd(uECC_word_t *X1,
 #else
         const uECC_word_t *a_ptr = curve->a_coeff;
 #endif
-        vli_field_mult(t2, Z1, b_dom, curve);        /* t2 = 3*b*Z1 */
-        vli_field_mult(X1, Y1, a_ptr, curve);        /* X1 = a*(X1_old + x2*Z1) */
-        uECC_vli_modAdd(t2, X1, t2, p, nw);          /* t2 = a*(X1+x2*Z1) + 3*b*Z1 */
-        uECC_vli_modSub(X1, t1, t2, p, nw);          /* X1 = X3_pre */
-        uECC_vli_modAdd(t2, t1, t2, p, nw);          /* t2 = Z3_pre */
-        vli_field_mult(Y1, Y1, b_dom, curve);        /* Y1 = 3*b*(X1_old + x2*Z1) */
-        vli_field_mult(Z1, Z1, a_ptr, curve);        /* Z1 = a*Z1 */
-        uECC_vli_modSub(Z1, t0, Z1, p, nw);          /* Z1 = X1*x2 - a*Z1 */
-        uECC_vli_modAdd(t0, t0, t0, p, nw);
-        uECC_vli_modAdd(t0, t0, t0, p, nw);
-        uECC_vli_modSub(t0, t0, Z1, p, nw);          /* t0 = A = 3*X1*x2 + a*Z1 */
-        vli_field_mult(Z1, Z1, a_ptr, curve);        /* Z1 = a*(X1*x2 - a*Z1) */
-        uECC_vli_modAdd(Y1, Y1, Z1, p, nw);          /* Y1 = Y3_pre */
+        rcb_mul_cold(t2, Z1, b_dom, curve);       /* t2 = 3*b*Z1 */
+        rcb_mul_cold(X1, Y1, a_ptr, curve);       /* X1 = a*(X1_old + x2*Z1) */
+        rcb_add_cold(t2, X1, t2, p, nw);          /* t2 = a*(X1+x2*Z1) + 3*b*Z1 */
+        rcb_sub_cold(X1, t1, t2, p, nw);          /* X1 = X3_pre */
+        rcb_add_cold(t2, t1, t2, p, nw);          /* t2 = Z3_pre */
+        rcb_mul_cold(Y1, Y1, b_dom, curve);       /* Y1 = 3*b*(X1_old + x2*Z1) */
+        rcb_mul_cold(Z1, Z1, a_ptr, curve);       /* Z1 = a*Z1 */
+        rcb_sub_cold(Z1, t0, Z1, p, nw);          /* Z1 = X1*x2 - a*Z1 */
+        rcb_add_cold(t0, t0, t0, p, nw);
+        rcb_add_cold(t0, t0, t0, p, nw);
+        rcb_sub_cold(t0, t0, Z1, p, nw);          /* t0 = A = 3*X1*x2 + a*Z1 */
+        rcb_mul_cold(Z1, Z1, a_ptr, curve);       /* Z1 = a*(X1*x2 - a*Z1) */
+        rcb_add_cold(Y1, Y1, Z1, p, nw);          /* Y1 = Y3_pre */
     }
 #if uECC_SUPPORTS_A_MINUS_3
     else
@@ -5747,36 +5791,36 @@ static void rcb_proj_madd(uECC_word_t *X1,
 #if uECC_SUPPORTS_A_MINUS_3
     {
         /* Algorithm 5 (a = -3; b_dom = b in active domain; 11M + 2m_b = 13M total). */
-        vli_field_mult(X1, Z1, b_dom, curve);        /* X1 = b*Z1 */
-        uECC_vli_modSub(X1, Y1, X1, p, nw);          /* X1 = (X1_old + x2*Z1) - b*Z1 */
-        uECC_vli_modAdd(t2, X1, X1, p, nw);
-        uECC_vli_modAdd(X1, X1, t2, p, nw);          /* X1 = 3*(...) */
-        uECC_vli_modSub(t2, t1, X1, p, nw);          /* t2 = Z3_pre = t1 - X1 */
-        uECC_vli_modAdd(X1, t1, X1, p, nw);          /* X1 = X3_pre = t1 + X1 */
-        vli_field_mult(Y1, Y1, b_dom, curve);        /* Y1 = b*(X1_old + x2*Z1) */
-        uECC_vli_modAdd(t1, Z1, Z1, p, nw);
-        uECC_vli_modAdd(Z1, t1, Z1, p, nw);          /* Z1 = 3*Z1 */
-        uECC_vli_modSub(Y1, Y1, Z1, p, nw);
-        uECC_vli_modSub(Y1, Y1, t0, p, nw);
-        uECC_vli_modAdd(t1, Y1, Y1, p, nw);
-        uECC_vli_modAdd(Y1, t1, Y1, p, nw);          /* Y1 = Y3_pre */
-        uECC_vli_modAdd(t1, t0, t0, p, nw);
-        uECC_vli_modAdd(t0, t1, t0, p, nw);
-        uECC_vli_modSub(t0, t0, Z1, p, nw);          /* t0 = A = 3*X1*x2 - 3*Z1 */
+        rcb_mul_cold(X1, Z1, b_dom, curve);       /* X1 = b*Z1 */
+        rcb_sub_cold(X1, Y1, X1, p, nw);          /* X1 = (X1_old + x2*Z1) - b*Z1 */
+        rcb_add_cold(t2, X1, X1, p, nw);
+        rcb_add_cold(X1, X1, t2, p, nw);          /* X1 = 3*(...) */
+        rcb_sub_cold(t2, t1, X1, p, nw);          /* t2 = Z3_pre = t1 - X1 */
+        rcb_add_cold(X1, t1, X1, p, nw);          /* X1 = X3_pre = t1 + X1 */
+        rcb_mul_cold(Y1, Y1, b_dom, curve);       /* Y1 = b*(X1_old + x2*Z1) */
+        rcb_add_cold(t1, Z1, Z1, p, nw);
+        rcb_add_cold(Z1, t1, Z1, p, nw);          /* Z1 = 3*Z1 */
+        rcb_sub_cold(Y1, Y1, Z1, p, nw);
+        rcb_sub_cold(Y1, Y1, t0, p, nw);
+        rcb_add_cold(t1, Y1, Y1, p, nw);
+        rcb_add_cold(Y1, t1, Y1, p, nw);          /* Y1 = Y3_pre */
+        rcb_add_cold(t1, t0, t0, p, nw);
+        rcb_add_cold(t0, t1, t0, p, nw);
+        rcb_sub_cold(t0, t0, Z1, p, nw);          /* t0 = A = 3*X1*x2 - 3*Z1 */
     }
 #endif
 
     /* Common suffix (6M + 3A):
        X3 = t3*X3_pre - t4*Y3_pre, Y3 = X3_pre*Z3_pre + A*Y3_pre, Z3 = t4*Z3_pre + t3*A. */
-    vli_field_mult(t1, t4, Y1, curve);
-    vli_field_mult(Z1, t0, Y1, curve);
-    vli_field_mult(Y1, X1, t2, curve);
-    uECC_vli_modAdd(Y1, Y1, Z1, p, nw);
-    vli_field_mult(X1, X1, t3, curve);
-    uECC_vli_modSub(X1, X1, t1, p, nw);
-    vli_field_mult(Z1, t4, t2, curve);
-    vli_field_mult(t1, t3, t0, curve);
-    uECC_vli_modAdd(Z1, Z1, t1, p, nw);
+    rcb_mul_cold(t1, t4, Y1, curve);
+    rcb_mul_cold(Z1, t0, Y1, curve);
+    rcb_mul_cold(Y1, X1, t2, curve);
+    rcb_add_cold(Y1, Y1, Z1, p, nw);
+    rcb_mul_cold(X1, X1, t3, curve);
+    rcb_sub_cold(X1, X1, t1, p, nw);
+    rcb_mul_cold(Z1, t4, t2, curve);
+    rcb_mul_cold(t1, t3, t0, curve);
+    rcb_add_cold(Z1, Z1, t1, p, nw);
 }
 #elif uECC_COMB_BRANCHLESS
 /* Branchless constant-time Jacobian mixed addition for the fixed-base comb loop (used whenever

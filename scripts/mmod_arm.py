@@ -12,6 +12,7 @@ def func(name, comment, body, clobbers):
     starting with "#" are emitted as preprocessor lines, "/*" as comments, and
     everything else as an instruction string."""
     emit(comment)
+    emit("uECC_NOINLINE")
     emit(f"static void vli_mmod_fast_{name}(uint32_t *result, uint32_t *product) {{")
     emit('    register uint32_t *r0 __asm__("r0") = result;')
     emit('    register uint32_t *r1 __asm__("r1") = product;')

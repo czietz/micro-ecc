@@ -587,6 +587,7 @@ static void arm_vli_square_loop(uECC_word_t *result,
 #endif
 
 #if (uECC_ARM_NUM_UNROLL_MULT_SIZES > 1)
+uECC_NOINLINE
 uECC_ARM_MULT_UNROLL_FN(uint32_t *result,
                                 const uint32_t *left,
                                 const uint32_t *right,
@@ -618,6 +619,7 @@ uECC_ARM_MULT_UNROLL_FN(uint32_t *result,
     }
 }
 #elif (uECC_ARM_NUM_UNROLL_MULT_SIZES == 1)
+uECC_NOINLINE
 uECC_ARM_MULT_UNROLL_FN(uint32_t *result,
                                 const uint32_t *left,
                                 const uint32_t *right,
@@ -717,6 +719,7 @@ uECC_VLI_API void uECC_vli_mult(uint32_t *result,
 
 #if uECC_SQUARE_FUNC
 #if (uECC_ARM_NUM_UNROLL_SQUARE_SIZES > 1)
+uECC_NOINLINE
 uECC_ARM_SQUARE_UNROLL_FN(uECC_word_t *result,
                                   const uECC_word_t *left,
                                   wordcount_t num_words) {
@@ -746,6 +749,7 @@ uECC_ARM_SQUARE_UNROLL_FN(uECC_word_t *result,
     }
 }
 #elif (uECC_ARM_NUM_UNROLL_SQUARE_SIZES == 1)
+uECC_NOINLINE
 uECC_ARM_SQUARE_UNROLL_FN(uECC_word_t *result,
                                   const uECC_word_t *left,
                                   wordcount_t num_words) {
@@ -843,6 +847,7 @@ uECC_VLI_API void uECC_vli_square(uECC_word_t *result,
    each left[i], result[i..] += left[i] * right. muls is only 32x32->32, so each
    word product is built from four 16x16 products; the halves of left[i] stay in
    r8 / r9 for the whole row. Used at levels 1-3 (and as VLI API fallback at L4+). */
+uECC_NOINLINE
 #if uECC_THUMB1_DO_MULT_UNROLL
 static void thumb1_vli_mult_loop(
 #else
@@ -988,6 +993,7 @@ void uECC_vli_mul4_thumb1(void) {
 #endif
 
 #if uECC_ARM_NEED_12
+uECC_NOINLINE
 static void vli_mult_192(uECC_word_t *result,
                          const uECC_word_t *left,
                          const uECC_word_t *right) {
@@ -1009,6 +1015,7 @@ static void vli_mult_karatsuba_384(uECC_word_t *result, const uECC_word_t *left,
 
 /* Computes result = left * right using the unrolled Thumb-1 code in
    asm_arm_mult_square.inc (uECC_ASM_MULT_UNROLL, default L4+). r14 is clobbered by the bl calls. */
+uECC_NOINLINE
 uECC_VLI_API void uECC_vli_mult(uECC_word_t *result,
                                 const uECC_word_t *left,
                                 const uECC_word_t *right,
@@ -1105,6 +1112,7 @@ uECC_VLI_API void uECC_vli_mult(uECC_word_t *result,
    Phase 1 accumulates the cross products left[i] * left[j] (i < j) with the row
    loop of uECC_vli_mult; phase 2 doubles them and adds the squares left[i]^2 in a
    single pass. */
+uECC_NOINLINE
 #if uECC_THUMB1_DO_MULT_UNROLL
 static void thumb1_vli_square_loop(
 #else
@@ -1289,6 +1297,7 @@ void uECC_vli_sqr4_thumb1(void) {
 #endif
 
 #if uECC_ARM_NEED_12
+uECC_NOINLINE
 static void vli_square_192(uECC_word_t *result, const uECC_word_t *left) {
     register uint32_t *r0 __asm__("r0") = result;
     register const uint32_t *r1 __asm__("r1") = left;
@@ -1307,6 +1316,7 @@ static void vli_square_karatsuba_384(uECC_word_t *result, const uECC_word_t *lef
 
 /* Computes result = left^2 using the unrolled Karatsuba E/O Thumb-1 code in
    asm_arm_thumb1_square.inc (uECC_ASM_MULT_UNROLL, default L4+). r14 is clobbered by the bl calls. */
+uECC_NOINLINE
 uECC_VLI_API void uECC_vli_square(uECC_word_t *result,
                                   const uECC_word_t *left,
                                   wordcount_t num_words) {
@@ -1569,6 +1579,7 @@ uECC_VLI_API uECC_word_t uECC_vli_sub(uECC_word_t *result,
 #endif
 
 #if !defined(asm_mult) || (uECC_ENABLE_VLI_API && (uECC_PLATFORM != uECC_arm_thumb))
+uECC_NOINLINE
 #if defined(asm_mult)
 static void arm_vli_mult_loop(
 #else
@@ -1768,6 +1779,7 @@ uECC_VLI_API void uECC_vli_mult(
 
 #if uECC_SQUARE_FUNC
 #if !defined(asm_square) || (uECC_ENABLE_VLI_API && (uECC_PLATFORM != uECC_arm_thumb))
+uECC_NOINLINE
 #if defined(asm_square)
 static void arm_vli_square_loop(
 #else

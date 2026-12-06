@@ -193,6 +193,7 @@ static void arm_vli_modSub_12(uECC_word_t *result,
 #else
 /* Constant-time 12-word modAdd/modSub fallback for secp384r1 when included alongside
    <= 256-bit curves (which use the fused register-resident asm below). */
+uECC_NOINLINE
 static void arm_vli_modAdd_12(uECC_word_t *result,
                               const uECC_word_t *left,
                               const uECC_word_t *right,
@@ -208,6 +209,7 @@ static void arm_vli_modAdd_12(uECC_word_t *result,
     }
 }
 
+uECC_NOINLINE
 static void arm_vli_modSub_12(uECC_word_t *result,
                               const uECC_word_t *left,
                               const uECC_word_t *right,
@@ -226,6 +228,7 @@ static void arm_vli_modSub_12(uECC_word_t *result,
 #endif /* uECC_ARM_NEED_12 */
 
 #if uECC_ENABLE_VLI_API
+uECC_NOINLINE
 static void arm_vli_modAdd_generic(uECC_word_t *result,
                                    const uECC_word_t *left,
                                    const uECC_word_t *right,
@@ -265,6 +268,7 @@ static void arm_vli_modAdd_generic(uECC_word_t *result,
 #endif
 }
 
+uECC_NOINLINE
 static void arm_vli_modSub_generic(uECC_word_t *result,
                                    const uECC_word_t *left,
                                    const uECC_word_t *right,
@@ -299,6 +303,7 @@ static void arm_vli_modSub_generic(uECC_word_t *result,
    subtraction borrowed and the addition did not carry).
    Assumes that left < mod and right < mod, and that result does not overlap
    mod. */
+uECC_NOINLINE
 uECC_VLI_API void uECC_vli_modAdd(uECC_word_t *result,
                                   const uECC_word_t *left,
                                   const uECC_word_t *right,
@@ -566,6 +571,7 @@ uECC_VLI_API void uECC_vli_modAdd(uECC_word_t *result,
    right, then (mod & -borrow) is added back.
    Assumes that left < mod and right < mod, and that result does not overlap
    mod. */
+uECC_NOINLINE
 uECC_VLI_API void uECC_vli_modSub(uECC_word_t *result,
                                   const uECC_word_t *left,
                                   const uECC_word_t *right,
@@ -780,6 +786,7 @@ uECC_VLI_API void uECC_vli_modSub(uECC_word_t *result,
 #else /* !uECC_CONSTANT_TIME */
 /* Computes result = (left + right) % mod (variable-time, fused in registers):
    skips adding mod back when left + right >= mod. */
+uECC_NOINLINE
 uECC_VLI_API void uECC_vli_modAdd(uECC_word_t *result,
                                   const uECC_word_t *left,
                                   const uECC_word_t *right,
@@ -1023,6 +1030,7 @@ uECC_VLI_API void uECC_vli_modAdd(uECC_word_t *result,
 
 /* Computes result = (left - right) % mod (variable-time, fused in registers):
    skips adding mod when left >= right. */
+uECC_NOINLINE
 uECC_VLI_API void uECC_vli_modSub(uECC_word_t *result,
                                   const uECC_word_t *left,
                                   const uECC_word_t *right,
