@@ -394,9 +394,9 @@ def k1():
     body += ["/* X = c * 977 + c * 2^32. */",
              f"mul.uu {K}, {c0}, w12", f"mov w12, {X0}", f"mov w13, {X1}",
              f"mul.uu {K}, {c1}, w12", f"add {X1}, w12, {X1}", f"addc w13, #0, {X2}",
-             f"add {X2}, {c0}, {X2}", f"addc {c1}, #0, {c1}", f"addc {c2}, #0, {c2}",
-             f"neg {c2}, w11", f"and w11, {K}, w11",   # c2 * 977
-             f"add {X2}, w11, {X2}", f"addc {c1}, #0, {c1}", f"addc {c2}, #0, {c2}"]
+             f"neg {c2}, w11", f"and w11, {K}, w11",   # c2 * 977 (before c0 carry touches c2)
+             f"add {X2}, w11, {X2}",                   # X2 + c2 * 977 <= 977 (no carry)
+             f"add {X2}, {c0}, {X2}", f"addc {c1}, #0, {c1}", f"addc {c2}, #0, {c2}"]
     body += final_small(n, [X0, X1, X2, c1, c2], [977, 0, 1], "w11", ["w12", "w4"], "w1", "w13")
     func("secp256k1",
          "/* Computes result = product % p (secp256k1), constant time.\n"

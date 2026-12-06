@@ -506,9 +506,11 @@ def k1(hw):
         body += mul977_acc(c0, X0, X1, *TMP)
         body += mul977_acc(c1, X1, X2, *TMP)
     t = TMP[0]
-    body += [f"add {c0}, {X2}", f"adc {c1}", f"adc {c2}",
-             f"mov {c2}, {t}", f"inv {t}", f"inc {t}", f"and #977, {t}",   # c2 * 977
-             f"add {t}, {X2}", f"adc {c1}", f"adc {c2}"]
+    # Compute c2 * 977 before adding c0 into (X2, c1, c2), which may carry into c2.
+    # X2 <= 976 (and 0 when c2 == 1), so X2 + c2 * 977 <= 977 never carries.
+    body += [f"mov {c2}, {t}", f"inv {t}", f"inc {t}", f"and #977, {t}",   # c2 * 977
+             f"add {t}, {X2}",
+             f"add {c0}, {X2}", f"adc {c1}", f"adc {c2}"]
     words = Words(n)
     body += final_small(words, [X0, X1, X2, c1, c2], [977, 0, 1], c0, [TMP[0]], TMP[0])
     func("secp256k1",

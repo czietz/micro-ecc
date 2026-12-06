@@ -1482,12 +1482,10 @@ static void vli_mmod_fast_secp256k1(uint16_t *result, uint16_t *product) {
         "mul.uu w7, w3, w12 \n\t"
         "add w9, w12, w9 \n\t"
         "addc w13, #0, w10 \n\t"
-        "add w10, w2, w10 \n\t"
-        "addc w3, #0, w3 \n\t"
-        "addc w5, #0, w5 \n\t"
         "neg w5, w11 \n\t"
         "and w11, w7, w11 \n\t"
         "add w10, w11, w10 \n\t"
+        "add w10, w2, w10 \n\t"
         "addc w3, #0, w3 \n\t"
         "addc w5, #0, w5 \n\t"
         /* e = top word of result + (c + (c >= 0)) * d (read-only pass): 1 if the
