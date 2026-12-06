@@ -1594,10 +1594,16 @@ static void fe25519_sq(uint32_t *r uECC_MAYBE_UNUSED, const uint32_t *a uECC_MAY
 /* ---- Constant-time Niels comb table selection (mul/mla on ARM32/Thumb-2) ---- */
 #if uECC_X25519_COMB && uECC_X25519_ASM_HELPERS && !uECC_USE_ARM_MVE && !uECC_USE_ARM_NEON
 
+#if uECC_USE_X25519_COMB_AFFINE2
+#define uECC_X25519_SC_STRIDE "#64"
+#else
+#define uECC_X25519_SC_STRIDE "#96"
+#endif
+
 #define uECC_X25519_SC_LD(off) \
     "ldr   %[mk], [%[ms], #" #off "] \n\t" \
     "ldm   %[p], {r4, r5, r6, r8} \n\t" \
-    "add   %[p], %[p], #96 \n\t"
+    "add   %[p], %[p], " uECC_X25519_SC_STRIDE " \n\t"
 
 #if uECC_ARM_SELC_MLA
 #define uECC_X25519_SC_FIRST \
@@ -1664,7 +1670,7 @@ uECC_NOINLINE static void fe25519_comb_select(uint32_t *niels_out,
         masks[m] = mk;
     }
 
-    for (j = 0; j < 24u; j += 4u) {
+    for (j = 0; j < (unsigned)(8u * uECC_X25519_COMB_COORDS); j += 4u) {
         const uint32_t *p = tbl + j;
         uint32_t a0, a1, a2, a3, mk;
         __asm__ volatile (
@@ -1734,6 +1740,7 @@ uECC_NOINLINE static void fe25519_comb_select(uint32_t *niels_out,
             "eor   r10, r10, r11 \n\t"
             "stm   r0, {r3-r6} \n\t"
             "stm   r1!, {r7-r10} \n\t"
+#if !uECC_USE_X25519_COMB_AFFINE2
             /* Negate d2xy[0..7] mod (2^256 - 38) when r2 == -1 (table entries < p < 2^256 - 38). */
             "ldm   r1, {r3-r6} \n\t"
             "mvn   r11, #37 \n\t"
@@ -1773,6 +1780,7 @@ uECC_NOINLINE static void fe25519_comb_select(uint32_t *niels_out,
             "and   r10, r10, r2 \n\t"
             "eor   r6, r6, r10 \n\t"
             "stm   r1, {r3-r6} \n\t"
+#endif
             RESUME_SYNTAX
             : "+r" (r0), "+r" (r1), "+r" (r2)
             :
@@ -1783,6 +1791,7 @@ uECC_NOINLINE static void fe25519_comb_select(uint32_t *niels_out,
 #define asm_fe25519_comb_select 1
 
 #undef uECC_X25519_SC_LD
+#undef uECC_X25519_SC_STRIDE
 #undef uECC_X25519_SC_FIRST
 #undef uECC_X25519_SC_NEXT
 #undef uECC_X25519_SC_ALL
@@ -2193,8 +2202,13 @@ uECC_NOINLINE static void fe25519_comb_select(uint32_t *niels_out,
                                               uint8_t idx,
                                               uint8_t neg) {
     uint32_t masks[uECC_X25519_COMB_PTS];
+#if !uECC_USE_X25519_COMB_AFFINE2
     uint32_t nmask = (uint32_t)0 - (uint32_t)neg;
     uint32_t st = 88u; /* 96 - 8 */
+#else
+    uint32_t st = 56u; /* 64 - 8 */
+    (void)tmp;
+#endif
     unsigned j;
     uint8_t m;
 
@@ -2205,7 +2219,7 @@ uECC_NOINLINE static void fe25519_comb_select(uint32_t *niels_out,
         masks[m] = mk;
     }
 
-    for (j = 0; j < 24u; j += 2u) {
+    for (j = 0; j < (unsigned)(8u * uECC_X25519_COMB_COORDS); j += 2u) {
         const uint32_t *p = tbl + j;
         uint32_t a0 = 0, a1 = 0, mk;
         __asm__ volatile (
@@ -2221,6 +2235,7 @@ uECC_NOINLINE static void fe25519_comb_select(uint32_t *niels_out,
     }
 
     fe25519_cswap(niels_out, niels_out + 8, (uint32_t)neg);
+#if !uECC_USE_X25519_COMB_AFFINE2
     uECC_vli_clear(tmp, 8);
     fe25519_sub(tmp, tmp, niels_out + 16);
     uECC_BARRIER_G(nmask);
@@ -2228,6 +2243,7 @@ uECC_NOINLINE static void fe25519_comb_select(uint32_t *niels_out,
         uint32_t *d = niels_out + 16u + j;
         *d ^= (*d ^ tmp[j]) & nmask;
     }
+#endif
 }
 #define asm_fe25519_comb_select 1
 #undef uECC_T1_X25519_SC_ENT

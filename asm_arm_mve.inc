@@ -630,6 +630,67 @@ static void ct_select_ram_point(uECC_word_t *ox,
    ============================================================================ */
 
 #if uECC_X25519_COMB
+#if uECC_USE_X25519_COMB_AFFINE2
+/* Single-pass MVE CT 2-coord affine comb selector (64 B = 4 Q-regs):
+   4 vldrw.u32 + vpsel per entry and MVE yp <-> ym swap (no d2xy negation). */
+#define asm_fe25519_comb_select 1
+uECC_MAYBE_UNUSED uECC_NOINLINE
+static void fe25519_comb_select(uint32_t *niels_out,
+                                uint32_t *tmp,
+                                const uint32_t *tbl,
+                                uint8_t idx,
+                                uint8_t neg) {
+    const uint32_t *p = tbl;
+    uint32_t r_idx = (uint32_t)idx;
+    uint32_t r_neg = (uint32_t)neg;
+    uint32_t r_one = 1u;
+    uint32_t r_pts = (uint32_t)uECC_X25519_COMB_PTS;
+    (void)tmp;
+
+    __asm__ volatile (
+        ".syntax unified \n\t"
+        "veor      q0, q0, q0 \n\t"
+        "veor      q1, q1, q1 \n\t"
+        "veor      q2, q2, q2 \n\t"
+        "veor      q3, q3, q3 \n\t"
+        "veor      q7, q7, q7 \n\t"
+        "dls       lr, %[pts] \n\t"
+        "1: \n\t"
+        "vcmp.u32  eq, q7, %[idx] \n\t"
+        "vldrw.u32 q6, [%[p]], #16 \n\t"
+        "vpsel     q0, q6, q0 \n\t"
+        "vldrw.u32 q6, [%[p]], #16 \n\t"
+        "vpsel     q1, q6, q1 \n\t"
+        "vldrw.u32 q6, [%[p]], #16 \n\t"
+        "vpsel     q2, q6, q2 \n\t"
+        "vldrw.u32 q6, [%[p]], #16 \n\t"
+        "vpsel     q3, q6, q3 \n\t"
+        "vadd.i32  q7, q7, %[one] \n\t"
+        "le        lr, 1b \n\t"
+        "veor      q7, q7, q7 \n\t"
+        "vcmp.u32  ne, q7, %[neg] \n\t"
+        "vpsel     q6, q2, q0 \n\t"
+        "vpsel     q2, q0, q2 \n\t"
+        "vstrw.32  q6, [%[out], #0] \n\t"
+        "vstrw.32  q2, [%[out], #32] \n\t"
+        "vpsel     q6, q3, q1 \n\t"
+        "vpsel     q3, q1, q3 \n\t"
+        "vstrw.32  q6, [%[out], #16] \n\t"
+        "vstrw.32  q3, [%[out], #48] \n\t"
+        "veor      q0, q0, q0 \n\t"
+        "veor      q1, q1, q1 \n\t"
+        "veor      q2, q2, q2 \n\t"
+        "veor      q3, q3, q3 \n\t"
+        "veor      q6, q6, q6 \n\t"
+        "veor      q7, q7, q7 \n\t"
+        "vcmp.u32  ne, q0, q0 \n\t"
+        : [p] "+&r" (p)
+        : [out] "r" (niels_out), [idx] "r" (r_idx), [neg] "r" (r_neg),
+          [one] "r" (r_one), [pts] "r" (r_pts)
+        : "q0", "q1", "q2", "q3", "q6", "q7", "lr", "memory"
+    );
+}
+#else
 /* Single-pass MVE constant-time Niels comb selector (96 B = 6 Q-regs) using
    vldrw.u32 + vcmp.u32 + vpsel + dls/le, with MVE yp <-> ym swap and constant-time
    d2xy negation mod (2^256 - 38). Wipes q0..q7 and clears VPR.P0 on exit. */
@@ -735,6 +796,7 @@ static void fe25519_comb_select(uint32_t *niels_out,
         );
     }
 }
+#endif /* uECC_USE_X25519_COMB_AFFINE2 */
 #endif /* uECC_X25519_COMB */
 
 
@@ -1592,6 +1654,46 @@ uECC_MAYBE_UNUSED static void mve_ed10_add_niels(mve_ed10_pt *P,
     }
 }
 
+#if uECC_USE_X25519_COMB_AFFINE2
+typedef struct {
+    mve_fe10 yp, ym;
+} mve_ed10_aff2;
+
+/* d/2 = (-121665/243332) mod (2^255 - 19). */
+static const uint32_t MVE_ED25519_DHALF_8X32[8] = {
+    0x09acbc48u, 0xbaf5a6e5u, 0xa0a0ec55u, 0x00380526u,
+    0xbbbcf44cu, 0xc663a03cu, 0x15b7ff39u, 0x6901b677u
+};
+
+uECC_MAYBE_UNUSED static void mve_ed10_add_aff2(mve_ed10_pt *P,
+                                                const mve_ed10_aff2 *N,
+                                                const mve_fe10 *dh,
+                                                int need_T,
+                                                int need_X,
+                                                uint32_t S[24]) {
+    mve_fe10 t0, t1, A, B, C, D, E, F, G, H;
+    mve_fe10_addsub(&t0, &t1, &P->Y, &P->X);  /* t0 = Y+X, t1 = Y-X */
+    mve_fe10_mul_inner(&B, &t0, &N->yp, S);   /* B = (Y+X)*(y+x) */
+    mve_fe10_mul_inner(&A, &t1, &N->ym, S);   /* A = (Y-X)*(y-x) */
+    mve_fe10_addsub(&t0, &t1, &N->yp, &N->ym);/* t0 = 2*y, t1 = 2*x */
+    mve_fe10_mul_inner(&C, &t0, &t1, S);      /* C = 4*x*y */
+    mve_fe10_mul_inner(&C, &C, dh, S);        /* C = 2*d*x*y */
+    mve_fe10_mul_inner(&C, &P->T, &C, S);     /* C = 2*d*x*y*T */
+    mve_fe10_add(&D, &P->Z, &P->Z);           /* D = 2*Z */
+    mve_fe10_addsub(&H, &E, &B, &A);          /* H = B+A, E = B-A */
+    mve_fe10_add(&G, &D, &C);                 /* G = D+C */
+    mve_fe10_sub4p_carry(&F, &D, &C);         /* F = D-C */
+    if (need_X) {
+        mve_fe10_mul_inner(&P->X, &E, &F, S);
+    }
+    mve_fe10_mul_inner(&P->Y, &G, &H, S);
+    mve_fe10_mul_inner(&P->Z, &F, &G, S);
+    if (need_T) {
+        mve_fe10_mul_inner(&P->T, &E, &H, S);
+    }
+}
+#endif /* uECC_USE_X25519_COMB_AFFINE2 */
+
 #if uECC_X25519_COMB
 /* MVE fixed-base comb scalar mult (both uECC_C25519_COMB_ODD=0 and 1). */
 uECC_NOINLINE static void mve_ed25519_scalarmult_base_comb(uint32_t X_out[8],
@@ -1607,8 +1709,14 @@ uECC_NOINLINE static void mve_ed25519_scalarmult_base_comb(uint32_t X_out[8],
                                                            const uint32_t *comb_tbl,
                                                            int need_X) {
     mve_ed10_pt P;
+#if uECC_USE_X25519_COMB_AFFINE2
+    mve_ed10_aff2 N;
+    mve_fe10 dh;
+    uint32_t niels_raw[16], tmp8[8], S[24];
+#else
     mve_ed10_niels N;
     uint32_t niels_raw[24], tmp8[8], S[24];
+#endif
     int j, t, i;
     const int b = uECC_X25519_COMB_D / uECC_X25519_COMB_TABLES;
 #if !uECC_C25519_COMB_ODD
@@ -1629,6 +1737,9 @@ uECC_NOINLINE static void mve_ed25519_scalarmult_base_comb(uint32_t X_out[8],
 #endif
 #endif
 
+#if uECC_USE_X25519_COMB_AFFINE2
+    mve_fe10_from8x32(&dh, MVE_ED25519_DHALF_8X32);
+#endif
     for (i = 0; i < 12; ++i) { P.X.v[i] = 0u; P.T.v[i] = 0u; }
     mve_fe10_from8x32(&P.Z, z_rand);
     P.Y = P.Z;
@@ -1642,7 +1753,8 @@ uECC_NOINLINE static void mve_ed25519_scalarmult_base_comb(uint32_t X_out[8],
             int top_pos = col + (uECC_X25519_COMB_TEETH - 1) * uECC_X25519_COMB_D;
             uint8_t neg = (uint8_t)(((m[top_pos >> 3] >> (top_pos & 7)) & 1u) ^ 1u);
             uint8_t idx = 0u;
-            const uint32_t *tbl = comb_tbl + (unsigned)t * (unsigned)uECC_X25519_COMB_PTS * 24u;
+            const uint32_t *tbl = comb_tbl + (unsigned)t * (unsigned)uECC_X25519_COMB_PTS *
+                (unsigned)(8u * uECC_X25519_COMB_COORDS);
 #if uECC_C25519_COMB_ODD
             int last_step = (j == 0) && (t == uECC_X25519_COMB_TABLES - 1);
 #endif
@@ -1660,6 +1772,15 @@ uECC_NOINLINE static void mve_ed25519_scalarmult_base_comb(uint32_t X_out[8],
             fe25519_comb_select(niels_raw, tmp8, tbl, idx, neg);
             mve_fe10_from8x32(&N.yp, niels_raw);
             mve_fe10_from8x32(&N.ym, niels_raw + 8);
+#if uECC_USE_X25519_COMB_AFFINE2
+            mve_ed10_add_aff2(&P, &N, &dh, need_T,
+#if uECC_C25519_COMB_ODD
+                              last_step ? need_X : 1,
+#else
+                              1,
+#endif
+                              S);
+#else
             mve_fe10_from8x32(&N.d2xy, niels_raw + 16);
             mve_ed10_add_niels(&P, &N, need_T,
 #if uECC_C25519_COMB_ODD
@@ -1668,6 +1789,7 @@ uECC_NOINLINE static void mve_ed25519_scalarmult_base_comb(uint32_t X_out[8],
                                1,
 #endif
                                S);
+#endif
         }
     }
 
@@ -1676,18 +1798,22 @@ uECC_NOINLINE static void mve_ed25519_scalarmult_base_comb(uint32_t X_out[8],
     {
         uint32_t mask = (uint32_t)0 - is_even;
         uECC_BARRIER_G(mask);
-        for (u = 0; u < 24u; ++u) {
+        for (u = 0; u < (unsigned)(8u * uECC_X25519_COMB_COORDS); ++u) {
             uint32_t id_w = (u == 0u || u == 8u) ? 1u : 0u;
             niels_raw[u] = (neg_B[u] & mask) | (id_w & ~mask);
         }
     }
 #else
-    for (u = 0; u < 24u; ++u) niels_raw[u] = neg_B[u];
+    for (u = 0; u < (unsigned)(8u * uECC_X25519_COMB_COORDS); ++u) niels_raw[u] = neg_B[u];
 #endif
     mve_fe10_from8x32(&N.yp, niels_raw);
     mve_fe10_from8x32(&N.ym, niels_raw + 8);
+#if uECC_USE_X25519_COMB_AFFINE2
+    mve_ed10_add_aff2(&P, &N, &dh, 0, need_X, S);
+#else
     mve_fe10_from8x32(&N.d2xy, niels_raw + 16);
     mve_ed10_add_niels(&P, &N, 0, need_X, S);
+#endif
 #endif
 
     if (need_X) mve_fe10_to8x32(X_out, &P.X);
@@ -1829,7 +1955,18 @@ static void mve_ed10_add_cached(mve_ed10_pt *P, const mve_ed10_cached *C,
     }
 }
 
-static void mve_ed10_add_niels_rom_vt(mve_ed10_pt *P, const uint32_t *pt,
+#if uECC_USE_X25519_COMB_AFFINE2
+uECC_MAYBE_UNUSED static void mve_ed10_add_aff2_rom_vt(mve_ed10_pt *P, const uint32_t *pt,
+                                                       const mve_fe10 *dh, int neg,
+                                                       int need_T, uint32_t S[24]) {
+    mve_ed10_aff2 N;
+    mve_fe10_from8x32(neg ? &N.ym : &N.yp, pt);
+    mve_fe10_from8x32(neg ? &N.yp : &N.ym, pt + 8);
+    mve_ed10_add_aff2(P, &N, dh, need_T, 1, S);
+}
+#endif
+
+uECC_MAYBE_UNUSED static void mve_ed10_add_niels_rom_vt(mve_ed10_pt *P, const uint32_t *pt,
                                       int neg, int need_T, uint32_t S[24]) {
     mve_ed10_niels N;
     mve_fe10 t0, t1, A, B, C, D, E, F, G, H;
@@ -1926,6 +2063,10 @@ uECC_NOINLINE static void mve_ed25519_double_scalarmult(
     {
         const int b = uECC_X25519_COMB_D / uECC_X25519_COMB_TABLES;
         uint8_t s_nz = 0u;
+#if uECC_USE_X25519_COMB_AFFINE2
+        mve_fe10 dh;
+        mve_fe10_from8x32(&dh, MVE_ED25519_DHALF_8X32);
+#endif
         if (s) {
             for (u = 0; u < 32u; ++u) s_nz |= s[u];
         }
@@ -1946,8 +2087,13 @@ uECC_NOINLINE static void mve_ed25519_double_scalarmult(
                         idx |= (uint8_t)((bit ^ neg) << ti);
                     }
                     pt = x25519_comb_table +
-                         ((unsigned)t * (unsigned)uECC_X25519_COMB_PTS + (unsigned)idx) * 24u;
+                         ((unsigned)t * (unsigned)uECC_X25519_COMB_PTS + (unsigned)idx) *
+                         (unsigned)(8u * uECC_X25519_COMB_COORDS);
+#if uECC_USE_X25519_COMB_AFFINE2
+                    mve_ed10_add_aff2_rom_vt(&P, pt, &dh, (int)neg, 1, S);
+#else
                     mve_ed10_add_niels_rom_vt(&P, pt, (int)neg, 1, S);
+#endif
                 }
             }
             if (i == kpos) {
@@ -1962,7 +2108,11 @@ uECC_NOINLINE static void mve_ed25519_double_scalarmult(
             }
         }
         if (s_nz && ((s[0] & 1u) == 0u)) {
+#if uECC_USE_X25519_COMB_AFFINE2
+            mve_ed10_add_aff2_rom_vt(&P, x25519_comb_neg_B, &dh, 0, 0, S);
+#else
             mve_ed10_add_niels_rom_vt(&P, x25519_comb_neg_B, 0, 0, S);
+#endif
         }
     }
 #else
@@ -2088,6 +2238,10 @@ uECC_NOINLINE static void mve_ed25519_halfsize_scalarmult(
     {
         const int b = uECC_X25519_COMB_D / uECC_X25519_COMB_TABLES;
         uint8_t w_nz = 0u;
+#if uECC_USE_X25519_COMB_AFFINE2
+        mve_fe10 dh;
+        mve_fe10_from8x32(&dh, MVE_ED25519_DHALF_8X32);
+#endif
         if (w) {
             for (u = 0; u < 32u; ++u) w_nz |= w[u];
         }
@@ -2108,8 +2262,13 @@ uECC_NOINLINE static void mve_ed25519_halfsize_scalarmult(
                         idx |= (uint8_t)((bit ^ neg) << ti);
                     }
                     pt = x25519_comb_table +
-                         ((unsigned)t * (unsigned)uECC_X25519_COMB_PTS + (unsigned)idx) * 24u;
+                         ((unsigned)t * (unsigned)uECC_X25519_COMB_PTS + (unsigned)idx) *
+                         (unsigned)(8u * uECC_X25519_COMB_COORDS);
+#if uECC_USE_X25519_COMB_AFFINE2
+                    mve_ed10_add_aff2_rom_vt(&P, pt, &dh, (int)neg, 1, S);
+#else
                     mve_ed10_add_niels_rom_vt(&P, pt, (int)neg, 1, S);
+#endif
                 }
             }
             if (i == rpos) {
@@ -2131,7 +2290,11 @@ uECC_NOINLINE static void mve_ed25519_halfsize_scalarmult(
             }
         }
         if (w_nz && ((w[0] & 1u) == 0u)) {
+#if uECC_USE_X25519_COMB_AFFINE2
+            mve_ed10_add_aff2_rom_vt(&P, x25519_comb_neg_B, &dh, 0, 0, S);
+#else
             mve_ed10_add_niels_rom_vt(&P, x25519_comb_neg_B, 0, 0, S);
+#endif
         }
     }
 #else

@@ -2948,6 +2948,69 @@ uECC_NOINLINE static void fe25519_reduce512(uint8_t *result, uint8_t *product) {
 #endif
 #define uECC_AVR_FE_SC_BYTE(R) "lpm %[t], Z+ \n\t and %[t], %[mask] \n\t or " #R ", %[t] \n\t"
 
+#if uECC_USE_X25519_COMB_AFFINE2
+/* Constant-time AVR assembly 2-coord affine fe25519_comb_select (PROGMEM lpm).
+   Scans all PTS 64-byte (yp, ym) entries in 8 x 8-byte chunks and swaps yp <-> ym if neg == 1. */
+uECC_NOINLINE static void fe25519_comb_select(uint8_t *niels_out,
+                                              uint8_t *tmp,
+                                              const uint8_t *tbl,
+                                              uint8_t idx,
+                                              uint8_t neg) {
+    uint8_t m, mask, t, cnt;
+    (void)tmp;
+    __asm__ volatile (
+        "ldi %[cnt], 8 \n\t"
+        "1: \n\t"
+        "clr r18 \n\t" "clr r19 \n\t" "clr r20 \n\t" "clr r21 \n\t"
+        "clr r22 \n\t" "clr r23 \n\t" "clr r24 \n\t" "clr r25 \n\t"
+        "push r30 \n\t"
+        "push r31 \n\t"
+        "clr %[m] \n\t"
+        "2: \n\t"
+        "mov %[t], %[m] \n\t"
+        "eor %[t], %[idx] \n\t"
+        "neg %[t] \n\t"
+        "sbc %[mask], %[mask] \n\t"
+        "com %[mask] \n\t"
+        uECC_AVR_FE_SC_BYTE(r18) uECC_AVR_FE_SC_BYTE(r19) uECC_AVR_FE_SC_BYTE(r20) uECC_AVR_FE_SC_BYTE(r21)
+        uECC_AVR_FE_SC_BYTE(r22) uECC_AVR_FE_SC_BYTE(r23) uECC_AVR_FE_SC_BYTE(r24) uECC_AVR_FE_SC_BYTE(r25)
+        "adiw r30, 56 \n\t"             /* stride 64 - 8 = 56 bytes */
+        "inc %[m] \n\t"
+        "cpi %[m], " uECC_AVR_FE_SC_PTS " \n\t"
+        "brne 2b \n\t"
+        "st X+, r18 \n\t" "st X+, r19 \n\t" "st X+, r20 \n\t" "st X+, r21 \n\t"
+        "st X+, r22 \n\t" "st X+, r23 \n\t" "st X+, r24 \n\t" "st X+, r25 \n\t"
+        "pop r31 \n\t"
+        "pop r30 \n\t"
+        "adiw r30, 8 \n\t"
+        "dec %[cnt] \n\t"
+        "brne 1b \n\t"
+        /* X = niels_out + 64: set Z = ym (out + 32), X = yp (out + 0). */
+        "movw r30, r26 \n\t"
+        "sbiw r30, 32 \n\t"
+        "sbiw r26, 32 \n\t"
+        "sbiw r26, 32 \n\t"
+        "neg %[neg] \n\t"
+        "ldi %[cnt], 32 \n\t"
+        "3: \n\t"
+        "ld r18, X \n\t"
+        "ld r19, Z \n\t"
+        "mov r20, r18 \n\t"
+        "eor r20, r19 \n\t"
+        "and r20, %[neg] \n\t"
+        "eor r18, r20 \n\t"
+        "eor r19, r20 \n\t"
+        "st X+, r18 \n\t"
+        "st Z+, r19 \n\t"
+        "dec %[cnt] \n\t"
+        "brne 3b \n\t"
+        : "+x" (niels_out), "+z" (tbl), [neg] "+r" (neg),
+          [m] "=&d" (m), [mask] "=&r" (mask), [t] "=&r" (t), [cnt] "=&d" (cnt)
+        : [idx] "r" (idx)
+        : "r18", "r19", "r20", "r21", "r22", "r23", "r24", "r25", "cc", "memory"
+    );
+}
+#else
 /* Constant-time AVR assembly fe25519_comb_select (PROGMEM lpm).
    Scans all PTS 96-byte Niels entries in 12 x 8-byte register chunks, swaps yp <-> ym
    if neg == 1, and negates d2xy mod (2^256 - 38) via (x ^ nmask) - (37 & nmask). */
@@ -3028,6 +3091,7 @@ uECC_NOINLINE static void fe25519_comb_select(uint8_t *niels_out,
         : "r18", "r19", "r20", "r21", "r22", "r23", "r24", "r25", "cc", "memory"
     );
 }
+#endif
 #define asm_fe25519_comb_select 1
 #undef uECC_AVR_FE_SC_PTS
 #undef uECC_AVR_FE_SC_BYTE
@@ -3334,7 +3398,7 @@ uECC_NOINLINE static void fe25519_cswap(uint16_t *a, uint16_t *b, uint16_t swap)
 #define asm_fe25519_cswap 1
 #endif /* (uECC_SUPPORTS_x25519 && !uECC_X25519_PTR_SWAP) || uECC_X25519_COMB || uECC_SUPPORTS_ed25519 */
 
-#if uECC_SUPPORTS_x25519
+#if uECC_SUPPORTS_x25519 || uECC_X25519_AFFINE2_USE_MUL121665
 /* fe25519_mul121665(r, a): r = (121665 * a) mod (2^256 - 38), constant time, aliasing-safe. */
 #if (uECC_MSP430_HWMULT == 32)
 /* MPY32: single-pass pre-fold of top 32-bit limb a_32[7] * 0x01DB41, then 7 x 32-bit MPY32
@@ -3632,7 +3696,7 @@ uECC_NOINLINE static void fe25519_mul121665(uint16_t *r, const uint16_t *a) {
 #define asm_fe25519_mul121665 1
 #endif /* fe25519_mul121665 HWMULT */
 
-#if !uECC_X25519_COMB
+#if uECC_SUPPORTS_x25519 && !uECC_X25519_COMB
 /* fe25519_mul9(r, a): r = (9 * a) mod (2^256 - 38), constant time, aliasing-safe. */
 #if (uECC_MSP430_HWMULT == 32)
 /* MPY32: single-pass pre-fold + 7 x 32-bit 16x32 MPY=9 with @r14+ = &RES0 streaming. */
@@ -7908,6 +7972,74 @@ uECC_NOINLINE static void fe25519_reduce512(uint16_t *result, uint16_t *product)
     #define uECC_MSP_FE_SC_PTS "#8"
 #endif
 
+#if uECC_USE_X25519_COMB_AFFINE2
+/* Constant-time MSP430/MSP430X assembly 2-coord affine fe25519_comb_select (small & -mlarge).
+   Scans all PTS 64-byte (yp, ym) entries in 8 x 4-word chunks and conditionally swaps yp <-> ym. */
+uECC_NOINLINE static void fe25519_comb_select(uint16_t *niels_out,
+                                              uint16_t *tmp,
+                                              const uint16_t *tbl,
+                                              uint8_t idx,
+                                              uint8_t neg) {
+    register uint16_t *r12 __asm__("r12") = niels_out;
+    register const uint16_t *r13 __asm__("r13") = tbl;
+    register uint16_t r14 __asm__("r14") = (uint16_t)idx;
+    register uint16_t r15 __asm__("r15") = (uint16_t)neg;
+    (void)tmp;
+    __asm__ volatile (
+        "mov #8, r10 \n\t"
+        "1: \n\t"
+        "clr r6 \n\t"
+        "clr r7 \n\t"
+        "clr r8 \n\t"
+        "clr r9 \n\t"
+        uECC_MSP430_MOVA " r13, r11 \n\t"
+        "clr r4 \n\t"
+        "2: \n\t"
+        "mov r4, r5 \n\t"
+        "xor r14, r5 \n\t"
+        "cmp #1, r5 \n\t"
+        "subc r5, r5 \n\t"
+        uECC_MSP430_PUSH("r14")
+        "mov @r11+, r14 \n\t" "and r5, r14 \n\t" "bis r14, r6 \n\t"
+        "mov @r11+, r14 \n\t" "and r5, r14 \n\t" "bis r14, r7 \n\t"
+        "mov @r11+, r14 \n\t" "and r5, r14 \n\t" "bis r14, r8 \n\t"
+        "mov @r11+, r14 \n\t" "and r5, r14 \n\t" "bis r14, r9 \n\t"
+        uECC_MSP430_POP("r14")
+        uECC_MSP430_ADDA " #56, r11 \n\t"   /* stride 64 - 8 = 56 bytes */
+        "inc r4 \n\t"
+        "cmp " uECC_MSP_FE_SC_PTS ", r4 \n\t"
+        "jnz 2b \n\t"
+        "mov r6, 0(r12) \n\t"
+        "mov r7, 2(r12) \n\t"
+        "mov r8, 4(r12) \n\t"
+        "mov r9, 6(r12) \n\t"
+        uECC_MSP430_ADDA " #8, r12 \n\t"
+        uECC_MSP430_ADDA " #8, r13 \n\t"
+        "dec r10 \n\t"
+        "jnz 1b \n\t"
+        /* r12 is at out + 64! Compute nmask in r15 = -neg, swap yp <-> ym (16 words). */
+        "inv r15 \n\t"
+        "inc r15 \n\t"
+        uECC_MSP430_SUBA " #64, r12 \n\t"   /* r12 = yp */
+        uECC_MSP430_MOVA " r12, r13 \n\t"
+        uECC_MSP430_ADDA " #32, r13 \n\t"   /* r13 = ym */
+        "mov #16, r10 \n\t"
+        "3: \n\t"
+        "mov @r12, r6 \n\t"
+        "xor @r13, r6 \n\t"
+        "and r15, r6 \n\t"
+        "xor r6, 0(r12) \n\t"
+        "xor r6, 0(r13) \n\t"
+        uECC_MSP430_ADDA " #2, r12 \n\t"
+        uECC_MSP430_ADDA " #2, r13 \n\t"
+        "dec r10 \n\t"
+        "jnz 3b \n\t"
+        : "+r" (r12), "+r" (r13), "+r" (r14), "+r" (r15)
+        :
+        : "r4", "r5", "r6", "r7", "r8", "r9", "r10", "r11", "cc", "memory"
+    );
+}
+#else
 /* Constant-time MSP430/MSP430X assembly fe25519_comb_select (small & -mlarge).
    Scans all PTS 96-byte Niels entries in 12 x 4-word register chunks, conditionally swaps
    yp <-> ym, and negates d2xy mod (2^256 - 38) via Pass A (XOR nmask) + Pass B (sub 37&nmask). */
@@ -8006,6 +8138,7 @@ uECC_NOINLINE static void fe25519_comb_select(uint16_t *niels_out,
         : "r4", "r5", "r6", "r7", "r8", "r9", "r10", "r11", "cc", "memory"
     );
 }
+#endif
 #define asm_fe25519_comb_select 1
 #undef uECC_MSP_FE_SC_PTS
 #endif /* uECC_X25519_COMB && uECC_MCU_X25519_COMB_ASM */

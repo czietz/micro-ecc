@@ -769,6 +769,101 @@ uECC_INLINE void x64_avx2_load_niels(x64_avx2_u64x4 C[10], const uint64_t niels[
     }
 }
 
+#if uECC_USE_X25519_COMB_AFFINE2
+/* Load a 64-byte 2-coord affine point (yp=y+x, ym=y-x), conditionally negate (swap yp<->ym),
+   and pack C = (yp, ym, 4*x*y, 2) in 4-way AVX2 10x25.5 lanes. */
+uECC_X64_TARGET_AVX2
+uECC_INLINE void x64_avx2_load_aff2_cneg(x64_avx2_u64x4 C[10],
+                                         const uint64_t aff2[8],
+                                         uint64_t neg) {
+    static const uint64_t p2[10] = {
+        X64_AVX2_2P0, X64_AVX2_2PO, X64_AVX2_2PE, X64_AVX2_2PO, X64_AVX2_2PE,
+        X64_AVX2_2PO, X64_AVX2_2PE, X64_AVX2_2PO, X64_AVX2_2PE, X64_AVX2_2PO
+    };
+    uint64_t adj[8], yp[10], ym[10];
+    x64_avx2_u64x4 va[10], vb[10], xy4[10];
+    uint64_t ng = neg, mask;
+    int i;
+    uECC_BARRIER_R(ng);
+    mask = (uint64_t)0 - ng;
+    uECC_BARRIER_G(mask);
+    for (i = 0; i < 4; ++i) {
+        uint64_t a = aff2[i], b = aff2[i + 4];
+        uint64_t d = (a ^ b) & mask;
+        adj[i] = a ^ d;
+        adj[i + 4] = b ^ d;
+    }
+    x64_avx2_fe_to_10(yp, adj);
+    x64_avx2_fe_to_10(ym, adj + 4);
+    for (i = 0; i < 10; ++i) {
+        x64_avx2_u64x4 a = { yp[i] + ym[i], 0ull, 0ull, 0ull };
+        x64_avx2_u64x4 b = { yp[i] + p2[i] - ym[i], 0ull, 0ull, 0ull };
+        va[i] = a;
+        vb[i] = b;
+    }
+    x64_avx2_carry_weak(va);
+    x64_avx2_carry_weak(vb);
+    x64_avx2_mul4(xy4, va, vb);
+    {
+        x64_avx2_u64x4 v0 = { yp[0], ym[0], xy4[0][0], 2ull };
+        C[0] = v0;
+    }
+    for (i = 1; i < 10; ++i) {
+        x64_avx2_u64x4 vi = { yp[i], ym[i], xy4[i][0], 0ull };
+        C[i] = vi;
+    }
+}
+
+/* Complete 4-way AVX2 addition P += C_aff2 where C_aff2 = (yp, ym, 4*x*y, 2):
+   absorbs d = -121665/121666 via 10-limb vpmuludq by [243332, 243332, 121665, 243332]. */
+uECC_MAYBE_UNUSED uECC_NOINLINE uECC_X64_TARGET_AVX2
+static void x64_avx2_ed_add_aff2(x64_avx2_u64x4 P[10], const x64_avx2_u64x4 C[10]) {
+    const x64_avx2_u64x4 p2_0 = { X64_AVX2_2P0, X64_AVX2_2P0, X64_AVX2_2P0, X64_AVX2_2P0 };
+    const x64_avx2_u64x4 p2_e = { X64_AVX2_2PE, X64_AVX2_2PE, X64_AVX2_2PE, X64_AVX2_2PE };
+    const x64_avx2_u64x4 p2_o = { X64_AVX2_2PO, X64_AVX2_2PO, X64_AVX2_2PO, X64_AVX2_2PO };
+    const x64_avx2_u64x4 k = { 243332ull, 243332ull, 121665ull, 243332ull };
+    x64_avx2_u64x4 u[10], m1[10], op1[10], op2[10];
+    int i;
+
+#define _AA2_U(k_) do { \
+        x64_avx2_u64x4 p2 = X64_AVX2_2P_VEC(k_); \
+        x64_avx2_u64x4 psw = X64_AVX2_SHUFD(0x4E, P[k_]); \
+        x64_avx2_u64x4 sm = P[k_] + psw; \
+        x64_avx2_u64x4 df = psw + p2 - P[k_]; \
+        u[k_] = X64_AVX2_BLEND(0x2, X64_AVX2_BLEND(0x1, psw, sm), X64_AVX2_SHUFD(0x44, df)); \
+    } while (0)
+    X64_AVX2_STEP10(_AA2_U);
+#undef _AA2_U
+    x64_avx2_carry_weak(u);
+    x64_avx2_mul4(m1, u, C);
+    for (i = 0; i < 10; ++i) {
+        m1[i] = x64_avx2_muludq(m1[i], k);
+    }
+    x64_avx2_carry_full(m1);
+
+    /* m1 = (B', A', -C', D') -> sm = (H', H', F', F'), df = (E', -E', -G', G')
+       Pack u = (H', E', G', F'). */
+#define _AA2_HEGF(k_) do { \
+        x64_avx2_u64x4 p2 = X64_AVX2_2P_VEC(k_); \
+        x64_avx2_u64x4 sw = X64_AVX2_SHUFD(0x4E, m1[k_]); \
+        x64_avx2_u64x4 sm = m1[k_] + sw; \
+        x64_avx2_u64x4 df = m1[k_] + p2 - sw; \
+        u[k_] = X64_AVX2_BLEND(0x4, X64_AVX2_BLEND(0x2, sm, X64_AVX2_SHUFD(0x44, df)), X64_AVX2_SHUFD(0xEE, df)); \
+    } while (0)
+    X64_AVX2_STEP10(_AA2_HEGF);
+#undef _AA2_HEGF
+    x64_avx2_carry_weak(u);
+
+#define _AA2_OP(k_) do { \
+        op1[k_] = X64_AVX2_PERM(0x79, u[k_]); \
+        op2[k_] = X64_AVX2_PERM(0x23, u[k_]); \
+    } while (0)
+    X64_AVX2_STEP10(_AA2_OP);
+#undef _AA2_OP
+    x64_avx2_mul4(P, op1, op2);
+}
+#endif /* uECC_USE_X25519_COMB_AFFINE2 */
+
 /* Negate a cached/Niels point (swap lane 0 <-> 1, negate lane 2 = 2p - lane2). */
 uECC_X64_TARGET_AVX2
 uECC_INLINE void x64_avx2_neg_cached(x64_avx2_u64x4 dst[10], const x64_avx2_u64x4 src[10]) {
@@ -966,7 +1061,7 @@ static void x64_ed25519_scalarmult_base_comb_avx2(uint64_t X_out[4],
 #endif
     uint64_t z_10[10];
     x64_avx2_u64x4 P[10], C[10];
-    uint64_t niels[12];
+    uint64_t niels[4 * uECC_X25519_COMB_COORDS];
     int j, t, i;
     const int b = uECC_X25519_COMB_D / uECC_X25519_COMB_TABLES;
 
@@ -1000,13 +1095,49 @@ static void x64_ed25519_scalarmult_base_comb_avx2(uint64_t X_out[4],
             uint8_t neg = (uint8_t)((((unsigned)m[top_pos >> 3] >> (unsigned)(top_pos & 7)) & 1u) ^ 1u);
             uint8_t idx = 0;
             const uint64_t *tbl = comb_table +
-                (unsigned)t * (unsigned)uECC_X25519_COMB_PTS * 12u;
+                (unsigned)t * (unsigned)uECC_X25519_COMB_PTS * (unsigned)(4u * uECC_X25519_COMB_COORDS);
 
             for (i = 0; i < uECC_X25519_COMB_TEETH - 1; ++i) {
                 int pos = col + i * uECC_X25519_COMB_D;
                 uint8_t bit = (uint8_t)(((unsigned)m[pos >> 3] >> (unsigned)(pos & 7)) & 1u);
                 idx |= (uint8_t)((bit ^ neg) << i);
             }
+#if uECC_USE_X25519_COMB_AFFINE2
+            /* Inline AVX2 64-byte constant-time table scan (2 YMMs/entry, -33% loads). */
+            {
+                uint64_t one = 1u;
+                const uint64_t *p = tbl;
+                uint64_t cnt = (uint64_t)uECC_X25519_COMB_PTS;
+                uint64_t idx64 = (uint64_t)idx;
+                __asm__ volatile (
+                    "vpxor       %%ymm0, %%ymm0, %%ymm0\n\t"
+                    "vpxor       %%ymm1, %%ymm1, %%ymm1\n\t"
+                    "vmovq       %[idx], %%xmm2\n\t"
+                    "vpbroadcastq %%xmm2, %%ymm2\n\t"
+                    "vpxor       %%ymm3, %%ymm3, %%ymm3\n\t"
+                    "vmovq       %[one], %%xmm4\n\t"
+                    "vpbroadcastq %%xmm4, %%ymm4\n\t"
+                    "1:\n\t"
+                    "vpcmpeqq    %%ymm2, %%ymm3, %%ymm5\n\t"
+                    "vpand       0(%[p]), %%ymm5, %%ymm6\n\t"
+                    "vpor        %%ymm6, %%ymm0, %%ymm0\n\t"
+                    "vpand       32(%[p]), %%ymm5, %%ymm6\n\t"
+                    "vpor        %%ymm6, %%ymm1, %%ymm1\n\t"
+                    "vpaddq      %%ymm4, %%ymm3, %%ymm3\n\t"
+                    "addq        $64, %[p]\n\t"
+                    "decq        %[cnt]\n\t"
+                    "jnz         1b\n\t"
+                    "vmovdqu     %%ymm0, 0(%[out])\n\t"
+                    "vmovdqu     %%ymm1, 32(%[out])\n\t"
+                    : [p] "+&r"(p), [cnt] "+&r"(cnt)
+                    : [out] "r"(niels), [idx] "r"(idx64), [one] "r"(one)
+                    : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6",
+                      "cc", "memory"
+                );
+            }
+            x64_avx2_load_aff2_cneg(C, niels, (uint64_t)neg);
+            x64_avx2_ed_add_aff2(P, C);
+#else
             /* Inline AVX2 96-byte constant-time table scan (unaligned-safe VEX vpand). */
             {
                 uint64_t one = 1u;
@@ -1045,6 +1176,7 @@ static void x64_ed25519_scalarmult_base_comb_avx2(uint64_t X_out[4],
             }
             x64_avx2_load_niels_cneg(C, niels, (uint64_t)neg);
             x64_avx2_ed_add(P, C);
+#endif
         }
     }
 
@@ -1056,18 +1188,23 @@ static void x64_ed25519_scalarmult_base_comb_avx2(uint64_t X_out[4],
         uECC_BARRIER_R(is_even);
         mask = (uint64_t)0 - is_even;
         uECC_BARRIER_G(mask);
-        for (u = 0; u < 12u; ++u) {
+        for (u = 0; u < (unsigned)(4u * uECC_X25519_COMB_COORDS); ++u) {
             uint64_t id_w = (u == 0u || u == 4u) ? 1ull : 0ull;
             niels[u] = (neg_B[u] & mask) | (id_w & ~mask);
         }
     }
 #else
-    for (u = 0; u < 12u; ++u) {
+    for (u = 0; u < (unsigned)(4u * uECC_X25519_COMB_COORDS); ++u) {
         niels[u] = neg_B[u];
     }
 #endif
+#if uECC_USE_X25519_COMB_AFFINE2
+    x64_avx2_load_aff2_cneg(C, niels, 0ull);
+    x64_avx2_ed_add_aff2(P, C);
+#else
     x64_avx2_load_niels(C, niels);
     x64_avx2_ed_add(P, C);
+#endif
 #endif /* !uECC_C25519_COMB_ODD */
 
     x64_avx2_extract_xyz(X_out, Y_out, Z_out, P);
@@ -1218,16 +1355,21 @@ static void x64_ed25519_double_scalarmult_avx2(uint64_t Rx_out[4],
                             uECC_LOOP_BARRIER(r);
                         }
                         pt = x25519_comb_table +
-                            ((size_t)t * (size_t)uECC_X25519_COMB_PTS + (size_t)idx) * 12u;
+                            ((size_t)t * (size_t)uECC_X25519_COMB_PTS + (size_t)idx) * (size_t)(4u * uECC_X25519_COMB_COORDS);
                     } else {
                         pt = x25519_comb_neg_B;
                     }
                     uECC_LOOP_BARRIER(neg);
+#if uECC_USE_X25519_COMB_AFFINE2
+                    x64_avx2_load_aff2_cneg(C, pt, (uint64_t)neg);
+                    x64_avx2_ed_add_aff2(P, C);
+#else
                     x64_avx2_load_niels(C, pt);
                     if (neg) {
                         x64_avx2_neg_cached(C, C);
                     }
                     x64_avx2_ed_add(P, C);
+#endif
                     uECC_LOOP_BARRIER(t);
                 }
             }
@@ -1263,6 +1405,10 @@ static void x64_ed25519_double_scalarmult_avx2(uint64_t Rx_out[4],
         if (i == spos) {
             int mag = (sd < 0) ? -sd : sd;
             unsigned idx = (unsigned)(mag >> 1);
+#if uECC_ED25519_VERIFY_COMB_REUSE && uECC_USE_X25519_COMB_AFFINE2
+            x64_avx2_load_aff2_cneg(C, B_odd + (size_t)idx * 16u, (uint64_t)(sd < 0));
+            x64_avx2_ed_add_aff2(P, C);
+#else
 #if uECC_ED25519_VERIFY_COMB_REUSE
             x64_avx2_load_niels(C, B_odd + (size_t)idx * 24u);
 #else
@@ -1272,6 +1418,7 @@ static void x64_ed25519_double_scalarmult_avx2(uint64_t Rx_out[4],
                 x64_avx2_neg_cached(C, C);
             }
             x64_avx2_ed_add(P, C);
+#endif
             --spos;
             sd = wmof_fn(s, &spos, wB);
         }
@@ -1536,10 +1683,15 @@ static void x64_ed25519_halfsize_scalarmult_avx2(
                 int neg = (dv < 0);
                 unsigned mag = (unsigned)(neg ? -dv : dv);
                 const uint64_t *pt = x64_ed25519_dtbl +
-                    ((size_t)u * 32u + (size_t)(mag - 1u)) * 12u;
+                    ((size_t)u * 32u + (size_t)(mag - 1u)) * (size_t)uECC_ED25519_DTBL_WORDS;
+#if uECC_USE_X25519_COMB_AFFINE2
+                x64_avx2_load_aff2_cneg(C, pt, (uint64_t)neg);
+                x64_avx2_ed_add_aff2(P, C);
+#else
                 x64_avx2_load_niels(C, pt);
                 if (neg) { x64_avx2_neg_cached(C, C); }
                 x64_avx2_ed_add(P, C);
+#endif
             }
         }
     }
@@ -1580,14 +1732,19 @@ static void x64_ed25519_halfsize_scalarmult_avx2(
                             uECC_LOOP_BARRIER(r);
                         }
                         pt = x25519_comb_table +
-                            ((size_t)t * (size_t)uECC_X25519_COMB_PTS + (size_t)idx) * 12u;
+                            ((size_t)t * (size_t)uECC_X25519_COMB_PTS + (size_t)idx) * (size_t)(4u * uECC_X25519_COMB_COORDS);
                     } else {
                         pt = x25519_comb_neg_B;
                     }
                     uECC_LOOP_BARRIER(neg);
+#if uECC_USE_X25519_COMB_AFFINE2
+                    x64_avx2_load_aff2_cneg(C, pt, (uint64_t)neg);
+                    x64_avx2_ed_add_aff2(P, C);
+#else
                     x64_avx2_load_niels(C, pt);
                     if (neg) { x64_avx2_neg_cached(C, C); }
                     x64_avx2_ed_add(P, C);
+#endif
                     uECC_LOOP_BARRIER(t);
                 }
             }

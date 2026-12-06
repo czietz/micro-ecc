@@ -413,15 +413,23 @@ def main():
           f"{len(ed_scalars)} scalars PASS")
 
     lines.append("#if uECC_DESKTOP_TABLES && uECC_SUPPORTS_CURVE25519 && uECC_X25519_COMB")
-    lines.append(f"uECC_ALIGN_PREFIX(64) static const uint64_t x64_ed25519_dtbl[{ed_tot} * 12] uECC_ALIGN_SUFFIX(64) = {{")
+    lines.append("#if uECC_USE_X25519_COMB_AFFINE2")
+    lines.append("#define uECC_ED25519_DTBL_WORDS 8")
+    lines.append("#define uECC_ED25519_DTBL_D2XY(a, b, c, d)")
+    lines.append("#else")
+    lines.append("#define uECC_ED25519_DTBL_WORDS 12")
+    lines.append("#define uECC_ED25519_DTBL_D2XY(a, b, c, d) , a, b, c, d")
+    lines.append("#endif")
+    lines.append(f"uECC_ALIGN_PREFIX(64) static const uint64_t x64_ed25519_dtbl[{ed_tot} * uECC_ED25519_DTBL_WORDS] uECC_ALIGN_SUFFIX(64) = {{")
     for j, win in enumerate(ed_windows):
         for idx, pt in enumerate(win):
             yp, ym, d2xy = to_niels(pt)
             comma = "," if not (j == 42 and idx == len(win) - 1) else ""
             lines.append(
-                f"    {fmt_u64_words(yp, 4)}, {fmt_u64_words(ym, 4)}, {fmt_u64_words(d2xy, 4)}{comma}"
+                f"    {fmt_u64_words(yp, 4)}, {fmt_u64_words(ym, 4)} uECC_ED25519_DTBL_D2XY({fmt_u64_words(d2xy, 4)}){comma}"
             )
     lines.append("};")
+    lines.append("#undef uECC_ED25519_DTBL_D2XY")
     lines.append("#endif /* uECC_X64_DESKTOP_TABLES && uECC_SUPPORTS_CURVE25519 */")
     lines.append("")
 

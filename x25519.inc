@@ -179,6 +179,13 @@ uECC_NOINLINE static void fe25519_canonical(uECC_word_t *a) {
 #include "x25519_comb_tables.inc"
 #endif
 
+/* On MSP430 without a hardware multiplier, fe25519_mul (~12k cyc) is ~16x slower than
+   shift-add fe25519_mul121665 (~750 cyc), so the 243332-scaled 8M + 4*mul121665 affine2
+   formula is ~3x faster and saves 32 B ROM vs 9M with d/2. On all other scalar targets,
+   9M with d/2 is faster and smaller in .text. */
+#define uECC_X25519_AFFINE2_USE_MUL121665 \
+    (uECC_USE_X25519_COMB_AFFINE2 && (uECC_PLATFORM == uECC_msp430) && (uECC_MSP430_HWMULT == 0))
+
 /* ---- Optional per-architecture X25519 assembly overrides ---- */
 #if (defined(__GNUC__) && ((__GNUC__ > 4) || (__GNUC__ == 4 && __GNUC_MINOR__ >= 6))) || defined(__clang__)
 #pragma GCC diagnostic push
@@ -1492,7 +1499,7 @@ uECC_MAYBE_UNUSED uECC_NOINLINE static void fe25519_sq(uECC_word_t *r, const uEC
 #endif /* uECC_X25519_ARM_FUSED && !asm_fe25519_mul */
 
 /* ---- fe25519_mul121665(r, a) and fe25519_mul9(r, a) ---- */
-#if uECC_SUPPORTS_x25519
+#if uECC_SUPPORTS_x25519 || uECC_X25519_AFFINE2_USE_MUL121665
 
 #if !asm_fe25519_mul121665 && uECC_X25519_ASM_FE && uECC_IS_ARM32_OR_THUMB2
 
@@ -1864,7 +1871,7 @@ static void fe25519_vm_exec(const uint8_t *pc, uECC_word_t *const *regs) {
                 fe25519_sq_n(rd, r1, (unsigned)uECC_COMB_READ_BYTE(sqn_cnt + (b1 & 0x0Fu)));
                 break;
 #endif
-#if uECC_SUPPORTS_x25519
+#if uECC_SUPPORTS_x25519 || uECC_X25519_AFFINE2_USE_MUL121665
             case FE25519_VM_OP_MUL121665:
                 fe25519_mul121665(rd, r1);
                 break;
@@ -2457,6 +2464,54 @@ uECC_MAYBE_UNUSED static uECC_word_t fe25519_ct_eq_mask(uint8_t a, uint8_t b) {
 
 /* Constant-time select Niels point (yp, ym, d2xy) from tbl[0..PTS-1], then
    conditionally negate it if neg == 1 (swap yp <-> ym, negate d2xy). */
+#if uECC_USE_X25519_COMB_AFFINE2
+/* Constant-time select 2-coord affine point (yp=y+x, ym=y-x) from tbl[0..PTS-1], then
+   conditionally negate it if neg == 1 (swap yp <-> ym only; zero modular negation). */
+uECC_MAYBE_UNUSED uECC_NOINLINE static void fe25519_comb_select(uECC_word_t *niels_out,
+                                              uECC_word_t *tmp,
+                                              const uECC_word_t *tbl,
+                                              uint8_t idx,
+                                              uint8_t neg) {
+    uECC_word_t masks[uECC_X25519_COMB_PTS];
+    unsigned stride = 2u * uECC_X25519_WORDS;
+    unsigned j;
+    uint8_t m;
+    (void)tmp;
+
+    for (m = 0; m < (uint8_t)uECC_X25519_COMB_PTS; ++m) {
+        uECC_word_t mk = fe25519_ct_eq_mask(m, idx);
+        uECC_BARRIER_G(mk);
+        masks[m] = mk;
+    }
+#if (uECC_X25519_COMB_PTS == 16)
+#define FE25519_SELC_HI \
+    FE25519_SELC_STEP(8)  FE25519_SELC_STEP(9)  FE25519_SELC_STEP(10) FE25519_SELC_STEP(11) \
+    FE25519_SELC_STEP(12) FE25519_SELC_STEP(13) FE25519_SELC_STEP(14) FE25519_SELC_STEP(15)
+#else
+#define FE25519_SELC_HI
+#endif
+    for (j = 0; j < stride; j += 2) {
+        const uECC_word_t *p = tbl + j;
+        uECC_word_t mk = masks[0];
+        uECC_word_t a0 = (uECC_word_t)(uECC_COMB_READ_WORD(p) & mk);
+        uECC_word_t a1 = (uECC_word_t)(uECC_COMB_READ_WORD(p + 1) & mk);
+#define FE25519_SELC_STEP(k) \
+        p += stride; mk = masks[k]; \
+        a0 |= (uECC_word_t)(uECC_COMB_READ_WORD(p) & mk); \
+        a1 |= (uECC_word_t)(uECC_COMB_READ_WORD(p + 1) & mk);
+        FE25519_SELC_STEP(1) FE25519_SELC_STEP(2) FE25519_SELC_STEP(3)
+        FE25519_SELC_STEP(4) FE25519_SELC_STEP(5) FE25519_SELC_STEP(6) FE25519_SELC_STEP(7)
+        FE25519_SELC_HI
+#undef FE25519_SELC_STEP
+        niels_out[j] = a0;
+        niels_out[j + 1] = a1;
+    }
+#undef FE25519_SELC_HI
+
+    /* Negate 2-coord affine point (y+x, y-x) -> (y-x, y+x) when neg == 1. */
+    fe25519_cswap(niels_out, niels_out + uECC_X25519_WORDS, (uECC_word_t)neg);
+}
+#else
 uECC_MAYBE_UNUSED uECC_NOINLINE static void fe25519_comb_select(uECC_word_t *niels_out,
                                               uECC_word_t *tmp,
                                               const uECC_word_t *tbl,
@@ -2508,6 +2563,7 @@ uECC_MAYBE_UNUSED uECC_NOINLINE static void fe25519_comb_select(uECC_word_t *nie
         *d ^= (uECC_word_t)((*d ^ tmp[j]) & nmask);
     }
 }
+#endif
 #endif /* !asm_fe25519_comb_select */
 
 #endif /* uECC_X25519_COMB */
@@ -2627,6 +2683,193 @@ uECC_MAYBE_UNUSED uECC_NOINLINE static void ed25519_ge_add_niels(uECC_word_t *X,
 #endif
 }
 
+#if uECC_USE_X25519_COMB_AFFINE2
+#if !uECC_X25519_AFFINE2_USE_MUL121665
+/* d / 2 = (-121665 / 243332) mod (2^255 - 19): satisfies (d/2) * (4*x*y) = 2*d*x*y. */
+uECC_MAYBE_UNUSED
+static const uECC_word_t fe25519_d_half[uECC_X25519_WORDS] uECC_COMB_PROGMEM = {
+#if (uECC_WORD_SIZE == 8)
+    0xBAF5A6E509ACBC48ull, 0x00380526A0A0EC55ull,
+    0xC663A03CBBBCF44Cull, 0x6901B67715B7FF39ull
+#elif (uECC_WORD_SIZE == 4)
+    0x09ACBC48u, 0xBAF5A6E5u, 0xA0A0EC55u, 0x00380526u,
+    0xBBBCF44Cu, 0xC663A03Cu, 0x15B7FF39u, 0x6901B677u
+#elif (uECC_WORD_SIZE == 2)
+    0xBC48u, 0x09ACu, 0xA6E5u, 0xBAF5u, 0xEC55u, 0xA0A0u, 0x0526u, 0x0038u,
+    0xF44Cu, 0xBBBCu, 0xA03Cu, 0xC663u, 0xFF39u, 0x15B7u, 0xB677u, 0x6901u
+#else
+    0x48u, 0xBCu, 0xACu, 0x09u, 0xE5u, 0xA6u, 0xF5u, 0xBAu,
+    0x55u, 0xECu, 0xA0u, 0xA0u, 0x26u, 0x05u, 0x38u, 0x00u,
+    0x4Cu, 0xF4u, 0xBCu, 0xBBu, 0x3Cu, 0xA0u, 0x63u, 0xC6u,
+    0x39u, 0xFFu, 0xB7u, 0x15u, 0x77u, 0xB6u, 0x01u, 0x69u
+#endif
+};
+#endif /* !uECC_X25519_AFFINE2_USE_MUL121665 */
+
+/* Extended twisted Edwards mixed 2-coord affine addition for aff2 = (yp = y+x, ym = y-x):
+   9M with fe25519_d_half (8M if !need_T, 7M if !need_T && !need_X), or 8M + 4*mul121665
+   (243332-scaled projective trick, zero d/2 ROM) on MSP430 SW. */
+uECC_MAYBE_UNUSED uECC_NOINLINE static void ed25519_ge_add_affine2(uECC_word_t *X,
+                                                 uECC_word_t *Y,
+                                                 uECC_word_t *Z,
+                                                 uECC_word_t *T,
+                                                 const uECC_word_t *aff2,
+                                                 uECC_word_t *t0,
+                                                 uECC_word_t *t1,
+                                                 uECC_word_t *t2,
+                                                 int need_T,
+                                                 int need_X) {
+#if uECC_X25519_AFFINE2_USE_MUL121665
+#if uECC_POINT_VM
+    /* regs: 0=Y, 1=X, 2=Z, 3=T, 4=t0, 5=t1, 6=t2, 7=yp, 8=ym */
+    static const uint8_t prog_body[] uECC_COMB_PROGMEM = {
+        FE25519_VM_ADDSUB(4, 7, 8), /* t0 = 2*y, t1 = 2*x */
+        FE25519_VM_MUL(6, 4, 5),    /* t2 = 4*x*y */
+        FE25519_VM_MUL(6, 6, 3),    /* t2 = P = 4*T*x*y */
+        FE25519_VM_MUL121665(3, 6), /* T = -C' = 121665 * P */
+        FE25519_VM_ADDSUB(4, 0, 1), /* t0 = Y+X, t1 = Y-X */
+        FE25519_VM_MUL(4, 4, 7),    /* t0 = B = (Y+X) * yp */
+        FE25519_VM_MUL(5, 5, 8),    /* t1 = A = (Y-X) * ym */
+        FE25519_VM_ADDSUB(0, 4, 5), /* Y = H = B+A, X = E = B-A */
+        FE25519_VM_ADD(0, 0, 0),    /* Y = 2*H */
+        FE25519_VM_MUL121665(6, 0), /* t2 = 121665 * 2*H */
+        FE25519_VM_ADD(0, 0, 6),    /* Y = H' = 243332 * H */
+        FE25519_VM_ADD(1, 1, 1),    /* X = 2*E */
+        FE25519_VM_MUL121665(6, 1), /* t2 = 121665 * 2*E */
+        FE25519_VM_ADD(1, 1, 6),    /* X = E' = 243332 * E */
+        FE25519_VM_ADD(6, 2, 2),    /* t2 = 2*Z */
+        FE25519_VM_ADD(6, 6, 6),    /* t2 = 4*Z */
+        FE25519_VM_MUL121665(2, 6), /* Z = 121665 * 4*Z */
+        FE25519_VM_ADD(2, 2, 6),    /* Z = D' = 486664 * Z */
+        FE25519_VM_SUB(4, 2, 3),    /* t0 = G' = D' + C' = D' - (-C') */
+        FE25519_VM_ADD(5, 2, 3),    /* t1 = F' = D' - C' = D' + (-C') */
+        FE25519_VM_END
+    };
+    uECC_word_t *regs[9] = {
+        Y, X, Z, T, t0, t1, t2,
+        (uECC_word_t *)aff2,
+        (uECC_word_t *)(aff2 + uECC_X25519_WORDS)
+    };
+    fe25519_vm_exec(prog_body, regs);
+    fe25519_vm_exec(prog_ed25519_add_tail + (need_T ? 0 : (need_X ? 2 : 4)), regs);
+#else
+    fe25519_addsub(t0, t1, aff2, aff2 + uECC_X25519_WORDS); /* t0 = 2*y, t1 = 2*x */
+    fe25519_mul(t2, t0, t1);                                /* t2 = 4*x*y */
+    fe25519_mul(t2, t2, T);                                 /* t2 = P = 4*T*x*y */
+    fe25519_mul121665(T, t2);                               /* T = -C' = 121665 * P */
+    fe25519_addsub(t0, t1, Y, X);                           /* t0 = Y+X, t1 = Y-X */
+    fe25519_mul(t0, t0, aff2);                              /* t0 = B = (Y+X) * yp */
+    fe25519_mul(t1, t1, aff2 + uECC_X25519_WORDS);          /* t1 = A = (Y-X) * ym */
+    fe25519_addsub(Y, X, t0, t1);                           /* Y = H = B+A, X = E = B-A */
+    fe25519_add(Y, Y, Y);                                   /* Y = 2*H */
+    fe25519_mul121665(t2, Y);                               /* t2 = 121665 * 2*H */
+    fe25519_add(Y, Y, t2);                                  /* Y = H' = 243332 * H */
+    fe25519_add(X, X, X);                                   /* X = 2*E */
+    fe25519_mul121665(t2, X);                               /* t2 = 121665 * 2*E */
+    fe25519_add(X, X, t2);                                  /* X = E' = 243332 * E */
+    fe25519_add(t2, Z, Z);                                  /* t2 = 2*Z */
+    fe25519_add(t2, t2, t2);                                /* t2 = 4*Z */
+    fe25519_mul121665(Z, t2);                               /* Z = 121665 * 4*Z */
+    fe25519_add(Z, Z, t2);                                  /* Z = D' = 486664 * Z */
+    fe25519_addsub(t1, t0, Z, T);                           /* t1 = F' = D'-C', t0 = G' = D'+C' */
+    if (need_T) {
+        fe25519_mul(T, X, Y);                               /* T' = E' * H' */
+    }
+    if (need_X) {
+        fe25519_mul(X, X, t1);                              /* X' = E' * F' */
+    }
+    fe25519_mul(Y, t0, Y);                                  /* Y' = G' * H' */
+    fe25519_mul(Z, t1, t0);                                 /* Z' = F' * G' */
+#endif
+#else /* 9M with fe25519_d_half */
+#if uECC_POINT_VM
+    /* regs: 0=Y, 1=X, 2=Z, 3=T, 4=t0, 5=t1, 6=t2, 7=yp, 8=ym, 9=d_half */
+#if (uECC_PLATFORM == uECC_avr) || (uECC_PLATFORM == uECC_pic18)
+    static const uint8_t prog_c[] uECC_COMB_PROGMEM = {
+        FE25519_VM_ADDSUB(4, 7, 8), /* t0 = 2*y, t1 = 2*x */
+        FE25519_VM_MUL(6, 4, 5),    /* t2 = 4*x*y */
+        FE25519_VM_MUL(6, 6, 3),    /* t2 = 4*T*x*y */
+        FE25519_VM_END
+    };
+    static const uint8_t prog_body[] uECC_COMB_PROGMEM = {
+        FE25519_VM_MUL(6, 6, 4),    /* t2 = C = (d/2) * 4*T*x*y */
+        FE25519_VM_ADDSUB(4, 0, 1), /* t0 = Y+X, t1 = Y-X */
+        FE25519_VM_MUL(4, 4, 7),    /* t0 = B = (Y+X) * yp */
+        FE25519_VM_MUL(5, 5, 8),    /* t1 = A = (Y-X) * ym */
+        FE25519_VM_ADD(3, 2, 2),    /* T = D = 2*Z */
+        FE25519_VM_ADDSUB(0, 4, 5), /* Y = H = B+A, X = E = B-A */
+        FE25519_VM_ADDSUB(4, 3, 6), /* t0 = G = D+C, t1 = F = D-C */
+        FE25519_VM_END
+    };
+    uECC_word_t *regs[9] = {
+        Y, X, Z, T, t0, t1, t2,
+        (uECC_word_t *)aff2,
+        (uECC_word_t *)(aff2 + uECC_X25519_WORDS)
+    };
+    unsigned u;
+    fe25519_vm_exec(prog_c, regs);
+    for (u = 0; u < uECC_X25519_WORDS; ++u) {
+        t0[u] = uECC_COMB_READ_WORD(fe25519_d_half + u);
+    }
+    fe25519_vm_exec(prog_body, regs);
+    fe25519_vm_exec(prog_ed25519_add_tail + (need_T ? 0 : (need_X ? 2 : 4)), regs);
+#else
+    static const uint8_t prog_body[] uECC_COMB_PROGMEM = {
+        FE25519_VM_ADDSUB(4, 7, 8), /* t0 = 2*y, t1 = 2*x */
+        FE25519_VM_MUL(6, 4, 5),    /* t2 = 4*x*y */
+        FE25519_VM_MUL(6, 6, 3),    /* t2 = 4*T*x*y */
+        FE25519_VM_MUL(6, 6, 9),    /* t2 = C = (d/2) * 4*T*x*y */
+        FE25519_VM_ADDSUB(4, 0, 1), /* t0 = Y+X, t1 = Y-X */
+        FE25519_VM_MUL(4, 4, 7),    /* t0 = B = (Y+X) * yp */
+        FE25519_VM_MUL(5, 5, 8),    /* t1 = A = (Y-X) * ym */
+        FE25519_VM_ADD(3, 2, 2),    /* T = D = 2*Z */
+        FE25519_VM_ADDSUB(0, 4, 5), /* Y = H = B+A, X = E = B-A */
+        FE25519_VM_ADDSUB(4, 3, 6), /* t0 = G = D+C, t1 = F = D-C */
+        FE25519_VM_END
+    };
+    uECC_word_t *regs[10] = {
+        Y, X, Z, T, t0, t1, t2,
+        (uECC_word_t *)aff2,
+        (uECC_word_t *)(aff2 + uECC_X25519_WORDS),
+        (uECC_word_t *)fe25519_d_half
+    };
+    fe25519_vm_exec(prog_body, regs);
+    fe25519_vm_exec(prog_ed25519_add_tail + (need_T ? 0 : (need_X ? 2 : 4)), regs);
+#endif
+#else
+    fe25519_addsub(t0, t1, aff2, aff2 + uECC_X25519_WORDS); /* t0 = 2*y, t1 = 2*x */
+    fe25519_mul(t2, t0, t1);                                /* t2 = 4*x*y */
+    fe25519_mul(t2, t2, T);                                 /* t2 = 4*T*x*y */
+#if (uECC_PLATFORM == uECC_avr) || (uECC_PLATFORM == uECC_pic18)
+    {
+        unsigned u;
+        for (u = 0; u < uECC_X25519_WORDS; ++u) {
+            t0[u] = uECC_COMB_READ_WORD(fe25519_d_half + u);
+        }
+        fe25519_mul(t2, t2, t0);                            /* C = (d/2) * 4*T*x*y = 2*d*T*x*y */
+    }
+#else
+    fe25519_mul(t2, t2, fe25519_d_half);                    /* C = (d/2) * 4*T*x*y = 2*d*T*x*y */
+#endif
+    fe25519_addsub(t0, t1, Y, X);                           /* t0 = Y+X, t1 = Y-X */
+    fe25519_mul(t0, t0, aff2);                              /* B = (Y+X) * yp */
+    fe25519_mul(t1, t1, aff2 + uECC_X25519_WORDS);          /* A = (Y-X) * ym */
+    fe25519_add(T, Z, Z);                                   /* D = 2*Z */
+    fe25519_addsub(Y, X, t0, t1);                           /* Y = H = B+A, X = E = B-A */
+    fe25519_addsub(t0, t1, T, t2);                          /* t0 = G = D+C, t1 = F = D-C */
+    if (need_T) {
+        fe25519_mul(T, X, Y);                               /* T' = E * H */
+    }
+    if (need_X) {
+        fe25519_mul(X, X, t1);                              /* X' = E * F */
+    }
+    fe25519_mul(Y, t0, Y);                                  /* Y' = G * H */
+    fe25519_mul(Z, t1, t0);                                 /* Z' = F * G */
+#endif
+#endif /* uECC_X25519_AFFINE2_USE_MUL121665 */
+}
+#endif /* uECC_USE_X25519_COMB_AFFINE2 */
+
 #endif /* uECC_X25519_COMB || uECC_SUPPORTS_ed25519 */
 
 #if uECC_X25519_COMB
@@ -2743,7 +2986,7 @@ static void ed25519_scalarmult_base_comb(uECC_word_t *X,
 #else
     uint8_t m[33];
     uECC_word_t T[uECC_X25519_WORDS];
-    uECC_word_t niels[3 * uECC_X25519_WORDS];
+    uECC_word_t niels[uECC_X25519_COMB_COORDS * uECC_X25519_WORDS];
     uECC_word_t t0[uECC_X25519_WORDS], t1[uECC_X25519_WORDS], t2[uECC_X25519_WORDS];
     int j, t, i;
     const int b = uECC_X25519_COMB_D / uECC_X25519_COMB_TABLES;
@@ -2779,7 +3022,7 @@ static void ed25519_scalarmult_base_comb(uECC_word_t *X,
             uint8_t neg = (uint8_t)(((m[top_pos >> 3] >> (top_pos & 7)) & 1u) ^ 1u);
             uint8_t idx = 0;
             const uECC_word_t *tbl = x25519_comb_table +
-                (unsigned)t * (unsigned)uECC_X25519_COMB_PTS * 3u * uECC_X25519_WORDS;
+                (unsigned)t * (unsigned)uECC_X25519_COMB_PTS * (unsigned)uECC_X25519_COMB_COORDS * uECC_X25519_WORDS;
 
             for (i = 0; i < uECC_X25519_COMB_TEETH - 1; ++i) {
                 int pos = col + i * uECC_X25519_COMB_D;
@@ -2806,7 +3049,11 @@ static void ed25519_scalarmult_base_comb(uECC_word_t *X,
             } else {
                 int need_T = (t != uECC_X25519_COMB_TABLES - 1);
                 int step_need_X = (j != 0) || (t != uECC_X25519_COMB_TABLES - 1) || need_X;
+#if uECC_USE_X25519_COMB_AFFINE2
+                ed25519_ge_add_affine2(X, Y, Z, T, niels, t0, t1, t2, need_T, step_need_X);
+#else
                 ed25519_ge_add_niels(X, Y, Z, T, niels, t0, t1, t2, need_T, step_need_X);
+#endif
             }
         }
     }
@@ -2839,7 +3086,7 @@ static void ed25519_scalarmult_base_comb(uECC_word_t *X,
 #else
     uint8_t m[33];
     uECC_word_t T[uECC_X25519_WORDS];
-    uECC_word_t niels[3 * uECC_X25519_WORDS];
+    uECC_word_t niels[uECC_X25519_COMB_COORDS * uECC_X25519_WORDS];
     uECC_word_t t0[uECC_X25519_WORDS], t1[uECC_X25519_WORDS], t2[uECC_X25519_WORDS];
     int j, t, i;
     unsigned u;
@@ -2893,7 +3140,7 @@ static void ed25519_scalarmult_base_comb(uECC_word_t *X,
             uint8_t neg = (uint8_t)(((m[top_pos >> 3] >> (top_pos & 7)) & 1u) ^ 1u);
             uint8_t idx = 0;
             const uECC_word_t *tbl = x25519_comb_table +
-                (unsigned)t * (unsigned)uECC_X25519_COMB_PTS * 3u * uECC_X25519_WORDS;
+                (unsigned)t * (unsigned)uECC_X25519_COMB_PTS * (unsigned)uECC_X25519_COMB_COORDS * uECC_X25519_WORDS;
             int need_T = (t != uECC_X25519_COMB_TABLES - 1) || (j == 0);
 
             for (i = 0; i < uECC_X25519_COMB_TEETH - 1; ++i) {
@@ -2902,7 +3149,11 @@ static void ed25519_scalarmult_base_comb(uECC_word_t *X,
                 idx |= (uint8_t)((bit ^ neg) << i);
             }
             fe25519_comb_select(niels, t0, tbl, idx, neg);
+#if uECC_USE_X25519_COMB_AFFINE2
+            ed25519_ge_add_affine2(X, Y, Z, T, niels, t0, t1, t2, need_T, 1);
+#else
             ed25519_ge_add_niels(X, Y, Z, T, niels, t0, t1, t2, need_T, 1);
+#endif
         }
     }
 
@@ -2912,18 +3163,22 @@ static void ed25519_scalarmult_base_comb(uECC_word_t *X,
     {
         uECC_word_t mask = (uECC_word_t)0 - is_even;
         uECC_BARRIER_G(mask);
-        for (u = 0; u < 3u * uECC_X25519_WORDS; ++u) {
+        for (u = 0; u < (unsigned)uECC_X25519_COMB_COORDS * uECC_X25519_WORDS; ++u) {
             uECC_word_t id_w = (u == 0 || u == (unsigned)uECC_X25519_WORDS) ? (uECC_word_t)1u : (uECC_word_t)0u;
             uECC_word_t nb_w = uECC_COMB_READ_WORD(x25519_comb_neg_B + u);
             niels[u] = (uECC_word_t)((nb_w & mask) | (id_w & (uECC_word_t)~mask));
         }
     }
 #else
-    for (u = 0; u < 3u * uECC_X25519_WORDS; ++u) {
+    for (u = 0; u < (unsigned)uECC_X25519_COMB_COORDS * uECC_X25519_WORDS; ++u) {
         niels[u] = uECC_COMB_READ_WORD(x25519_comb_neg_B + u);
     }
 #endif
+#if uECC_USE_X25519_COMB_AFFINE2
+    ed25519_ge_add_affine2(X, Y, Z, T, niels, t0, t1, t2, 0, need_X);
+#else
     ed25519_ge_add_niels(X, Y, Z, T, niels, t0, t1, t2, 0, need_X);
+#endif
 #endif /* asm_x25519_rv64_51 */
 }
 #endif /* uECC_C25519_COMB_ODD */

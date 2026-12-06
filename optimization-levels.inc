@@ -1677,6 +1677,22 @@
     #error "uECC_X25519_COMB must be 0..6"
 #endif
 
+/* uECC_X25519_COMB_AFFINE2 - If nonzero (with uECC_SUPPORTS_CURVE25519, uECC_X25519_COMB > 0,
+   and uECC_OPTIMIZATION_LEVEL >= 1), stores only 2 coordinates (y+x, y-x) = 64 B per entry
+   instead of 3-coordinate Niels (y+x, y-x, 2*d*x*y) = 96 B per entry in x25519_comb_table,
+   x25519_comb_neg_B, and desktop x64_ed25519_dtbl (-33.3% Curve25519/Ed25519 fixed-base ROM
+   and -32 B stack RAM; -42.5 KB ROM on x64/AArch64 desktop tables). Reconstructs the twist
+   term on the fly via (y+x)+(y-x)=2y, (y+x)-(y-x)=2x -> 4*x*y (using 9M with d/2 on scalar
+   targets, or 8M + 243332-scaled small-constant multiplication on MSP430 SW and 4/8-way x64
+   SIMD). Clean byte-for-byte no-op when 0, at L0, when !uECC_SUPPORTS_CURVE25519, or when
+   !uECC_X25519_COMB. Default 0 until updated L1-L6 Pareto sweep. */
+#ifndef uECC_X25519_COMB_AFFINE2
+    #define uECC_X25519_COMB_AFFINE2 0
+#endif
+#if (uECC_X25519_COMB_AFFINE2 < 0) || (uECC_X25519_COMB_AFFINE2 > 1)
+    #error "uECC_X25519_COMB_AFFINE2 must be 0 or 1"
+#endif
+
 /* uECC_ED25519_VERIFY_WB - Width of the precomputed odd-multiple ROM table for B
    used by Ed25519 signature verification (on-the-fly wMOF):
    2 = single point B (96 B ROM, L0-L2), 4 = {1,3,5,7}B (384 B, L3-L4, +0 B RAM),
@@ -1911,6 +1927,17 @@
 #define uECC_NEED_X25519_COMB_NEG_B \
     (!uECC_C25519_COMB_ODD || uECC_ED25519_VERIFY_COMB_REUSE || \
      (uECC_ED25519_HALFSIZE_VERIFY && uECC_X25519_COMB))
+
+/* Effective SZ-09 predicate: active only when uECC_X25519_COMB_AFFINE2=1 with Curve25519/Ed25519
+   and a fixed-base comb/desktop table at optimization level >= 1. */
+#define uECC_USE_X25519_COMB_AFFINE2 \
+    (uECC_X25519_COMB_AFFINE2 && uECC_SUPPORTS_CURVE25519 && uECC_X25519_COMB && \
+     (uECC_OPTIMIZATION_LEVEL >= 1))
+#if uECC_USE_X25519_COMB_AFFINE2
+    #define uECC_X25519_COMB_COORDS 2
+#else
+    #define uECC_X25519_COMB_COORDS 3
+#endif
 
 /* Effective ALGO-10 predicate: active only when uECC_ED25519_FAST_SUBGROUP=1 at L1..L6
    with both Ed25519 and X25519 enabled (clean no-op at L0 or single-curve builds). */

@@ -460,6 +460,91 @@ uECC_NOINLINE static void fe25519_addsub(uECC_word_t *sum,
     "andwf " uECC_PIC18_FE_SC_MASK ",w,b \n" \
     "iorwf postinc0,f,c \n"
 
+#if uECC_USE_X25519_COMB_AFFINE2
+/* Constant-time PIC18 assembly 2-coord affine fe25519_comb_select: scans all PTS
+   64-byte (yp, ym) entries via ROM TBLRD*+ and swaps yp <-> ym if neg == 1. */
+uECC_NOINLINE static void fe25519_comb_select(uECC_word_t *niels_out,
+                                              uECC_word_t *tmp,
+                                              const uECC_word_t *tbl,
+                                              uint8_t idx,
+                                              uint8_t neg) {
+    typedef char uECC_pic18_fe_constptr_check[(sizeof(tbl) == 2) ? 1 : -1];
+    (void)sizeof(uECC_pic18_fe_constptr_check);
+    (void)tmp;
+    __asm(uECC_PIC18_ENTER);
+    uECC_pic18_g.result = (uint16_t)niels_out;
+    uECC_pic18_g.left = (uint16_t)tbl;
+    uECC_pic18_g.scratch[8] = neg;
+    uECC_pic18_g.scratch[10] = idx;
+    uECC_pic18_g.scratch[13] = tbl[0];
+    uECC_PIC18_USES_REGS();
+    __asm(
+        uECC_PIC18_BANKSEL
+        uECC_PIC18_SAVE_FSR(0)
+        uECC_PIC18_SAVE_FSR(1)
+        "global __mediumconst \n"
+        "movf " uECC_PIC18_LEFT ",w,b \n"
+        "movwf tblptrl,c \n"
+        "movf " uECC_PIC18_LEFT1 ",w,b \n"
+        "movwf tblptrh,c \n"
+        "movlw low highword(__mediumconst) \n"
+        "movwf tblptru,c \n"
+        /* Zero niels_out[0..63] */
+        uECC_PIC18_LOAD_FSR(0, uECC_PIC18_RES, uECC_PIC18_RES1)
+        "movlw 64 \n"
+        "movwf " uECC_PIC18_CNT ",b \n"
+        "uecc_p18_fesc_clr: \n"
+        "clrf postinc0,c \n"
+        "decfsz " uECC_PIC18_CNT ",f,b \n"
+        "bra uecc_p18_fesc_clr \n"
+        /* Scan all PTS entries (64 bytes = 16 * 4 bytes each). */
+        "clrf " uECC_PIC18_FE_SC_M ",b \n"
+        "uecc_p18_fesc_entry: \n"
+        "movf " uECC_PIC18_FE_SC_M ",w,b \n"
+        "xorwf " uECC_PIC18_FE_SC_IDX ",w,b \n"
+        "addlw 0FFh \n"
+        "clrf " uECC_PIC18_FE_SC_MASK ",b \n"
+        "rlcf " uECC_PIC18_FE_SC_MASK ",f,b \n"
+        "decf " uECC_PIC18_FE_SC_MASK ",f,b \n"
+        uECC_PIC18_LOAD_FSR(0, uECC_PIC18_RES, uECC_PIC18_RES1)
+        "movlw 16 \n"
+        "movwf " uECC_PIC18_CNT ",b \n"
+        "uecc_p18_fesc_grp: \n"
+        uECC_PIC18_FE_SC_BYTE uECC_PIC18_FE_SC_BYTE uECC_PIC18_FE_SC_BYTE uECC_PIC18_FE_SC_BYTE
+        "decfsz " uECC_PIC18_CNT ",f,b \n"
+        "bra uecc_p18_fesc_grp \n"
+        "incf " uECC_PIC18_FE_SC_M ",f,b \n"
+        "movlw " uECC_PIC18_FE_SC_PTS " \n"
+        "cpfseq " uECC_PIC18_FE_SC_M ",b \n"
+        "bra uecc_p18_fesc_entry \n"
+        /* NMASK = 0 - neg (0xFF if neg == 1 else 0x00) */
+        "movf " uECC_PIC18_FE_SC_NEG ",w,b \n"
+        "sublw 0 \n"
+        "movwf " uECC_PIC18_FE_SC_NMASK ",b \n"
+        /* Conditional swap yp[0..31] <-> ym[0..31] */
+        uECC_PIC18_LOAD_FSR(0, uECC_PIC18_RES, uECC_PIC18_RES1)
+        "movlw 32 \n"
+        "addwf " uECC_PIC18_RES ",w,b \n"
+        "movwf fsr1l,c \n"
+        "movlw 0 \n"
+        "addwfc " uECC_PIC18_RES1 ",w,b \n"
+        "movwf fsr1h,c \n"
+        "movlw 32 \n"
+        "movwf " uECC_PIC18_CNT ",b \n"
+        "uecc_p18_fesc_swap: \n"
+        "movf indf0,w,c \n"
+        "xorwf indf1,w,c \n"
+        "andwf " uECC_PIC18_FE_SC_NMASK ",w,b \n"
+        "xorwf postinc0,f,c \n"
+        "xorwf postinc1,f,c \n"
+        "decfsz " uECC_PIC18_CNT ",f,b \n"
+        "bra uecc_p18_fesc_swap \n"
+        uECC_PIC18_RESTORE_FSR(0)
+        uECC_PIC18_RESTORE_FSR(1)
+        uECC_PIC18_LEAVE
+    );
+}
+#else
 /* Constant-time PIC18 assembly fe25519_comb_select: scans all uECC_X25519_COMB_PTS
    96-byte Niels entries via ROM TBLRD*+, swaps yp <-> ym if neg == 1, and negates
    d2xy mod (2^256 - 38) via (x ^ nmask) - (37 & nmask). Zero new bank RAM bytes! */
@@ -568,6 +653,7 @@ uECC_NOINLINE static void fe25519_comb_select(uECC_word_t *niels_out,
         uECC_PIC18_LEAVE
     );
 }
+#endif
 #define asm_fe25519_comb_select 1
 #undef uECC_PIC18_FE_SC_PTS
 #undef uECC_PIC18_FE_SC_MASK
@@ -3628,6 +3714,86 @@ uECC_NOINLINE static void fe25519_sq(uint16_t *r, const uint16_t *a) {
     #define uECC_PIC24_FE_SC_PTS "#8"
 #endif
 
+#if uECC_USE_X25519_COMB_AFFINE2
+/* Constant-time PIC24 assembly 2-coord affine fe25519_comb_select (ZERO DO, ZERO DSP).
+   Scans all PTS 64-byte (yp, ym) entries in 4 x 8-word sweeps and swaps yp <-> ym if neg == 1. */
+uECC_NOINLINE static void fe25519_comb_select(uint16_t *niels_out,
+                                              uint16_t *tmp,
+                                              const uint16_t *tbl,
+                                              uint8_t idx,
+                                              uint8_t neg) {
+    register uint16_t *w0 __asm__("w0") = niels_out;
+    register const uint16_t *w1 __asm__("w1") = tbl;
+    register uint16_t w2 __asm__("w2") = (uint16_t)idx;
+    register uint16_t w3 __asm__("w3") = (uint16_t)neg;
+    (void)tmp;
+    __asm__ volatile (
+        "mov w0, w13 \n\t"
+        "push w3 \n\t"
+        "mov #4, w3 \n\t"
+        "push w3 \n\t"
+        "push w1 \n\t"
+        "mov " uECC_PIC24_FE_SC_PTS ", w3 \n\t"
+        "sub w3, w2, w2 \n\t"
+        "1: \n\t"
+        "clr w4 \n\t" "clr w5 \n\t" "clr w6 \n\t" "clr w7 \n\t"
+        "clr w8 \n\t" "clr w9 \n\t" "clr w10 \n\t" "clr w11 \n\t"
+        "mov [w15-2], w0 \n\t"
+        "mov " uECC_PIC24_FE_SC_PTS ", w1 \n\t"
+        "2: \n\t"
+        "xor w1, w2, w12 \n\t"
+        "subr w12, #0, w12 \n\t"
+        "subb w3, w3, w3 \n\t"
+        "com w3, w3 \n\t"
+        "and w3, [w0++], w12 \n\t" "ior w4, w12, w4 \n\t"
+        "and w3, [w0++], w12 \n\t" "ior w5, w12, w5 \n\t"
+        "and w3, [w0++], w12 \n\t" "ior w6, w12, w6 \n\t"
+        "and w3, [w0++], w12 \n\t" "ior w7, w12, w7 \n\t"
+        "and w3, [w0++], w12 \n\t" "ior w8, w12, w8 \n\t"
+        "and w3, [w0++], w12 \n\t" "ior w9, w12, w9 \n\t"
+        "and w3, [w0++], w12 \n\t" "ior w10, w12, w10 \n\t"
+        "and w3, [w0++], w12 \n\t" "ior w11, w12, w11 \n\t"
+        "add #48, w0 \n\t"             /* stride 64 - 16 = 48 bytes */
+        "dec w1, w1 \n\t"
+        "bra nz, 2b \n\t"
+        "mov w4, [w13++] \n\t"
+        "mov w5, [w13++] \n\t"
+        "mov w6, [w13++] \n\t"
+        "mov w7, [w13++] \n\t"
+        "mov w8, [w13++] \n\t"
+        "mov w9, [w13++] \n\t"
+        "mov w10, [w13++] \n\t"
+        "mov w11, [w13++] \n\t"
+        "mov [w15-2], w0 \n\t"
+        "add #16, w0 \n\t"
+        "mov w0, [w15-2] \n\t"
+        "mov [w15-4], w0 \n\t"
+        "dec w0, w0 \n\t"
+        "mov w0, [w15-4] \n\t"
+        "bra nz, 1b \n\t"
+        /* Pop tbl_chunk, pass_cnt, neg -> w3. w13 is at out + 64! */
+        "sub #4, w15 \n\t"
+        "pop w3 \n\t"
+        "neg w3, w3 \n\t"
+        "mov w13, w0 \n\t"
+        "sub #64, w0 \n\t"             /* w0 = yp */
+        "add w0, #16, w1 \n\t"
+        "add #16, w1 \n\t"             /* w1 = ym */
+        "mov #16, w8 \n\t"
+        "3: \n\t"
+        "mov [w0], w4 \n\t"
+        "xor w4, [w1], w5 \n\t"
+        "and w5, w3, w5 \n\t"
+        "xor w5, [w0], [w0++] \n\t"
+        "xor w5, [w1], [w1++] \n\t"
+        "dec w8, w8 \n\t"
+        "bra nz, 3b \n\t"
+        : "+r" (w0), "+r" (w1), "+r" (w2), "+r" (w3)
+        :
+        : "w4", "w5", "w6", "w7", "w8", "w9", "w10", "w11", "w12", "w13", "cc", "memory"
+    );
+}
+#else
 /* Constant-time PIC24 assembly fe25519_comb_select (ZERO DO, ZERO DSP).
    Scans all PTS 96-byte Niels entries in 6 x 8-word register chunks using 1-cycle
    and w3, [w0++], w12 (zero RMW of RAM), conditionally swaps yp <-> ym, and negates
@@ -3734,6 +3900,7 @@ uECC_NOINLINE static void fe25519_comb_select(uint16_t *niels_out,
         : "w4", "w5", "w6", "w7", "w8", "w9", "w10", "w11", "w12", "w13", "cc", "memory"
     );
 }
+#endif
 #define asm_fe25519_comb_select 1
 #undef uECC_PIC24_FE_SC_PTS
 #endif /* uECC_X25519_COMB && uECC_MCU_X25519_COMB_ASM */
@@ -5000,6 +5167,82 @@ uECC_NOINLINE static void fe25519_sq(uint32_t *r, const uint32_t *a) {
     #define uECC_33A_FE_SC_PTS "#8"
 #endif
 
+#if uECC_USE_X25519_COMB_AFFINE2
+/* Constant-time dsPIC33A assembly 2-coord affine fe25519_comb_select (pure integer, ZERO DSP).
+   Scans all PTS 64-byte (yp, ym) entries in 2 x 8-word sweeps and swaps yp <-> ym if neg == 1. */
+uECC_NOINLINE static void fe25519_comb_select(uint32_t *niels_out,
+                                              uint32_t *tmp,
+                                              const uint32_t *tbl,
+                                              uint8_t idx,
+                                              uint8_t neg) {
+    register uint32_t *w0 __asm__("w0") = niels_out;
+    register const uint32_t *w1 __asm__("w1") = tbl;
+    register uint32_t w2 __asm__("w2") = (uint32_t)idx;
+    register uint32_t w3 __asm__("w3") = (uint32_t)neg;
+    (void)tmp;
+    __asm__ volatile (
+        "mov.l w0, w13 \n\t"
+        "push.l w3 \n\t"
+        "movs.l #2, w3 \n\t"
+        "push.l w3 \n\t"
+        "push.l w1 \n\t"
+        "movs.l " uECC_33A_FE_SC_PTS ", w3 \n\t"
+        "sub.l w3, w2, w2 \n\t"
+        "1: \n\t"
+        "clr.l w4 \n\t" "clr.l w5 \n\t" "clr.l w6 \n\t" "clr.l w7 \n\t"
+        "clr.l w8 \n\t" "clr.l w9 \n\t" "clr.l w10 \n\t" "clr.l w11 \n\t"
+        "mov.l [w15-4], w0 \n\t"
+        "movs.l " uECC_33A_FE_SC_PTS ", w1 \n\t"
+        "2: \n\t"
+        "xor.l w1, w2, w12 \n\t"
+        "subr.l w12, #0, w12 \n\t"
+        "subb.l w3, w3, w3 \n\t"
+        "com.l w3, w3 \n\t"
+        "and.l w3, [w0++], w12 \n\t" "ior.l w4, w12, w4 \n\t"
+        "and.l w3, [w0++], w12 \n\t" "ior.l w5, w12, w5 \n\t"
+        "and.l w3, [w0++], w12 \n\t" "ior.l w6, w12, w6 \n\t"
+        "and.l w3, [w0++], w12 \n\t" "ior.l w7, w12, w7 \n\t"
+        "and.l w3, [w0++], w12 \n\t" "ior.l w8, w12, w8 \n\t"
+        "and.l w3, [w0++], w12 \n\t" "ior.l w9, w12, w9 \n\t"
+        "and.l w3, [w0++], w12 \n\t" "ior.l w10, w12, w10 \n\t"
+        "and.l w3, [w0++], w12 \n\t" "ior.l w11, w12, w11 \n\t"
+        "add.l w0, #32, w0 \n\t"       /* stride 64 - 32 = 32 bytes */
+        "dtb w1, 2b \n\t"
+        "mov.l w4, [w13++] \n\t"
+        "mov.l w5, [w13++] \n\t"
+        "mov.l w6, [w13++] \n\t"
+        "mov.l w7, [w13++] \n\t"
+        "mov.l w8, [w13++] \n\t"
+        "mov.l w9, [w13++] \n\t"
+        "mov.l w10, [w13++] \n\t"
+        "mov.l w11, [w13++] \n\t"
+        "mov.l [w15-4], w0 \n\t"
+        "add.l w0, #32, w0 \n\t"
+        "mov.l w0, [w15-4] \n\t"
+        "mov.l [w15-8], w12 \n\t"
+        "dec.l w12, w12 \n\t"
+        "mov.l w12, [w15-8] \n\t"
+        "bra nz, 1b \n\t"
+        "sub.l w15, #8, w15 \n\t"
+        "pop.l w3 \n\t"
+        "subr.l w3, #0, w3 \n\t"
+        /* Conditional swap yp[0..7] <-> ym[0..7]: w13 is at out + 64! */
+        "sub.l w13, #64, w0 \n\t"
+        "add.l w0, #32, w1 \n\t"
+        "movs.l #8, w8 \n\t"
+        "4: \n\t"
+        "mov.l [w0], w4 \n\t"
+        "xor.l w4, [w1], w5 \n\t"
+        "and.l w5, w3, w5 \n\t"
+        "xor.l w5, [w0], [w0++] \n\t"
+        "xor.l w5, [w1], [w1++] \n\t"
+        "dtb w8, 4b \n\t"
+        : "+r" (w0), "+r" (w1), "+r" (w2), "+r" (w3)
+        :
+        : "w4", "w5", "w6", "w7", "w8", "w9", "w10", "w11", "w12", "w13", "cc", "memory"
+    );
+}
+#else
 /* Constant-time dsPIC33A assembly fe25519_comb_select (pure integer, ZERO DSP).
    Scans all PTS 96-byte Niels entries in 3 x 8-word register sweeps using 1-cycle
    and.l w3, [w0++], w12 + dtb, fuses d2xy negation directly in registers before store,
@@ -5092,6 +5335,7 @@ uECC_NOINLINE static void fe25519_comb_select(uint32_t *niels_out,
         : "w4", "w5", "w6", "w7", "w8", "w9", "w10", "w11", "w12", "w13", "cc", "memory"
     );
 }
+#endif
 #define asm_fe25519_comb_select 1
 #undef uECC_33A_FE_SC_PTS
 #endif /* uECC_X25519_COMB && uECC_MCU_X25519_COMB_ASM */
@@ -6886,6 +7130,84 @@ uECC_NOINLINE static void fe25519_sq(uint32_t *r, const uint32_t *a) {
 
 #if uECC_X25519_COMB && uECC_MCU_X25519_COMB_ASM && (uECC_OPTIMIZATION_LEVEL >= 1)
 
+#if uECC_USE_X25519_COMB_AFFINE2
+/* Constant-time MIPS32/microMIPS assembly 2-coord affine fe25519_comb_select.
+   Scans 2 field elements (yp, ym; 64 B/entry) with movz and conditionally swaps yp <-> ym. */
+uECC_NOINLINE static void fe25519_comb_select(uint32_t *niels_out,
+                                              uint32_t *tmp,
+                                              const uint32_t *tbl,
+                                              uint8_t idx,
+                                              uint8_t neg) {
+    uint32_t a0, a1, a2, a3, a4, a5, a6, a7;
+    uint32_t p, m, t, v, c;
+    uint32_t idx_w = (uint32_t)idx;
+    uint32_t neg_w = (uint32_t)neg;
+    const uint32_t *ptbl = tbl;
+    uint32_t *pout = niels_out;
+    (void)tmp;
+    __asm__ volatile (
+        ".set push \n\t"
+        ".set noreorder \n\t"
+        "addiu %[c], $0, 2 \n\t"
+        "1: \n\t"
+        "move %[a0], $0 \n\t" "move %[a1], $0 \n\t" "move %[a2], $0 \n\t" "move %[a3], $0 \n\t"
+        "move %[a4], $0 \n\t" "move %[a5], $0 \n\t" "move %[a6], $0 \n\t" "move %[a7], $0 \n\t"
+        "move %[p], %[ptbl] \n\t"
+        "move %[m], $0 \n\t"
+        "2: \n\t"
+        "xor %[t], %[m], %[idx] \n\t"
+        "lw %[v], 0(%[p]) \n\t"   "movz %[a0], %[v], %[t] \n\t"
+        "lw %[v], 4(%[p]) \n\t"   "movz %[a1], %[v], %[t] \n\t"
+        "lw %[v], 8(%[p]) \n\t"   "movz %[a2], %[v], %[t] \n\t"
+        "lw %[v], 12(%[p]) \n\t"  "movz %[a3], %[v], %[t] \n\t"
+        "lw %[v], 16(%[p]) \n\t"  "movz %[a4], %[v], %[t] \n\t"
+        "lw %[v], 20(%[p]) \n\t"  "movz %[a5], %[v], %[t] \n\t"
+        "lw %[v], 24(%[p]) \n\t"  "movz %[a6], %[v], %[t] \n\t"
+        "lw %[v], 28(%[p]) \n\t"  "movz %[a7], %[v], %[t] \n\t"
+        "addiu %[m], %[m], 1 \n\t"
+        "addiu %[t], $0, "
+#if (uECC_X25519_COMB_PTS == 16)
+        "16"
+#else
+        "8"
+#endif
+        " \n\t"
+        "bne %[m], %[t], 2b \n\t"
+        "addiu %[p], %[p], 64 \n\t"
+        "sw %[a0], 0(%[pout]) \n\t"  "sw %[a1], 4(%[pout]) \n\t"
+        "sw %[a2], 8(%[pout]) \n\t"  "sw %[a3], 12(%[pout]) \n\t"
+        "sw %[a4], 16(%[pout]) \n\t" "sw %[a5], 20(%[pout]) \n\t"
+        "sw %[a6], 24(%[pout]) \n\t" "sw %[a7], 28(%[pout]) \n\t"
+        "addiu %[pout], %[pout], 32 \n\t"
+        "addiu %[c], %[c], -1 \n\t"
+        "bne %[c], $0, 1b \n\t"
+        "addiu %[ptbl], %[ptbl], 32 \n\t"
+        /* Conditional swap yp <-> ym (pout is at niels_out + 64). */
+        "addiu %[p], %[pout], -64 \n\t"
+        "addiu %[m], %[pout], -32 \n\t"
+        "addiu %[c], $0, 8 \n\t"
+        "4: \n\t"
+        "lw %[a0], 0(%[p]) \n\t"
+        "lw %[a1], 0(%[m]) \n\t"
+        "move %[t], %[a0] \n\t"
+        "movn %[a0], %[a1], %[neg] \n\t"
+        "movn %[a1], %[t], %[neg] \n\t"
+        "sw %[a0], 0(%[p]) \n\t"
+        "sw %[a1], 0(%[m]) \n\t"
+        "addiu %[p], %[p], 4 \n\t"
+        "addiu %[c], %[c], -1 \n\t"
+        "bne %[c], $0, 4b \n\t"
+        "addiu %[m], %[m], 4 \n\t"
+        ".set pop \n\t"
+        : [a0] "=&r" (a0), [a1] "=&r" (a1), [a2] "=&r" (a2), [a3] "=&r" (a3),
+          [a4] "=&r" (a4), [a5] "=&r" (a5), [a6] "=&r" (a6), [a7] "=&r" (a7),
+          [p] "=&r" (p), [m] "=&r" (m), [t] "=&r" (t), [v] "=&r" (v),
+          [c] "=&r" (c), [ptbl] "+&r" (ptbl), [pout] "+&r" (pout)
+        : [idx] "r" (idx_w), [neg] "r" (neg_w)
+        : "memory"
+    );
+}
+#else
 /* Constant-time MIPS32/microMIPS assembly fe25519_comb_select.
    Scans all PTS 96-byte Niels entries in 3 x 8-word register sweeps using branchless movz,
    conditionally swaps yp <-> ym with movn, and negates d2xy in registers mod (2^256 - 38). */
@@ -6982,6 +7304,7 @@ uECC_NOINLINE static void fe25519_comb_select(uint32_t *niels_out,
         : "memory"
     );
 }
+#endif
 #define asm_fe25519_comb_select 1
 #endif /* uECC_X25519_COMB && uECC_MCU_X25519_COMB_ASM */
 
