@@ -244,63 +244,7 @@ static cmpresult_t uECC_vli_cmp_unsafe(const uECC_word_t *left,
 }
 #define asm_cmp_unsafe 1
 
-#if uECC_MSP430_ASM_SET
-/* Sets dest = src: computed jump into 16 unrolled MOV @r13+, x(r12) (4 cycles per word). */
-__attribute__((noinline))
-uECC_VLI_API void uECC_vli_set(uECC_word_t *dest, const uECC_word_t *src, wordcount_t num_words) {
-#if uECC_ENABLE_VLI_API
-    if (num_words <= 0) {
-        return;
-    }
-#endif
-    {
-    register uECC_word_t *r12 __asm__("r12") = dest;
-    register const uECC_word_t *r13 __asm__("r13") = src;
-    register uint16_t r14 __asm__("r14") = (uint16_t)num_words;
-    __asm__ volatile (
-        "cmp #17, r14 \n\t"
-        "jlo 8f \n\t"
-        "7: \n\t"                           /* more than 16 words (VLI API): plain loop */
-        "mov @r13+, 0(r12) \n\t"
-        uECC_MSP430_ADDA " #2, r12 \n\t"
-        "dec r14 \n\t"
-        "jnz 7b \n\t"
-        "jmp 9f \n\t"
-        "8: \n\t"
-        "rla r14 \n\t"                      /* r14 = 2 * num_words */
-        uECC_MSP430_ADDA " r14, r12 \n\t"
-        uECC_MSP430_SUBA " #32, r12 \n\t"   /* word k of a 16-word copy goes to 2k(r12) */
-        "rla r14 \n\t"                      /* 4 bytes of code per word */
-        uECC_MSP430_MOVA " #9f, r15 \n\t"
-        uECC_MSP430_SUBA " r14, r15 \n\t"
-        uECC_MSP430_BR " r15 \n\t"
-        "mov @r13+, 0(r12) \n\t"
-        "mov @r13+, 2(r12) \n\t"
-        "mov @r13+, 4(r12) \n\t"
-        "mov @r13+, 6(r12) \n\t"
-        "mov @r13+, 8(r12) \n\t"
-        "mov @r13+, 10(r12) \n\t"
-        "mov @r13+, 12(r12) \n\t"
-        "mov @r13+, 14(r12) \n\t"
-        "mov @r13+, 16(r12) \n\t"
-        "mov @r13+, 18(r12) \n\t"
-        "mov @r13+, 20(r12) \n\t"
-        "mov @r13+, 22(r12) \n\t"
-        "mov @r13+, 24(r12) \n\t"
-        "mov @r13+, 26(r12) \n\t"
-        "mov @r13+, 28(r12) \n\t"
-        "mov @r13+, 30(r12) \n\t"
-        "9: \n\t"
-        : "+r" (r12), "+r" (r13), "+r" (r14)
-        :
-        : "r15", "cc", "memory"
-    );
-    }
-}
-#define asm_set 1
-#endif /* uECC_MSP430_ASM_SET */
 
-#if uECC_MSP430_ASM_ISZERO
 /* Returns 1 if vli == 0, 0 otherwise (constant time). 5 cycles per word. */
 __attribute__((noinline))
 uECC_VLI_API uECC_word_t uECC_vli_isZero(const uECC_word_t *vli, wordcount_t num_words) {
@@ -333,7 +277,6 @@ uECC_VLI_API uECC_word_t uECC_vli_isZero(const uECC_word_t *vli, wordcount_t num
     }
 }
 #define asm_isZero 1
-#endif /* uECC_MSP430_ASM_ISZERO */
 
 /* ---- Looped implementations ----
    Add/sub/rshift are used when !uECC_ASM_ADDSUB_UNROLL (L1 with HWMULT; L1-L3/L4 SW).
@@ -667,7 +610,6 @@ uECC_MSP430_SQUARE16_NAME(uECC_word_t *result,
    32 bits. A 32x32 result and SUMEXT are complete 6 cycles after the OP2H write; SUMEXT
    is read in the 2nd cycle of the add, so 4 cycles are spent before it. */
 __attribute__((noinline))
-#if uECC_MCU_KARATSUBA_PACK
 static void vli_mult32_loop(uECC_word_t *result,
                             const uECC_word_t *left,
                             const uECC_word_t *right,
@@ -745,75 +687,6 @@ static void vli_mult32_loop(uECC_word_t *result,
         : "r5", "r6", "r7", "r8", "r9", "r10", "r11", "cc", "memory"
     );
 }
-#else /* !uECC_MCU_KARATSUBA_PACK */
-static void vli_mult32_loop(uECC_word_t *result,
-                            const uECC_word_t *left,
-                            const uECC_word_t *right,
-                            wordcount_t num_words) {
-    register uECC_word_t *r12 __asm__("r12") = result;
-    register const uECC_word_t *r13 __asm__("r13") = left;
-    register const uECC_word_t *r14 __asm__("r14") = right;
-    register uint16_t r15 __asm__("r15") = (uint16_t)num_words;
-    __asm__ volatile (
-        uECC_MSP430_DINT
-        "mov r15, r9 \n\t"
-        "rla r9 \n\t"
-        "mov r15, r10 \n\t"
-        "dec r10 \n\t"          /* r10 = 2d - 1 columns (d = n / 2 digits) */
-        uECC_MSP430_ADDA " r14, r9 \n\t"
-        uECC_MSP430_SUBA " #4, r9 \n\t"          /* r9 = &right digit d - 1 */
-        uECC_MSP430_MOVA " r14, r8 \n\t"
-        "mov #1, r14 \n\t"
-        "clr r11 \n\t"
-        "mov #0, " uECC_MSP430_RES0 " \n\t"
-        "mov #0, " uECC_MSP430_RES1 " \n\t"
-        "mov #0, " uECC_MSP430_RES2 " \n\t"
-        "mov #0, " uECC_MSP430_RES3 " \n\t"
-        "1: \n\t"
-        uECC_MSP430_MOVA " r13, r7 \n\t"
-        uECC_MSP430_MOVA " r8, r6 \n\t"
-        "mov r14, r15 \n\t"
-        "2: \n\t"
-        "mov @r7+, " uECC_MSP430_MAC32L " \n\t"
-        "mov @r7+, " uECC_MSP430_MAC32H " \n\t"
-        "mov 0(r6), " uECC_MSP430_OP2L " \n\t"
-        "mov 2(r6), " uECC_MSP430_OP2H " \n\t"
-        uECC_MSP430_SUBA " #4, r6 \n\t"
-        "nop \n\t"
-        "nop \n\t"
-        "add " uECC_MSP430_SUMEXT ", r11 \n\t"
-        "dec r15 \n\t"
-        "jnz 2b \n\t"
-        "mov " uECC_MSP430_RES0 ", 0(r12) \n\t"
-        "mov " uECC_MSP430_RES1 ", 2(r12) \n\t"
-        uECC_MSP430_ADDA " #4, r12 \n\t"
-        "mov " uECC_MSP430_RES2 ", " uECC_MSP430_RES0 " \n\t"
-        "mov " uECC_MSP430_RES3 ", " uECC_MSP430_RES1 " \n\t"
-        "mov r11, " uECC_MSP430_RES2 " \n\t"
-        "mov #0, " uECC_MSP430_RES3 " \n\t"
-        "clr r11 \n\t"
-        /* Next column: one more product until right digit d - 1 is reached, then one
-           fewer. */
-        uECC_MSP430_CMPA " r9, r8 \n\t"
-        "jeq 3f \n\t"
-        uECC_MSP430_ADDA " #4, r8 \n\t"
-        "inc r14 \n\t"
-        "jmp 4f \n\t"
-        "3: \n\t"
-        uECC_MSP430_ADDA " #4, r13 \n\t"
-        "dec r14 \n\t"
-        "4: \n\t"
-        "dec r10 \n\t"
-        "jnz 1b \n\t"
-        "mov " uECC_MSP430_RES0 ", 0(r12) \n\t"
-        "mov " uECC_MSP430_RES1 ", 2(r12) \n\t"
-        uECC_MSP430_RINT
-        : "+r" (r12), "+r" (r13), "+r" (r14), "+r" (r15)
-        :
-        : "r6", "r7", "r8", "r9", "r10", "r11", "cc", "memory"
-    );
-}
-#endif /* uECC_MCU_KARATSUBA_PACK */
 
 /* Computes result = left * right (32-bit digits; an odd size uses the 16-bit loop). */
 uECC_MSP430_LOOPED_MULT_NAME(uECC_word_t *result,
@@ -1707,14 +1580,8 @@ uECC_VLI_API void uECC_vli_modSub(uECC_word_t *result,
 #include "asm_msp430_mult_square.inc"
 
 #if (uECC_MSP430_HWMULT == 32)
-    #if uECC_MCU_KARATSUBA_PACK
         #define uECC_MSP430_MULT(N) uECC_MSP430_MULT32_STREAM_##N
         #define uECC_MSP430_SQUARE(N) uECC_MSP430_SQUARE32_STREAM_##N
-    #else
-        #define uECC_MSP430_MULT(N) uECC_MSP430_MULT32_##N
-        /* Symmetric squaring (about half the 32x32 products). */
-        #define uECC_MSP430_SQUARE(N) uECC_MSP430_SQUARE32_##N
-    #endif
 #elif (uECC_MSP430_HWMULT != 0)
     #define uECC_MSP430_MULT(N) uECC_MSP430_MULT_##N
     #define uECC_MSP430_SQUARE(N) uECC_MSP430_SQUARE_##N
@@ -2045,211 +1912,7 @@ uECC_VLI_API void uECC_vli_square(uECC_word_t *result,
         (acc) = (int32_t)(((uint32_t)s_ << 16) | hi_); \
     } while (0)
 
-#if (uECC_MSP430_HWMULT != 0) || uECC_USE_EMBEDDED_INV_OPT
 #include "asm_msp430_safegcd.inc"
-#else
-/* a * b (signed 16x16 -> 32 bits) in software, constant time: for each bit i
-   of b, adds (a << i) & -bit to the product; bit 15 has weight -2^15. */
-__attribute__((noinline))
-static int32_t s14_mul_msp430(int16_t a, int16_t b) {
-    register uint16_t r12 __asm__("r12") = (uint16_t)a;
-    register uint16_t r13 __asm__("r13") = (uint16_t)b;
-    register uint16_t r14 __asm__("r14");
-    register uint16_t r15 __asm__("r15");
-    __asm__ (
-        uECC_MSP430_PUSH("r9")
-        uECC_MSP430_PUSH("r10")
-        /* r11 = sign of a; product = 0. */
-        "mov r12, r11 \n\t"
-        "rla r11 \n\t"
-        "subc r11, r11 \n\t"
-        "inv r11 \n\t"
-        "mov #0, r14 \n\t"
-        "mov #0, r15 \n\t"
-        /* Bit 0: product += (a << 0) & -(b bit 0). */
-        "rra r13 \n\t"
-        "subc r10, r10 \n\t"
-        "inv r10 \n\t"
-        "mov r10, r9 \n\t"
-        "and r12, r9 \n\t"
-        "and r11, r10 \n\t"
-        "add r9, r14 \n\t"
-        "addc r10, r15 \n\t"
-        "rla r12 \n\t"
-        "rlc r11 \n\t"
-        /* Bit 1: product += (a << 1) & -(b bit 1). */
-        "rra r13 \n\t"
-        "subc r10, r10 \n\t"
-        "inv r10 \n\t"
-        "mov r10, r9 \n\t"
-        "and r12, r9 \n\t"
-        "and r11, r10 \n\t"
-        "add r9, r14 \n\t"
-        "addc r10, r15 \n\t"
-        "rla r12 \n\t"
-        "rlc r11 \n\t"
-        /* Bit 2: product += (a << 2) & -(b bit 2). */
-        "rra r13 \n\t"
-        "subc r10, r10 \n\t"
-        "inv r10 \n\t"
-        "mov r10, r9 \n\t"
-        "and r12, r9 \n\t"
-        "and r11, r10 \n\t"
-        "add r9, r14 \n\t"
-        "addc r10, r15 \n\t"
-        "rla r12 \n\t"
-        "rlc r11 \n\t"
-        /* Bit 3: product += (a << 3) & -(b bit 3). */
-        "rra r13 \n\t"
-        "subc r10, r10 \n\t"
-        "inv r10 \n\t"
-        "mov r10, r9 \n\t"
-        "and r12, r9 \n\t"
-        "and r11, r10 \n\t"
-        "add r9, r14 \n\t"
-        "addc r10, r15 \n\t"
-        "rla r12 \n\t"
-        "rlc r11 \n\t"
-        /* Bit 4: product += (a << 4) & -(b bit 4). */
-        "rra r13 \n\t"
-        "subc r10, r10 \n\t"
-        "inv r10 \n\t"
-        "mov r10, r9 \n\t"
-        "and r12, r9 \n\t"
-        "and r11, r10 \n\t"
-        "add r9, r14 \n\t"
-        "addc r10, r15 \n\t"
-        "rla r12 \n\t"
-        "rlc r11 \n\t"
-        /* Bit 5: product += (a << 5) & -(b bit 5). */
-        "rra r13 \n\t"
-        "subc r10, r10 \n\t"
-        "inv r10 \n\t"
-        "mov r10, r9 \n\t"
-        "and r12, r9 \n\t"
-        "and r11, r10 \n\t"
-        "add r9, r14 \n\t"
-        "addc r10, r15 \n\t"
-        "rla r12 \n\t"
-        "rlc r11 \n\t"
-        /* Bit 6: product += (a << 6) & -(b bit 6). */
-        "rra r13 \n\t"
-        "subc r10, r10 \n\t"
-        "inv r10 \n\t"
-        "mov r10, r9 \n\t"
-        "and r12, r9 \n\t"
-        "and r11, r10 \n\t"
-        "add r9, r14 \n\t"
-        "addc r10, r15 \n\t"
-        "rla r12 \n\t"
-        "rlc r11 \n\t"
-        /* Bit 7: product += (a << 7) & -(b bit 7). */
-        "rra r13 \n\t"
-        "subc r10, r10 \n\t"
-        "inv r10 \n\t"
-        "mov r10, r9 \n\t"
-        "and r12, r9 \n\t"
-        "and r11, r10 \n\t"
-        "add r9, r14 \n\t"
-        "addc r10, r15 \n\t"
-        "rla r12 \n\t"
-        "rlc r11 \n\t"
-        /* Bit 8: product += (a << 8) & -(b bit 8). */
-        "rra r13 \n\t"
-        "subc r10, r10 \n\t"
-        "inv r10 \n\t"
-        "mov r10, r9 \n\t"
-        "and r12, r9 \n\t"
-        "and r11, r10 \n\t"
-        "add r9, r14 \n\t"
-        "addc r10, r15 \n\t"
-        "rla r12 \n\t"
-        "rlc r11 \n\t"
-        /* Bit 9: product += (a << 9) & -(b bit 9). */
-        "rra r13 \n\t"
-        "subc r10, r10 \n\t"
-        "inv r10 \n\t"
-        "mov r10, r9 \n\t"
-        "and r12, r9 \n\t"
-        "and r11, r10 \n\t"
-        "add r9, r14 \n\t"
-        "addc r10, r15 \n\t"
-        "rla r12 \n\t"
-        "rlc r11 \n\t"
-        /* Bit 10: product += (a << 10) & -(b bit 10). */
-        "rra r13 \n\t"
-        "subc r10, r10 \n\t"
-        "inv r10 \n\t"
-        "mov r10, r9 \n\t"
-        "and r12, r9 \n\t"
-        "and r11, r10 \n\t"
-        "add r9, r14 \n\t"
-        "addc r10, r15 \n\t"
-        "rla r12 \n\t"
-        "rlc r11 \n\t"
-        /* Bit 11: product += (a << 11) & -(b bit 11). */
-        "rra r13 \n\t"
-        "subc r10, r10 \n\t"
-        "inv r10 \n\t"
-        "mov r10, r9 \n\t"
-        "and r12, r9 \n\t"
-        "and r11, r10 \n\t"
-        "add r9, r14 \n\t"
-        "addc r10, r15 \n\t"
-        "rla r12 \n\t"
-        "rlc r11 \n\t"
-        /* Bit 12: product += (a << 12) & -(b bit 12). */
-        "rra r13 \n\t"
-        "subc r10, r10 \n\t"
-        "inv r10 \n\t"
-        "mov r10, r9 \n\t"
-        "and r12, r9 \n\t"
-        "and r11, r10 \n\t"
-        "add r9, r14 \n\t"
-        "addc r10, r15 \n\t"
-        "rla r12 \n\t"
-        "rlc r11 \n\t"
-        /* Bit 13: product += (a << 13) & -(b bit 13). */
-        "rra r13 \n\t"
-        "subc r10, r10 \n\t"
-        "inv r10 \n\t"
-        "mov r10, r9 \n\t"
-        "and r12, r9 \n\t"
-        "and r11, r10 \n\t"
-        "add r9, r14 \n\t"
-        "addc r10, r15 \n\t"
-        "rla r12 \n\t"
-        "rlc r11 \n\t"
-        /* Bit 14: product += (a << 14) & -(b bit 14). */
-        "rra r13 \n\t"
-        "subc r10, r10 \n\t"
-        "inv r10 \n\t"
-        "mov r10, r9 \n\t"
-        "and r12, r9 \n\t"
-        "and r11, r10 \n\t"
-        "add r9, r14 \n\t"
-        "addc r10, r15 \n\t"
-        "rla r12 \n\t"
-        "rlc r11 \n\t"
-        /* Bit 15: product -= (a << 15) & -(b bit 15). */
-        "rra r13 \n\t"
-        "subc r10, r10 \n\t"
-        "inv r10 \n\t"
-        "mov r10, r9 \n\t"
-        "and r12, r9 \n\t"
-        "and r11, r10 \n\t"
-        "sub r9, r14 \n\t"
-        "subc r10, r15 \n\t"
-        uECC_MSP430_POP("r10")
-        uECC_MSP430_POP("r9")
-        : "+r" (r12), "+r" (r13), "=&r" (r14), "=&r" (r15)
-        :
-        : "r11", "cc"
-    );
-    return (int32_t)(((uint32_t)r15 << 16) | r14);
-}
-#define S14_MAC(acc, a, b) ((acc) += s14_mul_msp430((int16_t)(a), (int16_t)(b)))
-#endif
 #endif /* (uECC_SAFEGCD == 2) && !defined(S14_MAC) */
 
 #if uECC_FIXED_BASE_COMB && (uECC_COMB_SELECT_FAST >= 2) && \
@@ -2397,7 +2060,6 @@ static void uECC_vli_mont_redc(uECC_word_t *result,
             uECC_MSP430_MOVA " r13, r7 \n\t"
             uECC_MSP430_MOVA " r8, r6 \n\t"
             "mov r14, r15 \n\t"
-#if uECC_MCU_KARATSUBA_PACK
             "mov @r7+, " uECC_MSP430_MAC32L " \n\t"
             "mov @r7+, " uECC_MSP430_MAC32H " \n\t"
             "mov @r6+, " uECC_MSP430_OP2L " \n\t"
@@ -2417,19 +2079,6 @@ static void uECC_vli_mont_redc(uECC_word_t *result,
             "jmp $+2 \n\t"
             "nop \n\t"
             "add " uECC_MSP430_SUMEXT ", r11 \n\t"
-#else
-            "2: \n\t"
-            "mov @r7+, " uECC_MSP430_MAC32L " \n\t"
-            "mov @r7+, " uECC_MSP430_MAC32H " \n\t"
-            "mov 0(r6), " uECC_MSP430_OP2L " \n\t"
-            "mov 2(r6), " uECC_MSP430_OP2H " \n\t"
-            uECC_MSP430_SUBA " #4, r6 \n\t"
-            "nop \n\t"
-            "nop \n\t"
-            "add " uECC_MSP430_SUMEXT ", r11 \n\t"
-            "dec r15 \n\t"
-            "jnz 2b \n\t"
-#endif
             "3: \n\t"
             /* acc += product[k] (0(r12), 2(r12)). */
             "add 0(r12), " uECC_MSP430_RES0 " \n\t"
@@ -2496,7 +2145,6 @@ static void uECC_vli_mont_redc(uECC_word_t *result,
             uECC_MSP430_MOVA " r13, r7 \n\t"
             uECC_MSP430_MOVA " r8, r6 \n\t"
             "mov r14, r15 \n\t"
-#if uECC_MCU_KARATSUBA_PACK
             "mov @r7+, " uECC_MSP430_MAC32L " \n\t"
             "mov @r7+, " uECC_MSP430_MAC32H " \n\t"
             "mov @r6+, " uECC_MSP430_OP2L " \n\t"
@@ -2516,19 +2164,6 @@ static void uECC_vli_mont_redc(uECC_word_t *result,
             "jmp $+2 \n\t"
             "nop \n\t"
             "add " uECC_MSP430_SUMEXT ", r11 \n\t"
-#else
-            "5: \n\t"
-            "mov @r7+, " uECC_MSP430_MAC32L " \n\t"
-            "mov @r7+, " uECC_MSP430_MAC32H " \n\t"
-            "mov 0(r6), " uECC_MSP430_OP2L " \n\t"
-            "mov 2(r6), " uECC_MSP430_OP2H " \n\t"
-            uECC_MSP430_SUBA " #4, r6 \n\t"
-            "nop \n\t"
-            "nop \n\t"
-            "add " uECC_MSP430_SUMEXT ", r11 \n\t"
-            "dec r15 \n\t"
-            "jnz 5b \n\t"
-#endif
             "6: \n\t"
             "mov " uECC_MSP430_RES0 ", 0(r12) \n\t"
             "mov " uECC_MSP430_RES1 ", 2(r12) \n\t"

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Generates x64_desktop_tables.inc: desktop-tier 64-byte-aligned precomputed tables
-for x86-64 L6 (uECC_X64_DESKTOP_TABLES=1 and uECC_ED25519_VERIFY_WB >= 7):
+for x86-64 L6 (uECC_X64_DESKTOP_TABLES=1 and uECC_ED25519_VERIFY_WB == 8):
   1. Weierstrass 0-doubling regular odd signed-digit w=7 fixed-base tables for G
      across all 8 Weierstrass curves (64 entries/window, trimmed top window,
      Montgomery domain for secp256r1 / Brainpool).
@@ -372,11 +372,7 @@ def main():
                 for (x, y) in win:
                     xt, yt = (x * z2) % p, (y * z3) % p
                     assert (yt * yt - (xt * xt * xt - 3 * xt + bt)) % p == 0
-            lines.append("#if uECC_USE_BRAINPOOL_TWIST")
             emit_dtbl(z2, z3)
-            lines.append("#else")
-            emit_dtbl(1, 1)
-            lines.append("#endif /* uECC_USE_BRAINPOOL_TWIST */")
         else:
             emit_dtbl(1, 1)
         lines.append(f"#endif /* {guard} */")
@@ -413,47 +409,30 @@ def main():
           f"{len(ed_scalars)} scalars PASS")
 
     lines.append("#if uECC_DESKTOP_TABLES && uECC_SUPPORTS_CURVE25519 && uECC_X25519_COMB")
-    lines.append("#if uECC_USE_X25519_COMB_AFFINE2")
-    lines.append("#define uECC_ED25519_DTBL_WORDS 8")
-    lines.append("#define uECC_ED25519_DTBL_D2XY(a, b, c, d)")
-    lines.append("#else")
-    lines.append("#define uECC_ED25519_DTBL_WORDS 12")
-    lines.append("#define uECC_ED25519_DTBL_D2XY(a, b, c, d) , a, b, c, d")
-    lines.append("#endif")
-    lines.append(f"uECC_ALIGN_PREFIX(64) static const uint64_t x64_ed25519_dtbl[{ed_tot} * uECC_ED25519_DTBL_WORDS] uECC_ALIGN_SUFFIX(64) = {{")
+    lines.append(f"uECC_ALIGN_PREFIX(64) static const uint64_t x64_ed25519_dtbl[{ed_tot} * 12] uECC_ALIGN_SUFFIX(64) = {{")
     for j, win in enumerate(ed_windows):
         for idx, pt in enumerate(win):
             yp, ym, d2xy = to_niels(pt)
             comma = "," if not (j == 42 and idx == len(win) - 1) else ""
             lines.append(
-                f"    {fmt_u64_words(yp, 4)}, {fmt_u64_words(ym, 4)} uECC_ED25519_DTBL_D2XY({fmt_u64_words(d2xy, 4)}){comma}"
+                f"    {fmt_u64_words(yp, 4)}, {fmt_u64_words(ym, 4)}, {fmt_u64_words(d2xy, 4)}{comma}"
             )
     lines.append("};")
-    lines.append("#undef uECC_ED25519_DTBL_D2XY")
     lines.append("#endif /* uECC_X64_DESKTOP_TABLES && uECC_SUPPORTS_CURVE25519 */")
     lines.append("")
 
-    # 3. Ed25519 verify odd-multiple Niels table for wB=7 (32 pts) and wB=8 (64 pts)
+    # 3. Ed25519 verify odd-multiple Niels table for wB=8 (64 pts)
     odd64 = [ed_mul(2 * i + 1, B25519) for i in range(64)]
     assert odd64[0] == B25519 and odd64[1] == ed_mul(3, B25519)
-    print("Verified Ed25519 verify wB=7/8 odd-multiple Niels table: 64 pts (6.0 KB) PASS")
-    lines.append("#if uECC_ED25519_NEED_B_ODD && (uECC_ED25519_VERIFY_WB >= 7)")
-    lines.append("#if (uECC_ED25519_VERIFY_WB == 8)")
+    print("Verified Ed25519 verify wB=8 odd-multiple Niels table: 64 pts (6.0 KB) PASS")
+    lines.append("#if uECC_ED25519_NEED_B_ODD && (uECC_ED25519_VERIFY_WB == 8)")
     lines.append("uECC_ALIGN_PREFIX(64) static const uint64_t ed25519_B_odd[64 * 12] uECC_ALIGN_SUFFIX(64) = {")
     for idx, pt in enumerate(odd64):
         yp, ym, d2xy = to_niels(pt)
         comma = "," if idx < 63 else ""
         lines.append(f"    {fmt_u64_words(yp, 4)}, {fmt_u64_words(ym, 4)}, {fmt_u64_words(d2xy, 4)}{comma}")
     lines.append("};")
-    lines.append("#else /* uECC_ED25519_VERIFY_WB == 7 */")
-    lines.append("uECC_ALIGN_PREFIX(64) static const uint64_t ed25519_B_odd[32 * 12] uECC_ALIGN_SUFFIX(64) = {")
-    for idx, pt in enumerate(odd64[:32]):
-        yp, ym, d2xy = to_niels(pt)
-        comma = "," if idx < 31 else ""
-        lines.append(f"    {fmt_u64_words(yp, 4)}, {fmt_u64_words(ym, 4)}, {fmt_u64_words(d2xy, 4)}{comma}")
-    lines.append("};")
-    lines.append("#endif")
-    lines.append("#endif /* uECC_ED25519_NEED_B_ODD && (uECC_ED25519_VERIFY_WB >= 7) */")
+    lines.append("#endif /* uECC_ED25519_NEED_B_ODD && (uECC_ED25519_VERIFY_WB == 8) */")
     lines.append("")
     lines.append("#endif /* uECC_WORD_SIZE == 8 */")
     lines.append("#endif /* _UECC_X64_DESKTOP_TABLES_H_ */")

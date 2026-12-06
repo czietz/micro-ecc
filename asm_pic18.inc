@@ -295,7 +295,6 @@ uECC_VLI_MAYBE_UNUSED uECC_VLI_API void uECC_vli_rshift1(uECC_word_t *vli, wordc
 }
 #define asm_rshift1 1
 
-#if uECC_PIC18_ASM_SET
 /* Sets dest = src. 5 cycles per byte. */
 uECC_VLI_API void uECC_vli_set(uECC_word_t *dest, const uECC_word_t *src, wordcount_t num_words) {
 #if uECC_ENABLE_VLI_API
@@ -328,37 +327,7 @@ uECC_VLI_API void uECC_vli_set(uECC_word_t *dest, const uECC_word_t *src, wordco
     );
 }
 #define asm_set 1
-#endif /* uECC_PIC18_ASM_SET */
 
-#if uECC_PIC18_ASM_CLEAR
-/* Sets vli = 0. 4 cycles per byte. */
-uECC_VLI_API void uECC_vli_clear(uECC_word_t *vli, wordcount_t num_words) {
-#if uECC_ENABLE_VLI_API
-    if (num_words <= 0) {
-        return;
-    }
-#endif
-    __asm(uECC_PIC18_ENTER);
-    uECC_pic18_g.left = (uint16_t)vli;
-    uECC_pic18_g.num = (uint8_t)num_words;
-    uECC_PIC18_USES_REGS();
-    __asm(
-        uECC_PIC18_BANKSEL
-        uECC_PIC18_SAVE_FSR(0)
-        uECC_PIC18_LOAD_FSR(0, uECC_PIC18_LEFT, uECC_PIC18_LEFT1)
-        "movf " uECC_PIC18_NUM ",f,b \n"
-        "bz uecc_pic18_clear_exit \n"
-        "uecc_pic18_clear_loop: \n"
-        "clrf postinc0,c \n"
-        "decfsz " uECC_PIC18_NUM ",f,b \n"
-        "bra uecc_pic18_clear_loop \n"
-        "uecc_pic18_clear_exit: \n"
-        uECC_PIC18_RESTORE_FSR(0)
-        uECC_PIC18_LEAVE
-    );
-}
-#define asm_clear 1
-#endif /* uECC_PIC18_ASM_CLEAR */
 
 #if uECC_PIC18_ASM_ISZERO
 /* Returns 1 if vli == 0, 0 otherwise (constant time). 5 cycles per byte. */
@@ -399,7 +368,6 @@ uECC_VLI_API uECC_word_t uECC_vli_isZero(const uECC_word_t *vli, wordcount_t num
 #define asm_isZero 1
 #endif /* uECC_PIC18_ASM_ISZERO */
 
-#if uECC_PIC18_ASM_CMP_UNSAFE
 /* Returns sign of left - right (variable time: stops at the first differing byte from the top).
    6 cycles per equal byte. */
 uECC_MAYBE_UNUSED static cmpresult_t uECC_vli_cmp_unsafe(const uECC_word_t *left,
@@ -451,7 +419,6 @@ uECC_MAYBE_UNUSED static cmpresult_t uECC_vli_cmp_unsafe(const uECC_word_t *left
     return (cmpresult_t)PRODL;
 }
 #define asm_cmp_unsafe 1
-#endif /* uECC_PIC18_ASM_CMP_UNSAFE */
 
 /* ---- Modular addition and subtraction (constant time) ----
    mod is stored in scratch bytes 14-15 (MOD); CC holds the carry of the sum, M the mask, HALF

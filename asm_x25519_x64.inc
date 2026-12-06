@@ -759,18 +759,6 @@ static void fe25519_cswap(uint64_t *a, uint64_t *b, uint64_t swap) {
 #define asm_fe25519_cswap 1
 
 #if uECC_X25519_COMB && !uECC_X64_DESKTOP_TABLES
-#if uECC_USE_X25519_COMB_AFFINE2
-uECC_MAYBE_UNUSED
-static void fe25519_comb_select(uint64_t *niels_out,
-                                uint64_t *tmp,
-                                const uint64_t *tbl,
-                                uint8_t idx,
-                                uint8_t neg) {
-    (void)tmp;
-    x64_ct_select_64b(niels_out, tbl, (uint64_t)idx, (uint64_t)uECC_X25519_COMB_PTS);
-    fe25519_cswap(niels_out, niels_out + 4, (uint64_t)neg);
-}
-#else
 uECC_MAYBE_UNUSED
 static void fe25519_comb_select(uint64_t *niels_out,
                                 uint64_t *tmp,
@@ -792,7 +780,6 @@ static void fe25519_comb_select(uint64_t *niels_out,
         niels_out[8u + j] ^= (niels_out[8u + j] ^ tmp[j]) & nmask;
     }
 }
-#endif
 #define asm_fe25519_comb_select 1
 #endif /* uECC_X25519_COMB */
 

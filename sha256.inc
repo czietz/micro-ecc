@@ -16,7 +16,7 @@
     #define uECC_SHA_COMPACT 0
 #endif
 
-#if uECC_SIZE_CLEANUPS && defined(uECC_SHA512_HAS_HI32_ROM)
+#if defined(uECC_SHA512_HAS_HI32_ROM)
     #define uECC_SHA_SHARE_IV 1
     #define uECC_SHA_SHARE_K  (!asm_sha256_compress)
 #else
@@ -51,9 +51,7 @@ static const uint32_t sha256_IV[8] uECC_COMB_PROGMEM = {
    post-increment pointer into a 32-bit addsi3 emits incd/add #-2 between
    add and addc, clobbering SR.C. Loading into a register pair first avoids it. */
 #if !uECC_SHA_SHARE_K || !uECC_SHA_SHARE_IV
-#if uECC_SIZE_CLEANUPS
 uECC_MAYBE_UNUSED
-#endif
 static uint32_t sha256_read_u32_msp430(const uint32_t *p) {
     uint32_t k = *p;
     __asm__("" : "+r" (k));

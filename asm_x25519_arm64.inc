@@ -442,67 +442,6 @@ static void fe25519_cswap(uint64_t *a, uint64_t *b, uint64_t swap) {
 #define asm_fe25519_cswap 1
 
 #if uECC_X25519_COMB && !uECC_ARM64_DESKTOP_TABLES
-#if uECC_USE_X25519_COMB_AFFINE2
-uECC_MAYBE_UNUSED uECC_CT_NOINLINE
-static void fe25519_comb_select(uint64_t *niels_out,
-                                uint64_t *tmp,
-                                const uint64_t *tbl,
-                                uint8_t idx,
-                                uint8_t neg) {
-    uint64_t w0, w1, w2, w3, w4, w5, w6, w7;
-    uint64_t t0, t1, k;
-    const uint64_t *p = tbl;
-    uint64_t idx64 = (uint64_t)idx;
-    uint64_t neg64 = (uint64_t)neg;
-    (void)tmp;
-    __asm__ volatile (
-        "ldp    %[w0], %[w1], [%[p]], #16\n\t"
-        "ldp    %[w2], %[w3], [%[p]], #16\n\t"
-        "ldp    %[w4], %[w5], [%[p]], #16\n\t"
-        "ldp    %[w6], %[w7], [%[p]], #16\n\t"
-        "mov    %[k], #1\n\t"
-        "1:\n\t"
-        "cmp    %[k], %[idx]\n\t"
-        "ldp    %[t0], %[t1], [%[p]], #16\n\t"
-        "csel   %[w0], %[t0], %[w0], eq\n\t"
-        "csel   %[w1], %[t1], %[w1], eq\n\t"
-        "ldp    %[t0], %[t1], [%[p]], #16\n\t"
-        "csel   %[w2], %[t0], %[w2], eq\n\t"
-        "csel   %[w3], %[t1], %[w3], eq\n\t"
-        "ldp    %[t0], %[t1], [%[p]], #16\n\t"
-        "csel   %[w4], %[t0], %[w4], eq\n\t"
-        "csel   %[w5], %[t1], %[w5], eq\n\t"
-        "ldp    %[t0], %[t1], [%[p]], #16\n\t"
-        "csel   %[w6], %[t0], %[w6], eq\n\t"
-        "csel   %[w7], %[t1], %[w7], eq\n\t"
-        "add    %[k], %[k], #1\n\t"
-        "cmp    %[k], %[pts]\n\t"
-        "b.lo   1b\n\t"
-
-        /* Conditionally swap (yp, ym) = (w0..w3, w4..w7) and store 64 B */
-        "cmp    %[neg], #0\n\t"
-        "csel   %[t0], %[w4], %[w0], ne\n\t"
-        "csel   %[t1], %[w5], %[w1], ne\n\t"
-        "stp    %[t0], %[t1], [%[out], #0]\n\t"
-        "csel   %[t0], %[w6], %[w2], ne\n\t"
-        "csel   %[t1], %[w7], %[w3], ne\n\t"
-        "stp    %[t0], %[t1], [%[out], #16]\n\t"
-        "csel   %[t0], %[w0], %[w4], ne\n\t"
-        "csel   %[t1], %[w1], %[w5], ne\n\t"
-        "stp    %[t0], %[t1], [%[out], #32]\n\t"
-        "csel   %[t0], %[w2], %[w6], ne\n\t"
-        "csel   %[t1], %[w3], %[w7], ne\n\t"
-        "stp    %[t0], %[t1], [%[out], #48]\n\t"
-        : [w0] "=&r"(w0), [w1] "=&r"(w1), [w2] "=&r"(w2), [w3] "=&r"(w3),
-          [w4] "=&r"(w4), [w5] "=&r"(w5), [w6] "=&r"(w6), [w7] "=&r"(w7),
-          [t0] "=&r"(t0), [t1] "=&r"(t1), [k] "=&r"(k), [p] "+&r"(p)
-        : [out] "r"(niels_out), [idx] "r"(idx64), [neg] "r"(neg64),
-          [pts] "i"(uECC_X25519_COMB_PTS)
-        : "cc", "memory"
-    );
-}
-#define asm_fe25519_comb_select 1
-#else
 uECC_MAYBE_UNUSED uECC_CT_NOINLINE
 static void fe25519_comb_select(uint64_t *niels_out,
                                 uint64_t *tmp,
@@ -592,7 +531,6 @@ static void fe25519_comb_select(uint64_t *niels_out,
     );
 }
 #define asm_fe25519_comb_select 1
-#endif /* uECC_USE_X25519_COMB_AFFINE2 */
 #endif /* uECC_X25519_COMB */
 
 #endif /* _UECC_ASM_X25519_ARM64_H_ */

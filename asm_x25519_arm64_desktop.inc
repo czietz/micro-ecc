@@ -91,58 +91,6 @@ uECC_INLINE uint32_t arm64_ed25519_digit_abs(int8_t d, uint32_t *neg_out) {
     #define ARM64_NIELS_WIPE ""
 #endif
 
-#if uECC_USE_X25519_COMB_AFFINE2
-/* Constant-time NEON linear scan of `count` (32 or 16) 64-byte 2-coord affine (yp, ym)
-   entries with fused conditional negation (swap yp <-> ym when neg == 1; zero modular neg). */
-uECC_MAYBE_UNUSED
-static void arm64_ed25519_sel_aff2(uint64_t out[8],
-                                   const uint64_t *tbl,
-                                   uint32_t count,
-                                   uint32_t abs_d,
-                                   uint32_t neg) {
-    const uint64_t *p = tbl;
-    uint32_t n = count;
-    uint64_t one64 = 1ull;
-
-    __asm__ volatile (
-        "movi   v0.2d, #0\n\t"
-        "mov    v0.d[0], %[one64]\n\t"
-        "movi   v1.2d, #0\n\t"
-        "mov    v2.16b, v0.16b\n\t"
-        "movi   v3.2d, #0\n\t"
-        "dup    v6.4s, %w[abs_d]\n\t"
-        "movi   v7.4s, #1\n\t"
-        "movi   v22.4s, #1\n\t"
-        "1:\n\t"
-        "cmeq   v23.4s, v7.4s, v6.4s\n\t"
-        "ldp    q16, q17, [%[p]], #32\n\t"
-        "ldp    q18, q19, [%[p]], #32\n\t"
-        "add    v7.4s, v7.4s, v22.4s\n\t"
-        "bit    v0.16b, v16.16b, v23.16b\n\t"
-        "bit    v1.16b, v17.16b, v23.16b\n\t"
-        "bit    v2.16b, v18.16b, v23.16b\n\t"
-        "bit    v3.16b, v19.16b, v23.16b\n\t"
-        "subs   %w[n], %w[n], #1\n\t"
-        "b.ne   1b\n\t"
-        "dup    v23.4s, %w[neg]\n\t"
-        "cmeq   v23.4s, v23.4s, v22.4s\n\t"
-        "mov    v16.16b, v0.16b\n\t"
-        "mov    v17.16b, v1.16b\n\t"
-        "bit    v0.16b, v2.16b, v23.16b\n\t"
-        "bit    v1.16b, v3.16b, v23.16b\n\t"
-        "bit    v2.16b, v16.16b, v23.16b\n\t"
-        "bit    v3.16b, v17.16b, v23.16b\n\t"
-        "stp    q0, q1, [%[out], #0]\n\t"
-        "stp    q2, q3, [%[out], #32]\n\t"
-        ARM64_NIELS_WIPE
-        : [p] "+&r"(p), [n] "+&r"(n)
-        : [abs_d] "r"(abs_d), [neg] "r"(neg), [one64] "r"(one64), [out] "r"(out)
-        : "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7",
-          "v16", "v17", "v18", "v19", "v22", "v23",
-          "cc", "memory"
-    );
-}
-#else
 /* Constant-time NEON linear scan of `count` (32 or 16) 96-byte Niels entries with fused
    conditional negation when neg == 1: abs_d == 0 keeps identity (yp=1, ym=1, d2xy=0);
    abs_d in 1..count selects tbl[abs_d - 1], then swaps (yp, ym) and negates d2xy if neg. */
@@ -233,72 +181,10 @@ static void arm64_ed25519_sel_niels(uint64_t out[12],
     );
 }
 
-#endif
 
 #undef ARM64_NIELS_WIPE
 
 #else /* !defined(__ARM_NEON): pure-GPR ldp+csel fallback (-march=armv8-a+nosimd) */
-#if uECC_USE_X25519_COMB_AFFINE2
-uECC_MAYBE_UNUSED
-static void arm64_ed25519_sel_aff2(uint64_t out[8],
-                                   const uint64_t *tbl,
-                                   uint32_t count,
-                                   uint32_t abs_d,
-                                   uint32_t neg) {
-    const uint64_t *p = tbl;
-    uint64_t w0, w1, w2, w3, w4, w5, w6, w7;
-    uint64_t t0, t1, k;
-    uint64_t abs64 = (uint64_t)abs_d;
-    uint64_t neg64 = (uint64_t)neg;
-    uint64_t end64 = (uint64_t)count;
-    __asm__ volatile (
-        "mov    %[w0],  #1\n\t"
-        "mov    %[w1],  xzr\n\t"
-        "mov    %[w2],  xzr\n\t"
-        "mov    %[w3],  xzr\n\t"
-        "mov    %[w4],  #1\n\t"
-        "mov    %[w5],  xzr\n\t"
-        "mov    %[w6],  xzr\n\t"
-        "mov    %[w7],  xzr\n\t"
-        "mov    %[k],   #1\n\t"
-        "1:\n\t"
-        "cmp    %[k], %[idx]\n\t"
-        "ldp    %[t0], %[t1], [%[p]], #16\n\t"
-        "csel   %[w0],  %[t0], %[w0],  eq\n\t"
-        "csel   %[w1],  %[t1], %[w1],  eq\n\t"
-        "ldp    %[t0], %[t1], [%[p]], #16\n\t"
-        "csel   %[w2],  %[t0], %[w2],  eq\n\t"
-        "csel   %[w3],  %[t1], %[w3],  eq\n\t"
-        "ldp    %[t0], %[t1], [%[p]], #16\n\t"
-        "csel   %[w4],  %[t0], %[w4],  eq\n\t"
-        "csel   %[w5],  %[t1], %[w5],  eq\n\t"
-        "ldp    %[t0], %[t1], [%[p]], #16\n\t"
-        "csel   %[w6],  %[t0], %[w6],  eq\n\t"
-        "csel   %[w7],  %[t1], %[w7],  eq\n\t"
-        "add    %[k], %[k], #1\n\t"
-        "cmp    %[k], %[end]\n\t"
-        "b.ls   1b\n\t"
-        "cmp    %[neg], #0\n\t"
-        "csel   %[t0], %[w4], %[w0], ne\n\t"
-        "csel   %[t1], %[w5], %[w1], ne\n\t"
-        "stp    %[t0], %[t1], [%[out], #0]\n\t"
-        "csel   %[t0], %[w6], %[w2], ne\n\t"
-        "csel   %[t1], %[w7], %[w3], ne\n\t"
-        "stp    %[t0], %[t1], [%[out], #16]\n\t"
-        "csel   %[t0], %[w0], %[w4], ne\n\t"
-        "csel   %[t1], %[w1], %[w5], ne\n\t"
-        "stp    %[t0], %[t1], [%[out], #32]\n\t"
-        "csel   %[t0], %[w2], %[w6], ne\n\t"
-        "csel   %[t1], %[w3], %[w7], ne\n\t"
-        "stp    %[t0], %[t1], [%[out], #48]\n\t"
-        : [w0] "=&r"(w0), [w1] "=&r"(w1), [w2] "=&r"(w2), [w3] "=&r"(w3),
-          [w4] "=&r"(w4), [w5] "=&r"(w5), [w6] "=&r"(w6), [w7] "=&r"(w7),
-          [t0] "=&r"(t0), [t1] "=&r"(t1), [k] "=&r"(k), [p] "+&r"(p)
-        : [out] "r"(out), [idx] "r"(abs64), [neg] "r"(neg64), [end] "r"(end64)
-        : "cc", "memory"
-    );
-}
-#else
 
 uECC_MAYBE_UNUSED
 static void arm64_ed25519_sel_niels(uint64_t out[12],
@@ -394,7 +280,6 @@ static void arm64_ed25519_sel_niels(uint64_t out[12],
     );
 }
 
-#endif
 
 #endif /* defined(__ARM_NEON) */
 
@@ -406,7 +291,7 @@ static void arm64_ed25519_scalarmult_base_desktop(uECC_word_t *X,
                                                   int need_X) {
     int8_t d[43];
     uECC_word_t T[uECC_X25519_WORDS];
-    uECC_word_t niels[uECC_X25519_COMB_COORDS * uECC_X25519_WORDS];
+    uECC_word_t niels[3 * uECC_X25519_WORDS];
     uECC_word_t t0[uECC_X25519_WORDS], t1[uECC_X25519_WORDS], t2[uECC_X25519_WORDS];
     unsigned j;
 
@@ -422,17 +307,11 @@ static void arm64_ed25519_scalarmult_base_desktop(uECC_word_t *X,
         uint32_t neg = 0u;
         uint32_t abs_d = arm64_ed25519_digit_abs(d[j], &neg);
         uint32_t cnt = (j == 42u) ? 16u : 32u;
-        const uint64_t *win = x64_ed25519_dtbl + (size_t)j * 32u * (size_t)uECC_ED25519_DTBL_WORDS;
+        const uint64_t *win = x64_ed25519_dtbl + (size_t)j * 32u * (size_t)12;
 
-#if uECC_USE_X25519_COMB_AFFINE2
-        arm64_ed25519_sel_aff2(niels, win, cnt, abs_d, neg);
-        ed25519_ge_add_affine2(X, Y, Z, T, niels, t0, t1, t2,
-                               (j < 42u) ? 1 : 0, (j < 42u) ? 1 : need_X);
-#else
         arm64_ed25519_sel_niels(niels, win, cnt, abs_d, neg);
         ed25519_ge_add_niels(X, Y, Z, T, niels, t0, t1, t2,
                              (j < 42u) ? 1 : 0, (j < 42u) ? 1 : need_X);
-#endif
     }
     ARM64_WIPE(d);
     ARM64_WIPE(niels);

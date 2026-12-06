@@ -162,7 +162,7 @@ BRAINPOOL_TWIST_Z = {
     "brainpoolP384r1": 0x41DFE8DD399331F7166A66076734A89CD0D2BCDB7D068E44E1F378F41ECBAE97D2D63DBC87BCCDDCCC5DA39E8589291C,
 }
 
-CONFIGS = [(4, 1), (4, 2), (4, 4), (5, 1), (5, 2), (5, 4)]
+CONFIGS = [(4, 1), (4, 2), (5, 2), (5, 4)]
 
 def main():
     out_path = sys.argv[1]
@@ -220,11 +220,14 @@ def main():
             if name == "secp256r1":
                 R = 1 << 256
                 mt = [[((x * R) % p, (y * R) % p) for (x, y) in tb] for tb in tbls]
-                lines.append("#if uECC_USE_P256_MONT")
-                emit(mt)
-                lines.append("#else")
-                emit(tbls)
-                lines.append("#endif /* uECC_USE_P256_MONT */")
+                if teeth == 4:
+                    lines.append("#if uECC_USE_P256_MONT")
+                    emit(mt)
+                    lines.append("#else")
+                    emit(tbls)
+                    lines.append("#endif /* uECC_USE_P256_MONT */")
+                else:
+                    emit(mt)
             elif name.startswith("brainpool"):
                 R = 1 << (nbytes * 8)
                 Z = BRAINPOOL_TWIST_Z[name]
@@ -237,14 +240,7 @@ def main():
                         xt, yt = (x * z2) % p, (y * z3) % p
                         assert (yt * yt - (xt * xt * xt - 3 * xt + bt)) % p == 0
                 mt_twist = [[((x * z2 * R) % p, (y * z3 * R) % p) for (x, y) in tb] for tb in tbls]
-                mt = [[((x * R) % p, (y * R) % p) for (x, y) in tb] for tb in tbls]
-                lines.append("#if uECC_USE_BRAINPOOL_TWIST")
                 emit(mt_twist)
-                lines.append("#elif uECC_USE_BRAINPOOL_MONT")
-                emit(mt)
-                lines.append("#else")
-                emit(tbls)
-                lines.append("#endif /* uECC_USE_BRAINPOOL_TWIST / uECC_USE_BRAINPOOL_MONT */")
             else:
                 emit(tbls)
             lines.append(f"#endif /* teeth {teeth}, tables {tables} */")

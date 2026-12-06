@@ -653,69 +653,6 @@ uECC_MAYBE_UNUSED uECC_NOINLINE static void fe25519_addsub(uint32_t *sum,
 #endif /* uECC_X25519_ASM_HELPERS */
 
 #if uECC_X25519_COMB && uECC_ASM_384_OPT && !uECC_USE_RVV
-#if uECC_USE_X25519_COMB_AFFINE2
-/* Single-pass constant-time RV32IM 2-coord affine comb point selector & conditional negator:
-   selects yp[0..7] and ym[0..7] (64 B/entry) in registers, conditionally swaps & stores. */
-uECC_MAYBE_UNUSED uECC_NOINLINE static void fe25519_comb_select(uECC_word_t *niels_out,
-                                              uECC_word_t *tmp,
-                                              const uECC_word_t *tbl,
-                                              uint8_t idx,
-                                              uint8_t neg) {
-    register uECC_word_t *a0 __asm__("a0") = niels_out;
-    register const uECC_word_t *a1 __asm__("a1") = tbl;
-    register uint32_t a2 __asm__("a2") = (uint32_t)idx;
-    register uint32_t a3 __asm__("a3") = (uint32_t)neg;
-    register uint32_t a4 __asm__("a4") = (uint32_t)uECC_X25519_COMB_PTS;
-    (void)tmp;
-    __asm__ volatile (
-        "mv    t4, a3 \n\t"
-        "mv    t5, a4 \n\t"
-        "li    s1, 0 \n\t"  "li    s2, 0 \n\t"  "li    s3, 0 \n\t"  "li    s4, 0 \n\t"
-        "li    s5, 0 \n\t"  "li    s6, 0 \n\t"  "li    s7, 0 \n\t"  "li    s8, 0 \n\t"
-        "li    s9, 0 \n\t"  "li    s10, 0 \n\t" "li    s11, 0 \n\t" "li    a3, 0 \n\t"
-        "li    a4, 0 \n\t"  "li    a5, 0 \n\t"  "li    a6, 0 \n\t"  "li    a7, 0 \n\t"
-        "li    t0, 0 \n\t"
-        "1: \n\t"
-        "xor   t2, t0, a2 \n\t"
-        "sltiu t2, t2, 1 \n\t"
-        "sub   t2, zero, t2 \n\t"
-        "lw    t3, 0(a1) \n\t"  "and t3, t3, t2 \n\t" "or s1, s1, t3 \n\t"
-        "lw    t3, 4(a1) \n\t"  "and t3, t3, t2 \n\t" "or s2, s2, t3 \n\t"
-        "lw    t3, 8(a1) \n\t"  "and t3, t3, t2 \n\t" "or s3, s3, t3 \n\t"
-        "lw    t3, 12(a1) \n\t" "and t3, t3, t2 \n\t" "or s4, s4, t3 \n\t"
-        "lw    t3, 16(a1) \n\t" "and t3, t3, t2 \n\t" "or s5, s5, t3 \n\t"
-        "lw    t3, 20(a1) \n\t" "and t3, t3, t2 \n\t" "or s6, s6, t3 \n\t"
-        "lw    t3, 24(a1) \n\t" "and t3, t3, t2 \n\t" "or s7, s7, t3 \n\t"
-        "lw    t3, 28(a1) \n\t" "and t3, t3, t2 \n\t" "or s8, s8, t3 \n\t"
-        "lw    t3, 32(a1) \n\t" "and t3, t3, t2 \n\t" "or s9, s9, t3 \n\t"
-        "lw    t3, 36(a1) \n\t" "and t3, t3, t2 \n\t" "or s10, s10, t3 \n\t"
-        "lw    t3, 40(a1) \n\t" "and t3, t3, t2 \n\t" "or s11, s11, t3 \n\t"
-        "lw    t3, 44(a1) \n\t" "and t3, t3, t2 \n\t" "or a3, a3, t3 \n\t"
-        "lw    t3, 48(a1) \n\t" "and t3, t3, t2 \n\t" "or a4, a4, t3 \n\t"
-        "lw    t3, 52(a1) \n\t" "and t3, t3, t2 \n\t" "or a5, a5, t3 \n\t"
-        "lw    t3, 56(a1) \n\t" "and t3, t3, t2 \n\t" "or a6, a6, t3 \n\t"
-        "lw    t3, 60(a1) \n\t" "and t3, t3, t2 \n\t" "or a7, a7, t3 \n\t"
-        "addi  a1, a1, 64 \n\t"
-        "addi  t0, t0, 1 \n\t"
-        "bne   t0, t5, 1b \n\t"
-        "sub   t2, zero, t4 \n\t"
-        "xor   t3, s1, s9 \n\t"  "and t3, t3, t2 \n\t" "xor s1, s1, t3 \n\t"  "xor s9, s9, t3 \n\t"  "sw s1, 0(a0) \n\t"  "sw s9, 32(a0) \n\t"
-        "xor   t3, s2, s10 \n\t" "and t3, t3, t2 \n\t" "xor s2, s2, t3 \n\t"  "xor s10, s10, t3 \n\t" "sw s2, 4(a0) \n\t"  "sw s10, 36(a0) \n\t"
-        "xor   t3, s3, s11 \n\t" "and t3, t3, t2 \n\t" "xor s3, s3, t3 \n\t"  "xor s11, s11, t3 \n\t" "sw s3, 8(a0) \n\t"  "sw s11, 40(a0) \n\t"
-        "xor   t3, s4, a3 \n\t"  "and t3, t3, t2 \n\t" "xor s4, s4, t3 \n\t"  "xor a3, a3, t3 \n\t"  "sw s4, 12(a0) \n\t" "sw a3, 44(a0) \n\t"
-        "xor   t3, s5, a4 \n\t"  "and t3, t3, t2 \n\t" "xor s5, s5, t3 \n\t"  "xor a4, a4, t3 \n\t"  "sw s5, 16(a0) \n\t" "sw a4, 48(a0) \n\t"
-        "xor   t3, s6, a5 \n\t"  "and t3, t3, t2 \n\t" "xor s6, s6, t3 \n\t"  "xor a5, a5, t3 \n\t"  "sw s6, 20(a0) \n\t" "sw a5, 52(a0) \n\t"
-        "xor   t3, s7, a6 \n\t"  "and t3, t3, t2 \n\t" "xor s7, s7, t3 \n\t"  "xor a6, a6, t3 \n\t"  "sw s7, 24(a0) \n\t" "sw a6, 56(a0) \n\t"
-        "xor   t3, s8, a7 \n\t"  "and t3, t3, t2 \n\t" "xor s8, s8, t3 \n\t"  "xor a7, a7, t3 \n\t"  "sw s8, 28(a0) \n\t" "sw a7, 60(a0) \n\t"
-        : "+r" (a0), "+r" (a1), "+r" (a2), "+r" (a3), "+r" (a4)
-        :
-        : "a5", "a6", "a7",
-          "t0", "t2", "t3", "t4", "t5",
-          "s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8", "s9", "s10", "s11",
-          "memory"
-    );
-}
-#else
 /* Constant-time RV32IM Niels comb point selector & conditional negator:
    Pass 1 selects yp[0..7] and ym[0..7] together in registers, conditionally swaps & stores;
    Pass 2 selects d2xy[0..7], conditionally negates mod (2^256 - 38), & stores. Zero stack. */
@@ -848,7 +785,6 @@ uECC_MAYBE_UNUSED uECC_NOINLINE static void fe25519_comb_select(uECC_word_t *nie
           "memory"
     );
 }
-#endif
 #define asm_fe25519_comb_select 1
 #endif /* uECC_X25519_COMB && uECC_ASM_384_OPT */
 
@@ -1351,54 +1287,6 @@ uECC_MAYBE_UNUSED uECC_NOINLINE static void fe25519_addsub(uint64_t *sum,
 #endif /* uECC_X25519_ASM_HELPERS */
 
 #if uECC_X25519_COMB && uECC_ASM_384_OPT && !uECC_USE_RVV
-#if uECC_USE_X25519_COMB_AFFINE2
-/* Single-pass constant-time RV64IM 2-coord affine comb point selector & conditional negator:
-   holds all 8 words (64 B) of (yp, ym) in s1..s8 with zero stack spills. */
-uECC_MAYBE_UNUSED uECC_NOINLINE static void fe25519_comb_select(uECC_word_t *niels_out,
-                                              uECC_word_t *tmp,
-                                              const uECC_word_t *tbl,
-                                              uint8_t idx,
-                                              uint8_t neg) {
-    register uECC_word_t *a0 __asm__("a0") = niels_out;
-    register const uECC_word_t *a1 __asm__("a1") = tbl;
-    register uint64_t a2 __asm__("a2") = (uint64_t)idx;
-    register uint64_t a3 __asm__("a3") = (uint64_t)neg;
-    register uint64_t a4 __asm__("a4") = (uint64_t)uECC_X25519_COMB_PTS;
-    (void)tmp;
-    __asm__ volatile (
-        "mv    t4, a3 \n\t"
-        "mv    t5, a4 \n\t"
-        "li    s1, 0 \n\t" "li    s2, 0 \n\t" "li    s3, 0 \n\t" "li    s4, 0 \n\t"
-        "li    s5, 0 \n\t" "li    s6, 0 \n\t" "li    s7, 0 \n\t" "li    s8, 0 \n\t"
-        "li    t0, 0 \n\t"
-        "1: \n\t"
-        "xor   t2, t0, a2 \n\t"
-        "sltiu t2, t2, 1 \n\t"
-        "sub   t2, zero, t2 \n\t"
-        "ld    t3, 0(a1) \n\t"  "and t3, t3, t2 \n\t" "or s1, s1, t3 \n\t"
-        "ld    t3, 8(a1) \n\t"  "and t3, t3, t2 \n\t" "or s2, s2, t3 \n\t"
-        "ld    t3, 16(a1) \n\t" "and t3, t3, t2 \n\t" "or s3, s3, t3 \n\t"
-        "ld    t3, 24(a1) \n\t" "and t3, t3, t2 \n\t" "or s4, s4, t3 \n\t"
-        "ld    t3, 32(a1) \n\t" "and t3, t3, t2 \n\t" "or s5, s5, t3 \n\t"
-        "ld    t3, 40(a1) \n\t" "and t3, t3, t2 \n\t" "or s6, s6, t3 \n\t"
-        "ld    t3, 48(a1) \n\t" "and t3, t3, t2 \n\t" "or s7, s7, t3 \n\t"
-        "ld    t3, 56(a1) \n\t" "and t3, t3, t2 \n\t" "or s8, s8, t3 \n\t"
-        "addi  a1, a1, 64 \n\t"
-        "addi  t0, t0, 1 \n\t"
-        "bne   t0, t5, 1b \n\t"
-        "sub   t2, zero, t4 \n\t"
-        "xor   t3, s1, s5 \n\t" "and t3, t3, t2 \n\t" "xor s1, s1, t3 \n\t" "xor s5, s5, t3 \n\t" "sd s1, 0(a0) \n\t"  "sd s5, 32(a0) \n\t"
-        "xor   t3, s2, s6 \n\t" "and t3, t3, t2 \n\t" "xor s2, s2, t3 \n\t" "xor s6, s6, t3 \n\t" "sd s2, 8(a0) \n\t"  "sd s6, 40(a0) \n\t"
-        "xor   t3, s3, s7 \n\t" "and t3, t3, t2 \n\t" "xor s3, s3, t3 \n\t" "xor s7, s7, t3 \n\t" "sd s3, 16(a0) \n\t" "sd s7, 48(a0) \n\t"
-        "xor   t3, s4, s8 \n\t" "and t3, t3, t2 \n\t" "xor s4, s4, t3 \n\t" "xor s8, s8, t3 \n\t" "sd s4, 24(a0) \n\t" "sd s8, 56(a0) \n\t"
-        : "+r" (a0), "+r" (a1), "+r" (a2), "+r" (a3), "+r" (a4)
-        :
-        : "t0", "t2", "t3", "t4", "t5",
-          "s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8",
-          "memory"
-    );
-}
-#else
 /* Single-pass constant-time RV64IM Niels comb point selector & conditional negator:
    holds all 12 words (96 B) of (yp, ym, d2xy) in s1..s11, a7 with zero stack spills. */
 uECC_MAYBE_UNUSED uECC_NOINLINE static void fe25519_comb_select(uECC_word_t *niels_out,
@@ -1477,7 +1365,6 @@ uECC_MAYBE_UNUSED uECC_NOINLINE static void fe25519_comb_select(uECC_word_t *nie
           "memory"
     );
 }
-#endif
 #define asm_fe25519_comb_select 1
 #endif /* uECC_X25519_COMB && uECC_ASM_384_OPT */
 

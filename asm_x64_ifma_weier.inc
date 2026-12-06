@@ -9,12 +9,12 @@
        * secp384r1: hybrid sparse CIOS (-p384^{-1} mod 2^52 = 2^32 + 1,
          limbs 3..6 collapsed to a single -m subtraction), a = -3.
        * brainpoolP384r1: general 8x52 CIOS (k52 = 0xea96cea9ec825),
-         supports both uECC_BRAINPOOL_TWIST=0 (Modified Jacobian) and =1 (a=-3).
+         uses RFC 5639 a=-3 twisted Montgomery form.
    - 5x52 limbs (R = 2^260, 4-bit headroom):
        * secp256r1: non-negative hybrid sparse CIOS (-p256^{-1} mod 2^52 = 1,
          6 vpmadd52s per iteration, zero subtractions), a = -3.
        * brainpoolP256r1: general 5x52 CIOS (k52 = 0x75590cefd89b9),
-         supports both uECC_BRAINPOOL_TWIST=0 (Modified Jacobian) and =1 (a=-3).
+         uses RFC 5639 a=-3 twisted Montgomery form.
 
    Invariants & Security Audit Properties:
    1. Strict < 2^52 limb normalization: carry propagation (iw_carry8 / iw_carry5)
@@ -148,23 +148,26 @@ iw_u64x8 iw_sra63_8(iw_u64x8 x) {
     _out; \
 })
 
-#define IW_BLEND4(km_, a_, b_) __extension__ ({ \
-    iw_u64x4 _a = (a_), _b = (b_), _out; \
-    uint32_t _k = (km_); \
-    __asm__ ("kmovw %[k], %%k1\n\t" \
-             "vpblendmq %[b], %[a], %[out]%{%%k1%}" \
-             : [out] "=v"(_out) : [a] "v"(_a), [b] "v"(_b), [k] "r"(_k) : "k1"); \
-    _out; \
-})
+uECC_X64_TARGET_IFMA uECC_INLINE uECC_MAYBE_UNUSED
+iw_u64x4 iw_blend4(uint32_t km, iw_u64x4 a, iw_u64x4 b) {
+    iw_u64x4 out;
+    __asm__ ("kmovw %[k], %%k1\n\t"
+             "vpblendmq %[b], %[a], %[out]%{%%k1%}"
+             : [out] "=v"(out) : [a] "v"(a), [b] "v"(b), [k] "r"(km) : "k1");
+    return out;
+}
 
-#define IW_BLEND8(km_, a_, b_) __extension__ ({ \
-    iw_u64x8 _a = (a_), _b = (b_), _out; \
-    uint32_t _k = (km_); \
-    __asm__ ("kmovw %[k], %%k1\n\t" \
-             "vpblendmq %[b], %[a], %[out]%{%%k1%}" \
-             : [out] "=v"(_out) : [a] "v"(_a), [b] "v"(_b), [k] "r"(_k) : "k1"); \
-    _out; \
-})
+uECC_X64_TARGET_IFMA uECC_INLINE uECC_MAYBE_UNUSED
+iw_u64x8 iw_blend8(uint32_t km, iw_u64x8 a, iw_u64x8 b) {
+    iw_u64x8 out;
+    __asm__ ("kmovw %[k], %%k1\n\t"
+             "vpblendmq %[b], %[a], %[out]%{%%k1%}"
+             : [out] "=v"(out) : [a] "v"(a), [b] "v"(b), [k] "r"(km) : "k1");
+    return out;
+}
+
+#define IW_BLEND4(km_, a_, b_) iw_blend4((km_), (a_), (b_))
+#define IW_BLEND8(km_, a_, b_) iw_blend8((km_), (a_), (b_))
 
 typedef union { iw_u64x4 v; uint64_t u[4]; } iw_v4_u;
 typedef union { iw_u64x8 v; uint64_t u[8]; iw_u64x4 h[2]; } iw_v8_u;
@@ -845,12 +848,6 @@ static const uint64_t iw_Fto_sm_brainpoolP384r1[8] = {
     0x8ffeccef813adull, 0xd66fe2e58e78bull, 0x048eedc532c58ull, 0xa94bed4e25e68ull,
     0x0ead08ef612abull, 0xa29081af19be2ull, 0x17d5cc792d7f0ull, 0x000000007346eull
 };
-#if !uECC_USE_BRAINPOOL_TWIST
-static const uint64_t iw_a_brainpoolP384r1[8] = {
-    0x7ed18b4559c40ull, 0x9336b6478f317ull, 0xd9e2e50a65875ull, 0x0bb4ec488e977ull,
-    0x828bbfd3d43e7ull, 0x6b1f0d9576f6cull, 0x719a22f5ef60eull, 0x000000002b6edull
-};
-#endif
 
 #define IW_DO_MUL_brainpoolP384r1(OUT, L, R, VTYPE, SET1, LO, HI, SRA52) do { \
     const VTYPE _m52 = SET1(IW_MASK52); \
@@ -1004,12 +1001,6 @@ static const uint64_t iw_Fto_sm_brainpoolP256r1[5] = {
     0xcb7e2e091ac89ull, 0xdc2ad9dfd7dfeull, 0x27c728d91c409ull, 0x5643c199f56f6ull,
     0x05604a8245e11ull
 };
-#if !uECC_USE_BRAINPOOL_TWIST
-static const uint64_t iw_a_brainpoolP256r1[5] = {
-    0x25dbc57b97f22ull, 0xd472d485fd1cfull, 0xe7e3c058b9a52ull, 0x6e00e1f5d0c4full,
-    0x09070bb06228eull
-};
-#endif
 
 #define IW_DO_MUL_brainpoolP256r1(OUT, L, R, VTYPE, SET1, LO, HI, SRA52) do { \
     const VTYPE _m52 = SET1(IW_MASK52); \
@@ -1186,127 +1177,6 @@ static void iw_##C##_dbl_par4(iw_u64x4 X3[8], iw_u64x4 Y3[8], iw_u64x4 Z3[8], \
     IW_UNROLL_8(Z3[i] = res[i];); \
 }
 
-/* -------- 8x52 General a Doubling (untwisted brainpoolP384r1) --------------- */
-#define IW_DEF_DBL_GEN_8(C) \
-IW_NOINLINE uECC_MAYBE_UNUSED uECC_X64_TARGET_IFMA \
-static void iw_##C##_dbln4(iw_u64x4 S[8], int count, int have_delta) { \
-    iw_u64x4 lhs[8], rhs[8], res[8], W[8], M[8], Zn[8], T8[8]; \
-    int st = -3; \
-    int rem = count; \
-    (void)have_delta; \
-    for (;;) { \
-        if (st == -3) { \
-            IW_UNROLL_8(iw_u64x4 z = IW_PERM4(S[i], 0xAA); lhs[i] = z; rhs[i] = z;); \
-            st = -2; \
-        } else if (st == -2) { \
-            IW_UNROLL_8(lhs[i] = res[i]; rhs[i] = res[i];); \
-            st = -1; \
-        } else if (st == -1) { \
-            IW_UNROLL_8(lhs[i] = res[i]; rhs[i] = iw_set1_4(iw_a_##C[i]);); \
-            st = 0; \
-        } else if (st == 0 || st == 1) { \
-            if (st == 0) { IW_UNROLL_8(W[i] = res[i];); } \
-            /* Stage 1: [X*X, Y*Y, (2*Y)*Z] */ \
-            IW_UNROLL_8( \
-                iw_u64x4 x = IW_PERM4(S[i], 0x00); \
-                iw_u64x4 y = IW_PERM4(S[i], 0x55); \
-                iw_u64x4 z = IW_PERM4(S[i], 0xAA); \
-                lhs[i] = IW_BLEND4(0x4u, IW_BLEND4(0x2u, x, y), y << 1); \
-                rhs[i] = IW_BLEND4(0x4u, IW_BLEND4(0x2u, x, y), z); \
-            ); \
-            iw_carry8_4(lhs); \
-            st = 2; \
-        } else if (st == 2) { \
-            /* res = [xx, yy, Z']; M = 3*xx + W; Stage 2: [X*yy, yy^2, M^2] */ \
-            IW_UNROLL_8( \
-                iw_u64x4 xx = IW_PERM4(res[i], 0x00); \
-                M[i] = xx + (xx << 1) + W[i]; \
-                Zn[i] = IW_PERM4(res[i], 0xAA); \
-            ); \
-            iw_carry8_4(M); \
-            IW_UNROLL_8( \
-                iw_u64x4 x = IW_PERM4(S[i], 0x00); \
-                iw_u64x4 yy = IW_PERM4(res[i], 0x55); \
-                lhs[i] = IW_BLEND4(0x4u, IW_BLEND4(0x2u, x, yy), M[i]); \
-                rhs[i] = IW_BLEND4(0x4u, yy, M[i]); \
-            ); \
-            st = 3; \
-        } else { \
-            /* res = [b, g2, m2]; Stage 3: [M*d, g2*(16*W), X'*R_ifma] */ \
-            iw_u64x4 xn[8], dd[8], w16[8]; \
-            IW_UNROLL_8( \
-                iw_u64x4 b = IW_PERM4(res[i], 0x00); \
-                iw_u64x4 g2 = IW_PERM4(res[i], 0x55); \
-                iw_u64x4 m2 = IW_PERM4(res[i], 0xAA); \
-                T8[i] = g2 << 3; \
-                xn[i] = m2 + iw_set1_4(iw_p16_##C[i]) - (b << 3); \
-                dd[i] = (b << 2) + iw_set1_4(iw_p32_##C[i]) - xn[i]; \
-                w16[i] = W[i] << 4; \
-            ); \
-            iw_carry8_4(xn); iw_carry8_4(dd); iw_carry8_4(w16); \
-            IW_UNROLL_8( \
-                iw_u64x4 g2 = IW_PERM4(res[i], 0x55); \
-                lhs[i] = IW_BLEND4(0x4u, IW_BLEND4(0x2u, M[i], g2), xn[i]); \
-                rhs[i] = IW_BLEND4(0x4u, IW_BLEND4(0x2u, dd[i], w16[i]), iw_set1_4(iw_R_##C[i])); \
-            ); \
-            st = 4; \
-        } \
-        IW_MUL4_INL(C, res, lhs, rhs); \
-        if (st == 4) { \
-            IW_UNROLL_8( \
-                iw_u64x4 yn = IW_PERM4(res[i], 0x00) + iw_set1_4(iw_p16_##C[i]) - T8[i]; \
-                W[i] = IW_PERM4(res[i], 0x55); \
-                iw_u64x4 xn = IW_PERM4(res[i], 0xAA); \
-                S[i] = IW_BLEND4(0x4u, IW_BLEND4(0x2u, xn, yn), Zn[i]); \
-            ); \
-            iw_carry8_4(S); \
-            if (--rem == 0) { break; } \
-            st = 1; \
-        } \
-    } \
-} \
-IW_NOINLINE uECC_MAYBE_UNUSED uECC_X64_TARGET_IFMA \
-static void iw_##C##_dbl_par4(iw_u64x4 X3[8], iw_u64x4 Y3[8], iw_u64x4 Z3[8], \
-                              const iw_u64x4 X1[8], const iw_u64x4 Y1[8], const iw_u64x4 Z1[8]) { \
-    iw_u64x4 lhs[8], rhs[8], res[8], xx[8], yy[8], g2[8], b[8], M[8]; \
-    int st; \
-    for (st = 0; st < 10; ++st) { \
-        switch (st) { \
-            case 0: IW_UNROLL_8(lhs[i] = Z1[i]; rhs[i] = Z1[i];); break; \
-            case 1: IW_UNROLL_8(lhs[i] = res[i]; rhs[i] = res[i];); break; \
-            case 2: IW_UNROLL_8(lhs[i] = res[i]; rhs[i] = iw_set1_4(iw_a_##C[i]);); break; \
-            case 3: IW_UNROLL_8(M[i] = res[i]; lhs[i] = X1[i]; rhs[i] = X1[i];); break; \
-            case 4: IW_UNROLL_8(xx[i] = res[i]; lhs[i] = Y1[i]; rhs[i] = Y1[i];); break; \
-            case 5: IW_UNROLL_8(yy[i] = res[i]; lhs[i] = X1[i]; rhs[i] = res[i];); break; \
-            case 6: \
-                IW_UNROLL_8(b[i] = res[i]; M[i] = xx[i] + (xx[i] << 1) + M[i];); \
-                iw_carry8_4(M); \
-                IW_UNROLL_8(lhs[i] = M[i]; rhs[i] = M[i];); break; \
-            case 7: \
-                IW_UNROLL_8( \
-                    X3[i] = res[i] + iw_set1_4(iw_p16_##C[i]) - (b[i] << 3); \
-                    lhs[i] = yy[i]; rhs[i] = yy[i]; \
-                ); \
-                iw_carry8_4(X3); break; \
-            case 8: \
-                IW_UNROLL_8( \
-                    g2[i] = res[i]; \
-                    lhs[i] = M[i]; \
-                    rhs[i] = (b[i] << 2) + iw_set1_4(iw_p32_##C[i]) - X3[i]; \
-                ); \
-                iw_carry8_4(rhs); break; \
-            default: \
-                IW_UNROLL_8( \
-                    Y3[i] = res[i] + iw_set1_4(iw_p16_##C[i]) - (g2[i] << 3); \
-                    lhs[i] = Y1[i] << 1; rhs[i] = Z1[i]; \
-                ); \
-                iw_carry8_4(Y3); iw_carry8_4(lhs); break; \
-        } \
-        IW_MUL4_INL(C, res, lhs, rhs); \
-    } \
-    IW_UNROLL_8(Z3[i] = res[i];); \
-}
-
 /* -------- 5x52 a = -3 Doubling (exact 3*count muls when have_delta=1) ------- */
 #define IW_DEF_DBL_A3_5(C) \
 IW_NOINLINE uECC_MAYBE_UNUSED uECC_X64_TARGET_IFMA \
@@ -1407,128 +1277,6 @@ static void iw_##C##_dbl_par4(iw_u64x4 X3[5], iw_u64x4 Y3[5], iw_u64x4 Z3[5], \
                 IW_UNROLL_5(lhs[i] = gamma[i]; rhs[i] = gamma[i];); break; \
             case 6: \
                 IW_UNROLL_5(g2[i] = res[i]; lhs[i] = alpha[i]; rhs[i] = b4[i] + iw_set1_4(iw_p2_##C[i]) - X3[i];); \
-                iw_carry5_4(rhs); break; \
-            default: \
-                iw_fe5_dbl_4(t, g2, iw_p2_##C); \
-                iw_fe5_dbl_4(t, t, iw_p2_##C); \
-                iw_fe5_dbl_4(t, t, iw_p2_##C); \
-                iw_fe5_sub_4(Y3, res, t, iw_p2_##C); \
-                IW_UNROLL_5(lhs[i] = Y1[i] << 1; rhs[i] = Z1[i];); \
-                iw_carry5_4(lhs); break; \
-        } \
-        IW_MUL4_INL(C, res, lhs, rhs); \
-    } \
-    IW_UNROLL_5(Z3[i] = res[i];); \
-}
-
-/* -------- 5x52 General a Doubling (untwisted brainpoolP256r1) --------------- */
-#define IW_DEF_DBL_GEN_5(C) \
-IW_NOINLINE uECC_MAYBE_UNUSED uECC_X64_TARGET_IFMA \
-static void iw_##C##_dbln4(iw_u64x4 S[5], int count, int have_delta) { \
-    iw_u64x4 lhs[5], rhs[5], res[5], W[5], M[5], Xn[5], Zn[5], T8[5]; \
-    int st = -3; \
-    int rem = count; \
-    (void)have_delta; \
-    for (;;) { \
-        if (st == -3) { \
-            IW_UNROLL_5(iw_u64x4 z = IW_PERM4(S[i], 0xAA); lhs[i] = z; rhs[i] = z;); \
-            st = -2; \
-        } else if (st == -2) { \
-            IW_UNROLL_5(lhs[i] = res[i]; rhs[i] = res[i];); \
-            st = -1; \
-        } else if (st == -1) { \
-            IW_UNROLL_5(lhs[i] = res[i]; rhs[i] = iw_set1_4(iw_a_##C[i]);); \
-            st = 0; \
-        } else if (st == 0 || st == 1) { \
-            if (st == 0) { IW_UNROLL_5(W[i] = res[i];); } \
-            IW_UNROLL_5( \
-                iw_u64x4 x = IW_PERM4(S[i], 0x00); \
-                iw_u64x4 y = IW_PERM4(S[i], 0x55); \
-                iw_u64x4 z = IW_PERM4(S[i], 0xAA); \
-                lhs[i] = IW_BLEND4(0x4u, IW_BLEND4(0x2u, x, y), y << 1); \
-                rhs[i] = IW_BLEND4(0x4u, IW_BLEND4(0x2u, x, y), z); \
-            ); \
-            iw_carry5_4(lhs); \
-            st = 2; \
-        } else if (st == 2) { \
-            iw_u64x4 xx[5], t[5]; \
-            IW_PERM4_ARR(xx, res, 0x00, 5); \
-            IW_PERM4_ARR(Zn, res, 0xAA, 5); \
-            iw_fe5_dbl_4(t, xx, iw_p2_##C); \
-            iw_fe5_add_4(M, xx, t, iw_p2_##C); \
-            iw_fe5_add_4(M, M, W, iw_p2_##C); \
-            IW_UNROLL_5( \
-                iw_u64x4 x = IW_PERM4(S[i], 0x00); \
-                iw_u64x4 yy = IW_PERM4(res[i], 0x55); \
-                lhs[i] = IW_BLEND4(0x4u, IW_BLEND4(0x2u, x, yy), M[i]); \
-                rhs[i] = IW_BLEND4(0x4u, yy, M[i]); \
-            ); \
-            st = 3; \
-        } else { \
-            iw_u64x4 b[5], b2[5], b4[5], b8[5], g2[5], m2[5], dd[5], w16[5]; \
-            IW_PERM4_ARR(b, res, 0x00, 5); \
-            IW_PERM4_ARR(g2, res, 0x55, 5); \
-            IW_PERM4_ARR(m2, res, 0xAA, 5); \
-            iw_fe5_dbl_4(b2, b, iw_p2_##C); \
-            iw_fe5_dbl_4(b4, b2, iw_p2_##C); \
-            iw_fe5_dbl_4(b8, b4, iw_p2_##C); \
-            iw_fe5_sub_4(Xn, m2, b8, iw_p2_##C); \
-            iw_fe5_dbl_4(T8, g2, iw_p2_##C); \
-            iw_fe5_dbl_4(T8, T8, iw_p2_##C); \
-            iw_fe5_dbl_4(T8, T8, iw_p2_##C); \
-            iw_fe5_dbl_4(w16, W, iw_p2_##C); \
-            iw_fe5_dbl_4(w16, w16, iw_p2_##C); \
-            iw_fe5_dbl_4(w16, w16, iw_p2_##C); \
-            iw_fe5_dbl_4(w16, w16, iw_p2_##C); \
-            IW_UNROLL_5(dd[i] = b4[i] + iw_set1_4(iw_p2_##C[i]) - Xn[i];); \
-            iw_carry5_4(dd); \
-            IW_UNROLL_5( \
-                lhs[i] = IW_BLEND4(0x2u, M[i], g2[i]); \
-                rhs[i] = IW_BLEND4(0x2u, dd[i], w16[i]); \
-            ); \
-            st = 4; \
-        } \
-        IW_MUL4_INL(C, res, lhs, rhs); \
-        if (st == 4) { \
-            iw_u64x4 t0[5], yn[5]; \
-            IW_PERM4_ARR(t0, res, 0x00, 5); \
-            IW_PERM4_ARR(W, res, 0x55, 5); \
-            iw_fe5_sub_4(yn, t0, T8, iw_p2_##C); \
-            IW_UNROLL_5( \
-                S[i] = IW_BLEND4(0x4u, IW_BLEND4(0x2u, Xn[i], yn[i]), Zn[i]); \
-            ); \
-            if (--rem == 0) { break; } \
-            st = 1; \
-        } \
-    } \
-} \
-IW_NOINLINE uECC_MAYBE_UNUSED uECC_X64_TARGET_IFMA \
-static void iw_##C##_dbl_par4(iw_u64x4 X3[5], iw_u64x4 Y3[5], iw_u64x4 Z3[5], \
-                              const iw_u64x4 X1[5], const iw_u64x4 Y1[5], const iw_u64x4 Z1[5]) { \
-    iw_u64x4 lhs[5], rhs[5], res[5], xx[5], yy[5], g2[5], b[5], b4[5], b8[5], M[5], t[5]; \
-    int st; \
-    for (st = 0; st < 10; ++st) { \
-        switch (st) { \
-            case 0: IW_UNROLL_5(lhs[i] = Z1[i]; rhs[i] = Z1[i];); break; \
-            case 1: IW_UNROLL_5(lhs[i] = res[i]; rhs[i] = res[i];); break; \
-            case 2: IW_UNROLL_5(lhs[i] = res[i]; rhs[i] = iw_set1_4(iw_a_##C[i]);); break; \
-            case 3: IW_UNROLL_5(M[i] = res[i]; lhs[i] = X1[i]; rhs[i] = X1[i];); break; \
-            case 4: IW_UNROLL_5(xx[i] = res[i]; lhs[i] = Y1[i]; rhs[i] = Y1[i];); break; \
-            case 5: IW_UNROLL_5(yy[i] = res[i]; lhs[i] = X1[i]; rhs[i] = res[i];); break; \
-            case 6: \
-                IW_UNROLL_5(b[i] = res[i];); \
-                iw_fe5_dbl_4(t, xx, iw_p2_##C); \
-                iw_fe5_add_4(t, xx, t, iw_p2_##C); \
-                iw_fe5_add_4(M, t, M, iw_p2_##C); \
-                IW_UNROLL_5(lhs[i] = M[i]; rhs[i] = M[i];); break; \
-            case 7: \
-                iw_fe5_dbl_4(t, b, iw_p2_##C); \
-                iw_fe5_dbl_4(b4, t, iw_p2_##C); \
-                iw_fe5_dbl_4(b8, b4, iw_p2_##C); \
-                iw_fe5_sub_4(X3, res, b8, iw_p2_##C); \
-                IW_UNROLL_5(lhs[i] = yy[i]; rhs[i] = yy[i];); break; \
-            case 8: \
-                IW_UNROLL_5(g2[i] = res[i]; lhs[i] = M[i]; rhs[i] = b4[i] + iw_set1_4(iw_p2_##C[i]) - X3[i];); \
                 iw_carry5_4(rhs); break; \
             default: \
                 iw_fe5_dbl_4(t, g2, iw_p2_##C); \
@@ -1945,7 +1693,7 @@ static int iw_##C##_precomp_coz(uint64_t *tab, const uint64_t Px52[NL], const ui
     uint64_t dz_arr[16][NL] __attribute__((aligned(32))); \
     uint64_t z52[NL], z64[NW], tx52[NL], ty52[NL]; \
     int is_mont = IW_CURVE_IS_MONT(curve); \
-    unsigned i, k; \
+    unsigned iw_step, k; \
     int phase; \
     for (k = 0; k < NL; ++k) { tab[k] = Px52[k]; tab[NL + k] = Py52[k]; } \
     if (m <= 1u) { return 1; } \
@@ -1961,7 +1709,7 @@ static int iw_##C##_precomp_coz(uint64_t *tab, const uint64_t Px52[NL], const ui
     } \
     /* Single-copy CIOS state machine covering init (phase 0..2), forward Co-Z (phase 3..5), \
        Fout/Fin conversion (phase 6..7), and backward affine recovery (phase 8..10). */ \
-    i = 1u; \
+    iw_step = 1u; \
     phase = 0; \
     for (;;) { \
         if (phase == 0) { \
@@ -1978,7 +1726,7 @@ static int iw_##C##_precomp_coz(uint64_t *tab, const uint64_t Px52[NL], const ui
         } else if (phase == 3) { \
             iw_fe##NL##_sub_4(dz, B_x, A_x, iw_p2_##C); \
             iw_fe##NL##_sub_4(dy, B_y, A_y, iw_p2_##C); \
-            { uint64_t *_dzp = dz_arr[(i - 1u) & 15u]; IW_UNPACK_LANE4(_dzp, dz, 0, NL); } \
+            { uint64_t *_dzp = dz_arr[(iw_step - 1u) & 15u]; IW_UNPACK_LANE4(_dzp, dz, 0, NL); } \
             IW_UNROLL(NL, \
                 lhs[i] = IW_BLEND4(0x4u, IW_BLEND4(0x2u, dz[i], dy[i]), Z_acc[i]); \
                 rhs[i] = IW_BLEND4(0x4u, IW_BLEND4(0x2u, dz[i], dy[i]), dz[i]); \
@@ -2009,11 +1757,11 @@ static int iw_##C##_precomp_coz(uint64_t *tab, const uint64_t Px52[NL], const ui
             IW_PACK_L0_4(lhs, z52, NL); \
             IW_UNROLL(NL, rhs[i] = Fin[i];); \
         } else if (phase == 8) { \
-            { const uint64_t *_dzp = dz_arr[(i - 1u) & 15u]; IW_PACK_L0_4(dz, _dzp, NL); } \
+            { const uint64_t *_dzp = dz_arr[(iw_step - 1u) & 15u]; IW_PACK_L0_4(dz, _dzp, NL); } \
             IW_PERM4_ARR(dz, dz, 0x00, NL); \
             IW_UNROLL(NL, lhs[i] = Z_acc[i]; rhs[i] = IW_BLEND4(0x2u, Z_acc[i], dz[i]);); \
         } else if (phase == 9) { \
-            uint64_t *ent = tab + (size_t)i * (FE_STRIDE); \
+            uint64_t *ent = tab + (size_t)iw_step * (FE_STRIDE); \
             iw_u64x4 ex[NL]; \
             IW_UNROLL(NL, R1[i] = res[i];); \
             IW_PACK_L0_4(ex, ent, NL); \
@@ -2024,7 +1772,7 @@ static int iw_##C##_precomp_coz(uint64_t *tab, const uint64_t Px52[NL], const ui
                 rhs[i] = z2v; \
             ); \
         } else { \
-            uint64_t *ent = tab + (size_t)i * (FE_STRIDE); \
+            uint64_t *ent = tab + (size_t)iw_step * (FE_STRIDE); \
             iw_u64x4 ey[NL]; \
             IW_PACK_L0_4(ey, ent + NL, NL); \
             IW_PERM4_ARR(ey, ey, 0x00, NL); \
@@ -2047,7 +1795,7 @@ static int iw_##C##_precomp_coz(uint64_t *tab, const uint64_t Px52[NL], const ui
         } else if (phase == 4) { \
             phase = 5; \
         } else if (phase == 5) { \
-            uint64_t *ent = tab + (size_t)i * (FE_STRIDE); \
+            uint64_t *ent = tab + (size_t)iw_step * (FE_STRIDE); \
             iw_u64x4 t0v[NL], Y1s[NL], Y3[NL]; \
             IW_PERM4_ARR(t0v, res, 0x00, NL); \
             IW_PERM4_ARR(Y1s, res, 0x55, NL); \
@@ -2059,7 +1807,7 @@ static int iw_##C##_precomp_coz(uint64_t *tab, const uint64_t Px52[NL], const ui
                 A_x[i] = W1[i]; A_y[i] = Y1s[i]; \
                 Z_acc[i] = IW_PERM4(R1[i], 0xAA); \
             ); \
-            if (++i < m) { phase = 3; } \
+            if (++iw_step < m) { phase = 3; } \
             else { phase = 6; } \
         } else if (phase == 6) { \
             iw_fe##NL##_canon_4(res, res, iw_p_##C); \
@@ -2077,19 +1825,19 @@ static int iw_##C##_precomp_coz(uint64_t *tab, const uint64_t Px52[NL], const ui
             phase = 7; \
         } else if (phase == 7) { \
             IW_PERM4_ARR(Z_acc, res, 0x00, NL); \
-            i = m - 1u; \
+            iw_step = m - 1u; \
             phase = 8; \
         } else if (phase == 8) { \
             phase = 9; \
         } else if (phase == 9) { \
             phase = 10; \
         } else { \
-            uint64_t *ent = tab + (size_t)i * (FE_STRIDE); \
+            uint64_t *ent = tab + (size_t)iw_step * (FE_STRIDE); \
             IW_UNPACK_LANE4(ty52, res, 0, NL); \
             for (k = 0; k < NL; ++k) { ent[k] = tx52[k]; ent[NL + k] = ty52[k]; } \
             IW_PERM4_ARR(Z_acc, R1, 0x55, NL); \
-            if (i <= 1u) { break; } \
-            --i; \
+            if (iw_step <= 1u) { break; } \
+            --iw_step; \
             phase = 8; \
         } \
     } \
@@ -2494,14 +2242,14 @@ static void x64_ifma_mult_comb_G_##C(uECC_word_t *result, \
         uint64_t gx52[NL], gy52[NL]; \
         bitcount_t gpos = (NBITS), qpos = (NBITS); \
         int8_t gd, qd; \
-        bitcount_t i; \
+        bitcount_t bpos; \
         int nd = 0, hd = 0; \
         gd = wmof_next(u1, &gpos, IW_VER_G_WIN, NW); \
         qd = wmof_next(u2, &qpos, uECC_VERIFY_Q_WINDOW, NW); \
-        i = (gpos > qpos) ? gpos : qpos; \
-        while (i >= 0) { \
+        bpos = (gpos > qpos) ? gpos : qpos; \
+        while (bpos >= 0) { \
             if (!z_zero) { ++nd; } \
-            if (gpos == i) { \
+            if (gpos == bpos) { \
                 int neg = (gd < 0); \
                 unsigned idx = (unsigned)((neg ? -gd : gd) >> 1); \
                 const uint64_t *pt = tabG + (size_t)idx * (2u * NW); \
@@ -2515,7 +2263,7 @@ static void x64_ifma_mult_comb_G_##C(uECC_word_t *result, \
                 --gpos; \
                 gd = wmof_next(u1, &gpos, IW_VER_G_WIN, NW); \
             } \
-            if (qpos == i) { \
+            if (qpos == bpos) { \
                 int neg = (qd < 0); \
                 unsigned idx = (unsigned)((neg ? -qd : qd) >> 1); \
                 const uint64_t *pt = tabQ + (size_t)idx * (FE_STRIDE); \
@@ -2526,7 +2274,7 @@ static void x64_ifma_mult_comb_G_##C(uECC_word_t *result, \
                 --qpos; \
                 qd = wmof_next(u2, &qpos, uECC_VERIFY_Q_WINDOW, NW); \
             } \
-            --i; \
+            --bpos; \
         } \
         if (!z_zero && nd > 0) { iw_##C##_dbln4(S, nd, hd); } \
     }
@@ -2675,17 +2423,17 @@ static int x64_ifma_verify_##C(uECC_word_t *rx, uECC_RY_PARAM uECC_word_t *z, \
         bitcount_t rpos = uECC_vli_numBits(v0, (NW)); \
         int8_t qd = wmof_next(v1, &qpos, 4, (NW)); \
         int8_t rd = wmof_next(v0, &rpos, 4, (NW)); \
-        bitcount_t i = smax(qpos, rpos); \
+        bitcount_t bpos = smax(qpos, rpos); \
         int nd = 0, hd = 0; \
-        while (i >= 0) { \
+        while (bpos >= 0) { \
             bitcount_t next = smax(qpos, rpos); \
             if (next < 0) { \
-                if (!z_zero) { iw_##C##_dbln4(S, (int)(i + 1), hd); } \
+                if (!z_zero) { iw_##C##_dbln4(S, (int)(bpos + 1), hd); } \
                 break; \
             } \
-            nd += (int)(i - next + 1); \
-            i = next; \
-            if (i == qpos) { \
+            nd += (int)(bpos - next + 1); \
+            bpos = next; \
+            if (bpos == qpos) { \
                 int neg = (qd < 0); \
                 unsigned idx = (unsigned)((neg ? -qd : qd) >> 1); \
                 const uint64_t *pt = tabQ + (size_t)idx * (FE_STRIDE); \
@@ -2696,7 +2444,7 @@ static int x64_ifma_verify_##C(uECC_word_t *rx, uECC_RY_PARAM uECC_word_t *z, \
                 --qpos; \
                 qd = wmof_next(v1, &qpos, 4, (NW)); \
             } \
-            if (i == rpos) { \
+            if (bpos == rpos) { \
                 int neg = (rd < 0); \
                 unsigned idx = (unsigned)((neg ? -rd : rd) >> 1); \
                 const uint64_t *pt = tabR + (size_t)idx * (FE_STRIDE); \
@@ -2707,7 +2455,7 @@ static int x64_ifma_verify_##C(uECC_word_t *rx, uECC_RY_PARAM uECC_word_t *z, \
                 --rpos; \
                 rd = wmof_next(v0, &rpos, 4, (NW)); \
             } \
-            --i; \
+            --bpos; \
         } \
         if (w_nz) { \
             uint32_t j; \
@@ -2908,19 +2656,11 @@ IW_DEF_CURVE_ENGINE(secp384r1, 8, 6, 1, iw_ct_sel_96b, iw_ct_sel_96b, iw_ct_sel_
 #define IW_DEF_VERIFY_brainpoolP384r1   IW_DEF_VERIFY_BODY
 #define IW_DEF_VERIFY_HALFSIZE_brainpoolP384r1 IW_DEF_VERIFY_HALFSIZE_BODY
 #define IW_VERIFY_LOOP_brainpoolP384r1  IW_VERIFY_LOOP_BODY
-#if uECC_USE_BRAINPOOL_TWIST
 IW_DEF_DBL_A3_8(brainpoolP384r1)
 IW_DEF_CURVE_ENGINE(brainpoolP384r1, 8, 6, 1, iw_ct_sel_96b, iw_ct_sel_96b, iw_ct_sel_128b_ymm, 16u,
                     iw_u64_to_u52_8, iw_u52_to_u64_8,
                     x64_dtbl_brainpoolP384r1, uECC_X64_DTBL_W_brainpoolP384r1, uECC_X64_DTBL_TOP_brainpoolP384r1,
                     384, 5, (uECC_USE_BRAINPOOL_MONT && !uECC_USE_UNIFIED_MONT))
-#else
-IW_DEF_DBL_GEN_8(brainpoolP384r1)
-IW_DEF_CURVE_ENGINE(brainpoolP384r1, 8, 6, 0, iw_ct_sel_96b, iw_ct_sel_96b, iw_ct_sel_128b_ymm, 16u,
-                    iw_u64_to_u52_8, iw_u52_to_u64_8,
-                    x64_dtbl_brainpoolP384r1, uECC_X64_DTBL_W_brainpoolP384r1, uECC_X64_DTBL_TOP_brainpoolP384r1,
-                    384, 5, (uECC_USE_BRAINPOOL_MONT && !uECC_USE_UNIFIED_MONT))
-#endif
 #endif
 
 #if uECC_SUPPORTS_secp256r1 && uECC_X64_DESKTOP_TABLES && uECC_WEIER_DESKTOP_ACTIVE && uECC_USE_P256_MONT
@@ -2932,11 +2672,7 @@ IW_DEF_DESKTOP_ONLY_ENGINE(secp256r1, 5, 4, iw_ct_sel_64b,
 #endif
 
 #if uECC_SUPPORTS_brainpoolP256r1 && uECC_X64_DESKTOP_TABLES && uECC_WEIER_DESKTOP_ACTIVE
-#if uECC_USE_BRAINPOOL_TWIST
 IW_DEF_DBL_A3_5(brainpoolP256r1)
-#else
-IW_DEF_DBL_GEN_5(brainpoolP256r1)
-#endif
 IW_DEF_DESKTOP_ONLY_ENGINE(brainpoolP256r1, 5, 4, iw_ct_sel_64b,
                            iw_u64_to_u52_5, iw_u52_to_u64_5,
                            x64_dtbl_brainpoolP256r1, uECC_X64_DTBL_W_brainpoolP256r1, uECC_X64_DTBL_TOP_brainpoolP256r1,

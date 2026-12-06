@@ -25,14 +25,6 @@ uECC_MAYBE_UNUSED static void ed25519_load_niels_rom(uECC_word_t *dst, const uEC
     }
 }
 
-#if uECC_USE_X25519_COMB_AFFINE2
-uECC_MAYBE_UNUSED static void ed25519_load_aff2_rom(uECC_word_t *dst, const uECC_word_t *src_rom) {
-    unsigned i;
-    for (i = 0; i < 2u * uECC_X25519_WORDS; ++i) {
-        dst[i] = uECC_COMB_READ_WORD(src_rom + i);
-    }
-}
-#endif
 
 #if uECC_LOW_RAM_CT
 uECC_NOINLINE
@@ -103,7 +95,7 @@ static void sc25519_from_bytes(uECC_word_t *out, const uint8_t in[32]) {
 /* 256x256 -> 512-bit unsigned multiply for mod-L scalar reduction.
    Reuses uECC_vli_mult when already linked; uses a tiny schoolbook loop in standalone
    fused-fe25519 builds to avoid pulling in a large unrolled generic multiplier. */
-#if uECC_HAS_WEIERSTRASS || (!asm_fe25519_mul && !uECC_X25519_X64_ASM && !uECC_ARM64_ASM && !uECC_X25519_ARM_FUSED && !((uECC_WORD_SIZE == 8) && SUPPORTS_INT128 && (uECC_OPTIMIZATION_LEVEL >= 1)))
+#if uECC_HAS_WEIERSTRASS || (!asm_fe25519_mul && !uECC_X25519_X64_ASM && !uECC_ARM64_ASM && !((uECC_WORD_SIZE == 8) && SUPPORTS_INT128 && (uECC_OPTIMIZATION_LEVEL >= 1)))
 static void sc25519_mult256(uECC_word_t *out, const uECC_word_t *a, const uECC_word_t *b) {
     uECC_vli_mult(out, a, b, uECC_X25519_WORDS);
 }
@@ -988,9 +980,9 @@ static int8_t ed25519_wmof_next(const uint8_t k[32], int *pos, uint8_t w) {
         uint8_t m = (uint8_t)(1u << b);
         x &= (uint8_t)(((unsigned)m << 1) - 1u);
         if (x) {
-#if uECC_SIZE_CLEANUPS && uECC_HW_CLZ_32
+#if uECC_HW_CLZ_32
             b = (uint8_t)(31 - __builtin_clz((unsigned)x));
-#elif uECC_SIZE_CLEANUPS && uECC_HW_CLZ_16_PIC24
+#elif uECC_HW_CLZ_16_PIC24
             {
                 uint16_t r_;
                 __asm__("ff1l %1, %0" : "=r"(r_) : "r"((uint16_t)x) : "cc");
@@ -1218,21 +1210,11 @@ static void ed25519_double_scalarmult_vartime(uECC_word_t *X,
                         }
                         pt = x25519_comb_table +
                              ((unsigned)t * (unsigned)uECC_X25519_COMB_PTS + (unsigned)idx) *
-                             (unsigned)uECC_X25519_COMB_COORDS * uECC_X25519_WORDS;
+                             (unsigned)3 * uECC_X25519_WORDS;
                     } else {
                         pt = x25519_comb_neg_B;
                     }
                     uECC_LOOP_BARRIER(neg);
-#if uECC_USE_X25519_COMB_AFFINE2
-                    ed25519_load_aff2_rom(work, pt);
-                    if (neg) {
-                        uECC_vli_set(t0, work, uECC_X25519_WORDS);
-                        uECC_vli_set(work, work + uECC_X25519_WORDS, uECC_X25519_WORDS);
-                        uECC_vli_set(work + uECC_X25519_WORDS, t0, uECC_X25519_WORDS);
-                    }
-                    ed25519_ge_add_affine2(X, Y, Z, T, work, t0, t1, t2,
-                                           (t < lim - 1) || do_k, 1);
-#else
                     ed25519_load_niels_rom(work, pt);
                     if (neg) {
                         uECC_vli_set(t0, work, uECC_X25519_WORDS);
@@ -1242,7 +1224,6 @@ static void ed25519_double_scalarmult_vartime(uECC_word_t *X,
                     }
                     ed25519_ge_add_niels(X, Y, Z, T, work, t0, t1, t2,
                                          (t < lim - 1) || do_k, 1);
-#endif
                     uECC_LOOP_BARRIER(t);
                 }
             }
@@ -1292,15 +1273,6 @@ static void ed25519_double_scalarmult_vartime(uECC_word_t *X,
         if (do_s) {
             int mag = (sd < 0) ? -sd : sd;
             unsigned idx = (unsigned)(mag >> 1);
-#if uECC_ED25519_VERIFY_COMB_REUSE && uECC_USE_X25519_COMB_AFFINE2
-            ed25519_load_aff2_rom(work, x64_ed25519_dtbl + (size_t)idx * 16u);
-            if (sd < 0) {
-                uECC_vli_set(t0, work, uECC_X25519_WORDS);
-                uECC_vli_set(work, work + uECC_X25519_WORDS, uECC_X25519_WORDS);
-                uECC_vli_set(work + uECC_X25519_WORDS, t0, uECC_X25519_WORDS);
-            }
-            ed25519_ge_add_affine2(X, Y, Z, T, work, t0, t1, t2, do_k, 1);
-#else
 #if uECC_ED25519_VERIFY_COMB_REUSE
             ed25519_load_niels_rom(work, x64_ed25519_dtbl + (size_t)idx * 24u);
 #else
@@ -1313,7 +1285,6 @@ static void ed25519_double_scalarmult_vartime(uECC_word_t *X,
                 fe25519_neg(work + 2u * uECC_X25519_WORDS, work + 2u * uECC_X25519_WORDS);
             }
             ed25519_ge_add_niels(X, Y, Z, T, work, t0, t1, t2, do_k, 1);
-#endif
             --spos;
             sd = ed25519_wmof_next(s, &spos, uECC_ED25519_EFF_WB);
         }
@@ -1494,7 +1465,7 @@ static void ed25519_lat_addsub_mul_shl(uECC_word_t *u,
         return;
     }
     for (i = ws; i < (unsigned)uECC_ED25519_LAT_WORDS; ++i) {
-        uECC_dword_t prod = (uECC_dword_t)v[i - ws] * (uECC_dword_t)mul + (uECC_dword_t)prev;
+        uECC_dword_t prod = (uECC_dword_t)(uECC_MUL_WORD(v[i - ws], mul) + (uECC_dword_t)prev);
         uECC_word_t vw = (uECC_word_t)prod;
         prev = (uECC_word_t)(prod >> uECC_WORD_BITS);
         if (do_sub) {
@@ -1630,11 +1601,11 @@ static int64_t ed25519_lat_top64(const uint64_t x[5], unsigned sh) {
 uECC_CT_NOINLINE static void ed25519_lat_lincomb5(uint64_t out[5],
                                  int64_t a, const uint64_t u[5],
                                  int64_t b, const uint64_t v[5]) {
-    __int128 carry = 0;
+    uECC_sdword_t carry = 0;
     unsigned i;
     for (i = 0u; i < 5u; ++i) {
-        __int128 acc = carry + (__int128)a * (__int128)u[i] +
-                               (__int128)b * (__int128)v[i];
+        uECC_sdword_t acc = carry + (uECC_sdword_t)a * (uECC_sdword_t)u[i] +
+                                    (uECC_sdword_t)b * (uECC_sdword_t)v[i];
         out[i] = (uint64_t)acc;
         carry = acc >> 64;
     }
@@ -2137,27 +2108,6 @@ uECC_NOINLINE static void ed25519_ge_add_cached_signed(uECC_word_t *X,
     ed25519_ge_add_cached(X, Y, Z, T, src, t0, t1, t2, need_T);
 }
 
-#if uECC_USE_X25519_COMB_AFFINE2
-uECC_MAYBE_UNUSED uECC_NOINLINE static void ed25519_ge_add_aff2_rom_signed(uECC_word_t *X,
-                                                         uECC_word_t *Y,
-                                                         uECC_word_t *Z,
-                                                         uECC_word_t *T,
-                                                         const uECC_word_t *rom_pt,
-                                                         int neg,
-                                                         uECC_word_t *work,
-                                                         uECC_word_t *t0,
-                                                         uECC_word_t *t1,
-                                                         uECC_word_t *t2,
-                                                         int need_T) {
-    ed25519_load_aff2_rom(work, rom_pt);
-    if (neg) {
-        uECC_vli_set(t0, work, uECC_X25519_WORDS);
-        uECC_vli_set(work, work + uECC_X25519_WORDS, uECC_X25519_WORDS);
-        uECC_vli_set(work + uECC_X25519_WORDS, t0, uECC_X25519_WORDS);
-    }
-    ed25519_ge_add_affine2(X, Y, Z, T, work, t0, t1, t2, need_T, 1);
-}
-#endif
 
 uECC_MAYBE_UNUSED uECC_NOINLINE static void ed25519_ge_add_niels_rom_signed(uECC_word_t *X,
                                                           uECC_word_t *Y,
@@ -2372,12 +2322,8 @@ static void ed25519_halfsize_scalarmult_vartime(uECC_word_t *X,
                 int neg = (dv < 0);
                 unsigned mag = (unsigned)(neg ? -dv : dv);
                 const uECC_word_t *pt = x64_ed25519_dtbl +
-                    ((size_t)u * 32u + (size_t)(mag - 1u)) * (size_t)uECC_ED25519_DTBL_WORDS;
-#if uECC_USE_X25519_COMB_AFFINE2
-                ed25519_ge_add_aff2_rom_signed(X, Y, Z, T, pt, neg, work, t0, t1, t2, (u < 42u));
-#else
+                    ((size_t)u * 32u + (size_t)(mag - 1u)) * (size_t)12;
                 ed25519_ge_add_niels_rom_signed(X, Y, Z, T, pt, neg, work, t0, t1, t2, (u < 42u));
-#endif
             }
         }
     }
@@ -2424,20 +2370,14 @@ static void ed25519_halfsize_scalarmult_vartime(uECC_word_t *X,
                         }
                         pt = x25519_comb_table +
                              ((unsigned)t * (unsigned)uECC_X25519_COMB_PTS + (unsigned)idx) *
-                             (unsigned)uECC_X25519_COMB_COORDS * uECC_X25519_WORDS;
+                             (unsigned)3 * uECC_X25519_WORDS;
                     } else {
                         pt = x25519_comb_neg_B;
                     }
                     uECC_LOOP_BARRIER(neg);
-#if uECC_USE_X25519_COMB_AFFINE2
-                    ed25519_ge_add_aff2_rom_signed(X, Y, Z, T, pt, (int)neg,
-                                                   work, t0, t1, t2,
-                                                   (t < lim - 1) || do_r || do_a);
-#else
                     ed25519_ge_add_niels_rom_signed(X, Y, Z, T, pt, (int)neg,
                                                     work, t0, t1, t2,
                                                     (t < lim - 1) || do_r || do_a);
-#endif
                     uECC_LOOP_BARRIER(t);
                 }
             }

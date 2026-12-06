@@ -120,7 +120,7 @@ for idx, wb in enumerate((1, 2, 4, 8)):
     out.append("#if uECC_ED25519_NEED_B_ODD")
     out.append("/* Odd multiples {1, 3, ..., 2^(wB-1)-1} * B in affine Niels form (y+x, y-x, 2*d*x*y). */")
     if wb == 8:
-        out.append("#if (uECC_ED25519_VERIFY_WB >= 7)")
+        out.append("#if (uECC_ED25519_VERIFY_WB == 8)")
         out.append("/* Provided by x64_desktop_tables.inc */")
         out.append("#elif (uECC_ED25519_VERIFY_WB == 6)")
     else:

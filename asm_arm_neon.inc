@@ -1017,61 +1017,6 @@ static void ct_select_ram_point(uECC_word_t *ox,
    ============================================================================ */
 
 #if uECC_X25519_COMB
-#if uECC_USE_X25519_COMB_AFFINE2
-#define asm_fe25519_comb_select 1
-uECC_MAYBE_UNUSED uECC_NOINLINE
-static void fe25519_comb_select(uint32_t *niels_out,
-                                uint32_t *tmp,
-                                const uint32_t *tbl,
-                                uint8_t idx,
-                                uint8_t neg) {
-    const uint32_t *p = tbl;
-    uint32_t *dst = niels_out;
-    uint32_t cnt = (uint32_t)uECC_X25519_COMB_PTS;
-    uint32_t r_idx = (uint32_t)idx;
-    uint32_t neg_mask = (uint32_t)0 - (uint32_t)neg;
-    (void)tmp;
-
-    uECC_BARRIER_G(neg_mask);
-    __asm__ volatile (
-        ".syntax unified \n\t"
-        "veor      q0, q0, q0 \n\t"
-        "veor      q1, q1, q1 \n\t"
-        "veor      q2, q2, q2 \n\t"
-        "veor      q3, q3, q3 \n\t"
-        "vdup.32   q4, %[idx] \n\t"
-        "vmov.i32  q5, #0 \n\t"
-        "vmov.i32  q6, #1 \n\t"
-        "1: \n\t"
-        "vld1.32   {q8, q9},   [%[p]]! \n\t"
-        "vld1.32   {q10, q11}, [%[p]]! \n\t"
-        "vceq.i32  q7, q5, q4 \n\t"
-        "vbit      q0, q8, q7 \n\t"
-        "vbit      q1, q9, q7 \n\t"
-        "vbit      q2, q10, q7 \n\t"
-        "vbit      q3, q11, q7 \n\t"
-        "vadd.i32  q5, q5, q6 \n\t"
-        "subs      %[cnt], %[cnt], #1 \n\t"
-        "bne       1b \n\t"
-        "vdup.32   q7, %[nm] \n\t"
-        "veor      q8, q0, q2 \n\t"
-        "veor      q9, q1, q3 \n\t"
-        "vand      q8, q8, q7 \n\t"
-        "vand      q9, q9, q7 \n\t"
-        "veor      q0, q0, q8 \n\t"
-        "veor      q2, q2, q8 \n\t"
-        "veor      q1, q1, q9 \n\t"
-        "veor      q3, q3, q9 \n\t"
-        "vst1.32   {q0, q1},   [%[dst]]! \n\t"
-        "vst1.32   {q2, q3},   [%[dst]]! \n\t"
-        uECC_NEON_WIPE_ALL_Q
-        RESUME_SYNTAX
-        : [p] "+&r" (p), [dst] "+&r" (dst), [cnt] "+&r" (cnt)
-        : [idx] "r" (r_idx), [nm] "r" (neg_mask)
-        : "cc", uECC_NEON_CLOBBER_ALL_Q, "memory"
-    );
-}
-#else
 #define asm_fe25519_comb_select 1
 uECC_MAYBE_UNUSED uECC_NOINLINE
 static void fe25519_comb_select(uint32_t *niels_out,
@@ -1147,7 +1092,6 @@ static void fe25519_comb_select(uint32_t *niels_out,
         }
     }
 }
-#endif /* uECC_USE_X25519_COMB_AFFINE2 */
 #endif /* uECC_X25519_COMB */
 
 /* ============================================================================
@@ -1169,7 +1113,7 @@ typedef struct {
     neon_fe2 T2Z2; /* lane 0 = 2d*T, lane 1 = 2*Z */
 } neon_ed2_cached;
 
-#if uECC_SUPPORTS_ed25519 || uECC_USE_X25519_COMB_AFFINE2
+#if uECC_SUPPORTS_ed25519
 static const uint32_t NEON_FE2_2P[10] = {
     0x07FFFFDAu, 0x03FFFFFEu, 0x07FFFFFEu, 0x03FFFFFEu, 0x07FFFFFEu,
     0x03FFFFFEu, 0x07FFFFFEu, 0x03FFFFFEu, 0x07FFFFFEu, 0x03FFFFFEu
@@ -2400,147 +2344,6 @@ static void neon_ed2_add(neon_ed2_pt *P, const neon_ed2_cached *C, int neg) {
     neon_fe2_mul(&P->ZT, &op1, &op2); /* (Z'=F*G, T'=E*H) */
 }
 
-#if uECC_USE_X25519_COMB_AFFINE2
-/* Multiply 2-way radix-2^25.5 lanes by small constants (k0, k1 <= 243332) with full carry+wrap. */
-static void neon_fe2_mul_const(neon_fe2 *a, uint32_t k0, uint32_t k1) {
-    uint64_t c0 = 0ull, c1 = 0ull;
-    unsigned k;
-    for (k = 0u; k < 10u; ++k) {
-        uint32_t sh = (k & 1u) ? 25u : 26u;
-        uint32_t mk = (1u << sh) - 1u;
-        uint64_t v0 = (uint64_t)a->limb[k][0] * (uint64_t)k0 + c0;
-        uint64_t v1 = (uint64_t)a->limb[k][1] * (uint64_t)k1 + c1;
-        a->limb[k][0] = (uint32_t)v0 & mk;
-        a->limb[k][1] = (uint32_t)v1 & mk;
-        c0 = v0 >> sh;
-        c1 = v1 >> sh;
-    }
-    {
-        uint64_t v0 = (uint64_t)a->limb[0][0] + c0 * 19ull;
-        uint64_t v1 = (uint64_t)a->limb[0][1] + c1 * 19ull;
-        a->limb[0][0] = (uint32_t)v0 & 0x3FFFFFFu;
-        a->limb[0][1] = (uint32_t)v1 & 0x3FFFFFFu;
-        a->limb[1][0] += (uint32_t)(v0 >> 26);
-        a->limb[1][1] += (uint32_t)(v1 >> 26);
-    }
-}
-
-/* Pack 64-byte affine2 point (yp, ym) -> C = (ym, yp, 4*x*y, 2) using 1 neon_fe2_mul. */
-uECC_MAYBE_UNUSED
-static void neon_ed2_pack_aff2(neon_ed2_cached *C, const uint32_t aff2[16]) {
-    uint32_t yp[10], ym[10];
-    neon_fe2 op1, op2, xy4;
-    unsigned k;
-    neon_fe_to_10(yp, aff2);
-    neon_fe_to_10(ym, aff2 + 8u);
-    for (k = 0u; k < 10u; ++k) {
-        op1.limb[k][0] = yp[k] + ym[k];
-        op1.limb[k][1] = 0u;
-        op2.limb[k][0] = yp[k] + NEON_FE2_2P[k] - ym[k];
-        op2.limb[k][1] = 0u;
-    }
-    neon_fe2_carry(&op1);
-    neon_fe2_carry(&op2);
-    neon_fe2_mul(&xy4, &op1, &op2);
-    for (k = 0u; k < 10u; ++k) {
-        C->YmYp.limb[k][0] = ym[k];
-        C->YmYp.limb[k][1] = yp[k];
-        C->T2Z2.limb[k][0] = xy4.limb[k][0];
-        C->T2Z2.limb[k][1] = (k == 0u) ? 2u : 0u;
-    }
-}
-
-/* 2-way NEON extended + affine2 addition using 243332-scaled projective trick:
-   flips sign of T2Z2.l0 so d/2 = -121665/243332 absorbs via mul_const(243332, 121665). */
-uECC_MAYBE_UNUSED
-static void neon_ed2_add_aff2(neon_ed2_pt *P, const neon_ed2_cached *C, int neg) {
-    neon_fe2 op1, op2, AB, CD;
-    uint32_t nmask = (uint32_t)0 - (uint32_t)(neg != 0);
-    uint32_t nmask_c = ~nmask;
-    uECC_BARRIER_G(nmask);
-    uECC_BARRIER_G(nmask_c);
-
-    neon_fe2_rsubadd(&op1, &P->XY);
-    {
-        const uint32_t *pc = &C->YmYp.limb[0][0];
-        uint32_t *o2 = &op2.limb[0][0];
-        __asm__ volatile (
-            ".syntax unified \n\t"
-            "vdup.32   q15, %[nm] \n\t"
-            "vld1.32   {q0, q1}, [%[pc]]! \n\t"
-            "vrev64.32 q2, q0 \n\t" "vrev64.32 q3, q1 \n\t"
-            "vbit      q0, q2, q15 \n\t" "vbit q1, q3, q15 \n\t"
-            "vst1.32   {q0, q1}, [%[o2]]! \n\t"
-            "vld1.32   {q0, q1}, [%[pc]]! \n\t"
-            "vrev64.32 q2, q0 \n\t" "vrev64.32 q3, q1 \n\t"
-            "vbit      q0, q2, q15 \n\t" "vbit q1, q3, q15 \n\t"
-            "vst1.32   {q0, q1}, [%[o2]]! \n\t"
-            "vld1.32   {q0}, [%[pc]] \n\t"
-            "vrev64.32 q2, q0 \n\t"
-            "vbit      q0, q2, q15 \n\t"
-            "vst1.32   {q0}, [%[o2]] \n\t"
-            RESUME_SYNTAX
-            : [pc] "+&r" (pc), [o2] "+&r" (o2)
-            : [nm] "r" (nmask)
-            : "q0", "q1", "q2", "q3", "q15", "memory"
-        );
-    }
-    neon_fe2_mul(&AB, &op1, &op2); /* (A, B) */
-
-    {
-        const uint32_t *pzt = &P->ZT.limb[0][0];
-        const uint32_t *ptz = &C->T2Z2.limb[0][0];
-        uint32_t *o1 = &op1.limb[0][0];
-        uint32_t *o2 = &op2.limb[0][0];
-        const uint32_t *p2 = NEON_FE2_2P_VEC;
-        __asm__ volatile (
-            ".syntax unified \n\t"
-            "vld1.32   {q14, q15}, [%[p2]] \n\t"
-            "vdup.32   q13, %[nm] \n\t"
-            "vld1.32   {q0, q1}, [%[pzt]]! \n\t"
-            "vrev64.32 q0, q0 \n\t" "vrev64.32 q1, q1 \n\t"
-            "vst1.32   {q0, q1}, [%[o1]]! \n\t"
-            "vld1.32   {q2, q3}, [%[ptz]]! \n\t"
-            "vuzp.32   q2, q3 \n\t"
-            "vsub.i32  q8, q14, q2 \n\t"
-            "vbit      q2, q8, q13 \n\t"
-            "vzip.32   q2, q3 \n\t"
-            "vst1.32   {q2, q3}, [%[o2]]! \n\t"
-            "vld1.32   {q0, q1}, [%[pzt]]! \n\t"
-            "vrev64.32 q0, q0 \n\t" "vrev64.32 q1, q1 \n\t"
-            "vst1.32   {q0, q1}, [%[o1]]! \n\t"
-            "vld1.32   {q2, q3}, [%[ptz]]! \n\t"
-            "vuzp.32   q2, q3 \n\t"
-            "vsub.i32  q8, q15, q2 \n\t"
-            "vbit      q2, q8, q13 \n\t"
-            "vzip.32   q2, q3 \n\t"
-            "vst1.32   {q2, q3}, [%[o2]]! \n\t"
-            "vld1.32   {q0}, [%[pzt]] \n\t"
-            "vrev64.32 q0, q0 \n\t"
-            "vst1.32   {q0}, [%[o1]] \n\t"
-            "vld1.32   {q2}, [%[ptz]] \n\t"
-            "vtrn.32   d4, d5 \n\t"
-            "vsub.i32  d16, d30, d4 \n\t"
-            "vbit      d4, d16, d26 \n\t"
-            "vtrn.32   d4, d5 \n\t"
-            "vst1.32   {q2}, [%[o2]] \n\t"
-            RESUME_SYNTAX
-            : [pzt] "+&r" (pzt), [ptz] "+&r" (ptz), [o1] "+&r" (o1), [o2] "+&r" (o2)
-            : [p2] "r" (p2), [nm] "r" (nmask_c)
-            : "q0", "q1", "q2", "q3", "q8", "q13", "q14", "q15", "memory"
-        );
-    }
-    neon_fe2_mul(&CD, &op1, &op2); /* (-4*T*x*y if !neg else +4*T*x*y, 2*Z) */
-    neon_fe2_mul_const(&AB, 243332u, 243332u);
-    neon_fe2_mul_const(&CD, 121665u, 243332u);
-
-    neon_fe2_rsubadd(&op1, &AB);
-    neon_fe2_rsubadd(&op2, &CD);
-    neon_fe2_mul(&P->XY, &op1, &op2);
-    neon_fe2_cross_efhg(&op1, &op2);
-    neon_fe2_mul(&P->ZT, &op1, &op2);
-}
-#endif /* uECC_USE_X25519_COMB_AFFINE2 */
 
 uECC_MAYBE_UNUSED
 static void neon_ed2_pack_niels(neon_ed2_cached *C, const uint32_t niels[24]) {
@@ -2574,7 +2377,7 @@ static void neon_ed25519_scalarmult_base_comb(uint32_t X_out[8],
                                               int need_X) {
     neon_ed2_pt P;
     neon_ed2_cached N;
-    uint32_t niels_raw[8 * uECC_X25519_COMB_COORDS], tmpw[8], z10[10], out10[10];
+    uint32_t niels_raw[8 * 3], tmpw[8], z10[10], out10[10];
     const int b = uECC_X25519_COMB_D / uECC_X25519_COMB_TABLES;
     int j, t, i;
     unsigned u;
@@ -2612,20 +2415,15 @@ static void neon_ed25519_scalarmult_base_comb(uint32_t X_out[8],
             uint8_t neg = (uint8_t)(((m[top_pos >> 3] >> (top_pos & 7)) & 1u) ^ 1u);
             uint8_t idx = 0u;
             const uint32_t *tbl = comb_tbl + (unsigned)t * (unsigned)uECC_X25519_COMB_PTS *
-                (unsigned)(8u * uECC_X25519_COMB_COORDS);
+                (unsigned)(8u * 3);
             for (i = 0; i < uECC_X25519_COMB_TEETH - 1; ++i) {
                 int pos = col + i * uECC_X25519_COMB_D;
                 uint8_t bit = (uint8_t)((m[pos >> 3] >> (pos & 7)) & 1u);
                 idx |= (uint8_t)((bit ^ neg) << i);
             }
             fe25519_comb_select(niels_raw, tmpw, tbl, idx, neg);
-#if uECC_USE_X25519_COMB_AFFINE2
-            neon_ed2_pack_aff2(&N, niels_raw);
-            neon_ed2_add_aff2(&P, &N, 0);
-#else
             neon_ed2_pack_niels(&N, niels_raw);
             neon_ed2_add(&P, &N, 0);
-#endif
         }
     }
 
@@ -2634,21 +2432,16 @@ static void neon_ed25519_scalarmult_base_comb(uint32_t X_out[8],
     {
         uint32_t mask = (uint32_t)0 - is_even;
         uECC_BARRIER_G(mask);
-        for (u = 0u; u < (unsigned)(8u * uECC_X25519_COMB_COORDS); ++u) {
+        for (u = 0u; u < (unsigned)(8u * 3); ++u) {
             uint32_t id_w = (u == 0u || u == 8u) ? 1u : 0u;
             niels_raw[u] = (neg_B[u] & mask) | (id_w & ~mask);
         }
     }
 #else
-    for (u = 0u; u < (unsigned)(8u * uECC_X25519_COMB_COORDS); ++u) niels_raw[u] = neg_B[u];
+    for (u = 0u; u < (unsigned)(8u * 3); ++u) niels_raw[u] = neg_B[u];
 #endif
-#if uECC_USE_X25519_COMB_AFFINE2
-    neon_ed2_pack_aff2(&N, niels_raw);
-    neon_ed2_add_aff2(&P, &N, 0);
-#else
     neon_ed2_pack_niels(&N, niels_raw);
     neon_ed2_add(&P, &N, 0);
-#endif
 #endif
 
     if (need_X) {
@@ -2846,14 +2639,9 @@ static void neon_ed25519_double_scalarmult(
                     }
                     pt = x25519_comb_table +
                          ((unsigned)t * (unsigned)uECC_X25519_COMB_PTS + (unsigned)idx) *
-                         (unsigned)(8u * uECC_X25519_COMB_COORDS);
-#if uECC_USE_X25519_COMB_AFFINE2
-                    neon_ed2_pack_aff2(&N, pt);
-                    neon_ed2_add_aff2(&P, &N, (int)neg);
-#else
+                         (unsigned)(8u * 3);
                     neon_ed2_pack_niels(&N, pt);
                     neon_ed2_add(&P, &N, (int)neg);
-#endif
                 }
             }
             if (i == apos) {
@@ -2866,13 +2654,8 @@ static void neon_ed25519_double_scalarmult(
             if (i > 0) neon_ed2_dbl(&P);
         }
         if ((s[0] & 1u) == 0u) {
-#if uECC_USE_X25519_COMB_AFFINE2
-            neon_ed2_pack_aff2(&N, x25519_comb_neg_B);
-            neon_ed2_add_aff2(&P, &N, 0);
-#else
             neon_ed2_pack_niels(&N, x25519_comb_neg_B);
             neon_ed2_add(&P, &N, 0);
-#endif
         }
     }
 #else
@@ -3008,14 +2791,9 @@ static void neon_ed25519_halfsize_scalarmult(
                     }
                     pt = x25519_comb_table +
                          ((unsigned)t * (unsigned)uECC_X25519_COMB_PTS + (unsigned)idx) *
-                         (unsigned)(8u * uECC_X25519_COMB_COORDS);
-#if uECC_USE_X25519_COMB_AFFINE2
-                    neon_ed2_pack_aff2(&N, pt);
-                    neon_ed2_add_aff2(&P, &N, (int)neg);
-#else
+                         (unsigned)(8u * 3);
                     neon_ed2_pack_niels(&N, pt);
                     neon_ed2_add(&P, &N, (int)neg);
-#endif
                 }
             }
             if (i == rpos) {
@@ -3033,13 +2811,8 @@ static void neon_ed25519_halfsize_scalarmult(
             if (i > 0) neon_ed2_dbl(&P);
         }
         if (w_nz && ((w[0] & 1u) == 0u)) {
-#if uECC_USE_X25519_COMB_AFFINE2
-            neon_ed2_pack_aff2(&N, x25519_comb_neg_B);
-            neon_ed2_add_aff2(&P, &N, 0);
-#else
             neon_ed2_pack_niels(&N, x25519_comb_neg_B);
             neon_ed2_add(&P, &N, 0);
-#endif
         }
     }
 #else

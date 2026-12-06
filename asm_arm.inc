@@ -1966,14 +1966,13 @@ uECC_VLI_API void uECC_vli_square(
 
 #if uECC_FIXED_BASE_COMB && (uECC_COMB_SELECT_FAST >= 2) && uECC_IS_ARM32_OR_THUMB2 && !defined(asm_ct_select_comb_point)
 /* ARM32 / Thumb-2: 4-word chunks of every entry are loaded with ldm and accumulated in
-   registers (and/orr, or mul/mla when uECC_ARM_SELC_MLA is set). */
+   registers using mul/mla. */
 #define asm_ct_select_comb_point 1
 #define uECC_COMB_SELECT_CONTIG 1
 #define uECC_ARM_SC_LD(off) \
     "ldr %[mk], [%[ms], #" #off "] \n\t" \
     "ldm %[p], {r4, r5, r6, r8} \n\t" \
     "add %[p], %[p], %[st] \n\t"
-#if uECC_ARM_SELC_MLA
 #define uECC_ARM_SC_MASK(x) ((x) & 1u)
 #define uECC_ARM_SC_ACC(a, w, mk) ((a) += (w) * (mk))
 #define uECC_ARM_SC_FIRST \
@@ -1988,26 +1987,6 @@ uECC_VLI_API void uECC_vli_square(
     "mla %[a1], r5, %[mk], %[a1] \n\t" \
     "mla %[a2], r6, %[mk], %[a2] \n\t" \
     "mla %[a3], r8, %[mk], %[a3] \n\t"
-#else
-#define uECC_ARM_SC_MASK(x) (x)
-#define uECC_ARM_SC_ACC(a, w, mk) ((a) |= (w) & (mk))
-#define uECC_ARM_SC_FIRST \
-    uECC_ARM_SC_LD(0) \
-    "and %[a0], r4, %[mk] \n\t" \
-    "and %[a1], r5, %[mk] \n\t" \
-    "and %[a2], r6, %[mk] \n\t" \
-    "and %[a3], r8, %[mk] \n\t"
-#define uECC_ARM_SC_NEXT(off) \
-    uECC_ARM_SC_LD(off) \
-    "and r4, r4, %[mk] \n\t" \
-    "and r5, r5, %[mk] \n\t" \
-    "and r6, r6, %[mk] \n\t" \
-    "and r8, r8, %[mk] \n\t" \
-    "orr %[a0], %[a0], r4 \n\t" \
-    "orr %[a1], %[a1], r5 \n\t" \
-    "orr %[a2], %[a2], r6 \n\t" \
-    "orr %[a3], %[a3], r8 \n\t"
-#endif
 #if (uECC_COMB_PTS == 16)
 #define uECC_ARM_SC_ALL \
     uECC_ARM_SC_FIRST uECC_ARM_SC_NEXT(4) uECC_ARM_SC_NEXT(8) uECC_ARM_SC_NEXT(12) \

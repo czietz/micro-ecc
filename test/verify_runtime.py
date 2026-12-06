@@ -1325,7 +1325,7 @@ def build_jobs(avail, quick=False):
     add("rt_arm32_h13_v4t_mc5_L6", "arm32_qemu",
         ["-march=armv4t", "-Wa,--fatal-warnings", "-DuECC_OPTIMIZATION_LEVEL=6", "-DuECC_SQUARE_FUNC=1", "-DuECC_CONSTANT_TIME=1", "-DuECC_ENABLE_VLI_API=1"], ALL5)
     add("rt_arm32_h13_v4t_x25519_fused", "arm32_qemu",
-        ["-march=armv4t", "-Wa,--fatal-warnings", "-DuECC_OPTIMIZATION_LEVEL=2", "-DuECC_SUPPORTS_x25519=1", "-DuECC_X25519_FUSED_MUL=0", "-DuECC_X25519_ARM_FUSED=1", "-DuECC_SQUARE_FUNC=1"], ())
+        ["-march=armv4t", "-Wa,--fatal-warnings", "-DuECC_OPTIMIZATION_LEVEL=2", "-DuECC_SUPPORTS_x25519=1", "-DuECC_X25519_FUSED_MUL=0", "-DuECC_SQUARE_FUNC=1"], ())
     add("rt_arm32_h13_v5te_all8_L6", "arm32_qemu",
         ["-march=armv5te", "-Wa,--fatal-warnings", "-DuECC_OPTIMIZATION_LEVEL=6", "-DuECC_SQUARE_FUNC=1", "-DuECC_SUPPORTS_x25519=1", "-DuECC_SUPPORTS_ed25519=1", "-DuECC_ENABLE_VLI_API=1"], ALL8)
     for cname, cs in (("p160", ("secp160r1",)), ("p192", ("secp192r1",)), ("p224", ("secp224r1",))):

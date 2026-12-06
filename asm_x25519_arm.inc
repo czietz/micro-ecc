@@ -28,7 +28,7 @@
     "str   " #rb ", [sp, #" #off4 "] \n\t"
 #endif
 
-#if uECC_ARM_M4_NEXTGEN
+#if uECC_ARM_USE_UMAAL && (uECC_OPTIMIZATION_LEVEL >= 2)
 /* 4+4 burst-load fe25519_add / fe25519_sub (replaces 8 single ldrs with 2x ldm4).
    Alias-safe for r == a, r == b, a == b. */
 uECC_NOINLINE uECC_MAYBE_UNUSED static void fe25519_add(uint32_t *r, const uint32_t *a, const uint32_t *b) {
@@ -245,7 +245,7 @@ uECC_MAYBE_UNUSED uECC_NOINLINE static void fe25519_sub_mul121665_add(uint32_t *
 #define asm_fe25519_sub_mul121665_add 1
 #endif /* !uECC_POINT_VM */
 #endif /* uECC_SUPPORTS_x25519 */
-#endif /* uECC_ARM_M4_NEXTGEN */
+#endif /* uECC_ARM_USE_UMAAL && (uECC_OPTIMIZATION_LEVEL >= 2) */
 
 /* ---- Fused fe25519_addsub(sum, diff, a, b) from a single load pass ---- */
 #if uECC_X25519_ASM_ADDSUB
@@ -351,7 +351,6 @@ uECC_NOINLINE static void fe25519_addsub(uint32_t *sum,
 
 #if uECC_ARM_USE_UMAAL
 
-#if uECC_ARM_M4_NEXTGEN
 /* Next-gen 4+4 stackless-hi UMAAL fe25519_mul: 2x ldm4 of a[0..7] in Pass 1,
    keeps lo[4..7] & hi[0..2] in registers across passes and lo[7] in r3 into the
    single-pass bit-255 reduction (32 B scratch vs 36 B). Alias-safe for r==a, r==b. */
@@ -488,154 +487,6 @@ static void fe25519_mul(uint32_t *r uECC_MAYBE_UNUSED, const uint32_t *a uECC_MA
         RESUME_SYNTAX
     );
 }
-#else /* !uECC_ARM_M4_NEXTGEN */
-
-/* Stackless-hi UMAAL fe25519_mul: 5+3 passes keeping hi[0..7] entirely in
-   registers, followed by single-pass bit-255 + 38*hi folding (zero 512-bit
-   stack buffer; only 36 bytes scratch). Aliasing-safe for r == a or r == b. */
-__attribute__((naked, noinline))
-static void fe25519_mul(uint32_t *r uECC_MAYBE_UNUSED, const uint32_t *a uECC_MAYBE_UNUSED, const uint32_t *b uECC_MAYBE_UNUSED) {
-    __asm__ volatile (
-        ".syntax unified \n\t"
-        "push  {r0, r2, r4-r11, lr} \n\t"
-        "sub   sp, sp, #36 \n\t"
-        /* Pass 1: b[0..4] in r3-r7; load a in pairs with ldmia r1!, {r0, r2}. */
-        "ldmia r2, {r3, r4, r5, r6, r7} \n\t"
-        "ldmia r1!, {r0, r2} \n\t"
-        "umull r8, r9, r3, r0 \n\t"
-        "str   r8, [sp, #0] \n\t"
-        "mov   r10, #0 \n\t"
-        "umaal r9, r10, r4, r0 \n\t"
-        "mov   r11, #0 \n\t"
-        "umaal r10, r11, r5, r0 \n\t"
-        "mov   r12, #0 \n\t"
-        "umaal r11, r12, r6, r0 \n\t"
-        "mov   lr, #0 \n\t"
-        "umaal r12, lr, r7, r0 \n\t"
-        "mov   r8, #0 \n\t"
-        "umaal r8, r9, r3, r2 \n\t"
-        "str   r8, [sp, #4] \n\t"
-        "umaal r9, r10, r4, r2 \n\t"
-        "umaal r10, r11, r5, r2 \n\t"
-        "umaal r11, r12, r6, r2 \n\t"
-        "umaal r12, lr, r7, r2 \n\t"
-        "ldmia r1!, {r0, r2} \n\t"
-        "mov   r8, #0 \n\t"
-        "umaal r8, r9, r3, r0 \n\t"
-        "str   r8, [sp, #8] \n\t"
-        "umaal r9, r10, r4, r0 \n\t"
-        "umaal r10, r11, r5, r0 \n\t"
-        "umaal r11, r12, r6, r0 \n\t"
-        "umaal r12, lr, r7, r0 \n\t"
-        "mov   r8, #0 \n\t"
-        "umaal r8, r9, r3, r2 \n\t"
-        "str   r8, [sp, #12] \n\t"
-        "umaal r9, r10, r4, r2 \n\t"
-        "umaal r10, r11, r5, r2 \n\t"
-        "umaal r11, r12, r6, r2 \n\t"
-        "umaal r12, lr, r7, r2 \n\t"
-        "ldmia r1!, {r0, r2} \n\t"
-        "mov   r8, #0 \n\t"
-        "umaal r8, r9, r3, r0 \n\t"
-        "str   r8, [sp, #16] \n\t"
-        "umaal r9, r10, r4, r0 \n\t"
-        "umaal r10, r11, r5, r0 \n\t"
-        "umaal r11, r12, r6, r0 \n\t"
-        "umaal r12, lr, r7, r0 \n\t"
-        "mov   r8, #0 \n\t"
-        "umaal r8, r9, r3, r2 \n\t"
-        "str   r8, [sp, #20] \n\t"
-        "umaal r9, r10, r4, r2 \n\t"
-        "umaal r10, r11, r5, r2 \n\t"
-        "umaal r11, r12, r6, r2 \n\t"
-        "umaal r12, lr, r7, r2 \n\t"
-        "ldmia r1, {r0, r2} \n\t"
-        "mov   r8, #0 \n\t"
-        "umaal r8, r9, r3, r0 \n\t"
-        "str   r8, [sp, #24] \n\t"
-        "umaal r9, r10, r4, r0 \n\t"
-        "umaal r10, r11, r5, r0 \n\t"
-        "umaal r11, r12, r6, r0 \n\t"
-        "umaal r12, lr, r7, r0 \n\t"
-        "mov   r8, #0 \n\t"
-        "umaal r8, r9, r3, r2 \n\t"
-        "str   r8, [sp, #28] \n\t"
-        "umaal r9, r10, r4, r2 \n\t"
-        "str   r9, [sp, #32] \n\t"
-        "umaal r10, r11, r5, r2 \n\t"
-        "umaal r11, r12, r6, r2 \n\t"
-        "umaal r12, lr, r7, r2 \n\t"
-        /* Pass 2: b[5..7] in r5-r7; finalize lo[5..7] and keep hi[0..7] in
-           {r9, r3, r4, r8, r10, r11, r12, lr}. */
-        "ldr   r2, [sp, #40] \n\t"
-        "add   r2, r2, #20 \n\t"
-        "ldmia r2, {r5, r6, r7} \n\t"
-        "sub   r1, r1, #24 \n\t"
-        "add   r0, sp, #20 \n\t"
-        "ldmia r0, {r3, r4, r8} \n\t"
-        "ldmia r1!, {r0, r2} \n\t"
-        "mov   r9, #0 \n\t"
-        "umaal r3, r9, r5, r0 \n\t"
-        "str   r3, [sp, #20] \n\t"
-        "umaal r4, r9, r6, r0 \n\t"
-        "umaal r8, r9, r7, r0 \n\t"
-        "mov   r3, #0 \n\t"
-        "umaal r4, r3, r5, r2 \n\t"
-        "str   r4, [sp, #24] \n\t"
-        "umaal r8, r3, r6, r2 \n\t"
-        "umaal r9, r3, r7, r2 \n\t"
-        "ldmia r1!, {r0, r2} \n\t"
-        "mov   r4, #0 \n\t"
-        "umaal r8, r4, r5, r0 \n\t"
-        "str   r8, [sp, #28] \n\t"
-        "umaal r9, r4, r6, r0 \n\t"
-        "umaal r3, r4, r7, r0 \n\t"
-        "ldr   r8, [sp, #32] \n\t"
-        "umaal r9, r8, r5, r2 \n\t"
-        "umaal r3, r8, r6, r2 \n\t"
-        "umaal r4, r8, r7, r2 \n\t"
-        "ldmia r1!, {r0, r2} \n\t"
-        "umaal r3, r10, r5, r0 \n\t"
-        "umaal r4, r10, r6, r0 \n\t"
-        "umaal r8, r10, r7, r0 \n\t"
-        "umaal r4, r11, r5, r2 \n\t"
-        "umaal r8, r11, r6, r2 \n\t"
-        "umaal r10, r11, r7, r2 \n\t"
-        "ldmia r1, {r0, r2} \n\t"
-        "umaal r8, r12, r5, r0 \n\t"
-        "umaal r10, r12, r6, r0 \n\t"
-        "umaal r11, r12, r7, r0 \n\t"
-        "umaal r10, lr, r5, r2 \n\t"
-        "umaal r11, lr, r6, r2 \n\t"
-        "umaal r12, lr, r7, r2 \n\t"
-        /* Single-pass bit-255 reduction: fold lo[7] + 38*hi[7] first so acc[7] <= 2^31-1,
-           multiply (2*c7 + bit31) by 19 (<= 1463), then sweep lo[0..6] + 38*hi[0..6]. */
-        "mov   r6, #38 \n\t"
-        "mov   r7, #0 \n\t"
-        "ldr   r5, [sp, #28] \n\t"
-        "umaal r5, r7, lr, r6 \n\t"
-        "adds  r5, r5, r5 \n\t"
-        "adc   r7, r7, r7 \n\t"
-        "lsr   lr, r5, #1 \n\t"
-        "mov   r5, #19 \n\t"
-        "mul   r7, r7, r5 \n\t"
-        "pop   {r0, r1, r2} \n\t"
-        "umaal r0, r7, r9, r6 \n\t"
-        "umaal r1, r7, r3, r6 \n\t"
-        "umaal r2, r7, r4, r6 \n\t"
-        "pop   {r3, r4, r5, r9} \n\t"
-        "umaal r3, r7, r8, r6 \n\t"
-        "umaal r4, r7, r10, r6 \n\t"
-        "umaal r5, r7, r11, r6 \n\t"
-        "umaal r9, r7, r12, r6 \n\t"
-        "add   r10, lr, r7 \n\t"
-        "pop   {r6, r7, r8, r11} \n\t"
-        "stm   r8, {r0, r1, r2, r3, r4, r5, r9, r10} \n\t"
-        uECC_X25519_ARM_POP_RET
-        RESUME_SYNTAX
-    );
-}
-#endif /* uECC_ARM_M4_NEXTGEN */
 #define asm_fe25519_mul 1
 
 #if uECC_SQUARE_FUNC
@@ -751,7 +602,7 @@ static void fe25519_sq(uint32_t *r uECC_MAYBE_UNUSED, const uint32_t *a uECC_MAY
         RESUME_SYNTAX
     );
 }
-#if uECC_ARM_M4_NEXTGEN && (!uECC_X25519_USE_SAFEGCD || uECC_SUPPORTS_ed25519)
+#if uECC_ARM_USE_UMAAL && (uECC_OPTIMIZATION_LEVEL >= 2) && (!uECC_X25519_USE_SAFEGCD || uECC_SUPPORTS_ed25519)
 /* Dedicated looped UMAAL fe25519_sq_n(out, in, count): eliminates (count-1) call/push/pop frames. */
 __attribute__((naked, noinline))
 static void fe25519_sq_n(uint32_t *out uECC_MAYBE_UNUSED, const uint32_t *in uECC_MAYBE_UNUSED, unsigned count uECC_MAYBE_UNUSED) {
@@ -869,7 +720,7 @@ static void fe25519_sq_n(uint32_t *out uECC_MAYBE_UNUSED, const uint32_t *in uEC
     );
 }
 #define asm_fe25519_sq_n 1
-#endif /* uECC_ARM_M4_NEXTGEN && (!uECC_X25519_USE_SAFEGCD || uECC_SUPPORTS_ed25519) */
+#endif /* uECC_ARM_USE_UMAAL && (uECC_OPTIMIZATION_LEVEL >= 2) && (!uECC_X25519_USE_SAFEGCD || uECC_SUPPORTS_ed25519) */
 #define asm_fe25519_sq 1
 #endif /* uECC_SQUARE_FUNC */
 
@@ -1183,18 +1034,13 @@ static void fe25519_sq(uint32_t *r uECC_MAYBE_UNUSED, const uint32_t *a uECC_MAY
 /* ---- Constant-time Niels comb table selection (mul/mla on ARM32/Thumb-2) ---- */
 #if uECC_X25519_COMB && uECC_X25519_ASM_HELPERS && !uECC_USE_ARM_NEON
 
-#if uECC_USE_X25519_COMB_AFFINE2
-#define uECC_X25519_SC_STRIDE "#64"
-#else
 #define uECC_X25519_SC_STRIDE "#96"
-#endif
 
 #define uECC_X25519_SC_LD(off) \
     "ldr   %[mk], [%[ms], #" #off "] \n\t" \
     "ldm   %[p], {r4, r5, r6, r8} \n\t" \
     "add   %[p], %[p], " uECC_X25519_SC_STRIDE " \n\t"
 
-#if uECC_ARM_SELC_MLA
 #define uECC_X25519_SC_FIRST \
     uECC_X25519_SC_LD(0) \
     "mul   %[a0], r4, %[mk] \n\t" \
@@ -1207,24 +1053,6 @@ static void fe25519_sq(uint32_t *r uECC_MAYBE_UNUSED, const uint32_t *a uECC_MAY
     "mla   %[a1], r5, %[mk], %[a1] \n\t" \
     "mla   %[a2], r6, %[mk], %[a2] \n\t" \
     "mla   %[a3], r8, %[mk], %[a3] \n\t"
-#else
-#define uECC_X25519_SC_FIRST \
-    uECC_X25519_SC_LD(0) \
-    "and   %[a0], r4, %[mk] \n\t" \
-    "and   %[a1], r5, %[mk] \n\t" \
-    "and   %[a2], r6, %[mk] \n\t" \
-    "and   %[a3], r8, %[mk] \n\t"
-#define uECC_X25519_SC_NEXT(off) \
-    uECC_X25519_SC_LD(off) \
-    "and   r4, r4, %[mk] \n\t" \
-    "and   r5, r5, %[mk] \n\t" \
-    "and   r6, r6, %[mk] \n\t" \
-    "and   r8, r8, %[mk] \n\t" \
-    "orr   %[a0], %[a0], r4 \n\t" \
-    "orr   %[a1], %[a1], r5 \n\t" \
-    "orr   %[a2], %[a2], r6 \n\t" \
-    "orr   %[a3], %[a3], r8 \n\t"
-#endif
 
 #if (uECC_X25519_COMB_PTS == 16)
 #define uECC_X25519_SC_ALL \
@@ -1250,16 +1078,12 @@ uECC_NOINLINE static void fe25519_comb_select(uint32_t *niels_out,
 
     for (m = 0; m < (uint8_t)uECC_X25519_COMB_PTS; ++m) {
         uint32_t d = (uint32_t)(m ^ idx);
-#if uECC_ARM_SELC_MLA
         uint32_t mk = (uint32_t)(d - 1u) >> 31;
-#else
-        uint32_t mk = (uint32_t)0 - ((uint32_t)(d - 1u) >> 31);
-#endif
         uECC_BARRIER_G(mk);
         masks[m] = mk;
     }
 
-    for (j = 0; j < (unsigned)(8u * uECC_X25519_COMB_COORDS); j += 4u) {
+    for (j = 0; j < (unsigned)(8u * 3); j += 4u) {
         const uint32_t *p = tbl + j;
         uint32_t a0, a1, a2, a3, mk;
         __asm__ volatile (
@@ -1329,7 +1153,6 @@ uECC_NOINLINE static void fe25519_comb_select(uint32_t *niels_out,
             "eor   r10, r10, r11 \n\t"
             "stm   r0, {r3-r6} \n\t"
             "stm   r1!, {r7-r10} \n\t"
-#if !uECC_USE_X25519_COMB_AFFINE2
             /* Negate d2xy[0..7] mod (2^256 - 38) when r2 == -1 (table entries < p < 2^256 - 38). */
             "ldm   r1, {r3-r6} \n\t"
             "mvn   r11, #37 \n\t"
@@ -1369,7 +1192,6 @@ uECC_NOINLINE static void fe25519_comb_select(uint32_t *niels_out,
             "and   r10, r10, r2 \n\t"
             "eor   r6, r6, r10 \n\t"
             "stm   r1, {r3-r6} \n\t"
-#endif
             RESUME_SYNTAX
             : "+r" (r0), "+r" (r1), "+r" (r2)
             :
@@ -1791,13 +1613,8 @@ uECC_NOINLINE static void fe25519_comb_select(uint32_t *niels_out,
                                               uint8_t idx,
                                               uint8_t neg) {
     uint32_t masks[uECC_X25519_COMB_PTS];
-#if !uECC_USE_X25519_COMB_AFFINE2
     uint32_t nmask = (uint32_t)0 - (uint32_t)neg;
     uint32_t st = 88u; /* 96 - 8 */
-#else
-    uint32_t st = 56u; /* 64 - 8 */
-    (void)tmp;
-#endif
     unsigned j;
     uint8_t m;
 
@@ -1808,7 +1625,7 @@ uECC_NOINLINE static void fe25519_comb_select(uint32_t *niels_out,
         masks[m] = mk;
     }
 
-    for (j = 0; j < (unsigned)(8u * uECC_X25519_COMB_COORDS); j += 2u) {
+    for (j = 0; j < (unsigned)(8u * 3); j += 2u) {
         const uint32_t *p = tbl + j;
         uint32_t a0 = 0, a1 = 0, mk;
         __asm__ volatile (
@@ -1824,7 +1641,6 @@ uECC_NOINLINE static void fe25519_comb_select(uint32_t *niels_out,
     }
 
     fe25519_cswap(niels_out, niels_out + 8, (uint32_t)neg);
-#if !uECC_USE_X25519_COMB_AFFINE2
     uECC_vli_clear(tmp, 8);
     fe25519_sub(tmp, tmp, niels_out + 16);
     uECC_BARRIER_G(nmask);
@@ -1832,7 +1648,6 @@ uECC_NOINLINE static void fe25519_comb_select(uint32_t *niels_out,
         uint32_t *d = niels_out + 16u + j;
         *d ^= (*d ^ tmp[j]) & nmask;
     }
-#endif
 }
 #define asm_fe25519_comb_select 1
 #undef uECC_T1_X25519_SC_ENT

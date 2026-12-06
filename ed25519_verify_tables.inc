@@ -549,7 +549,7 @@ static const uECC_word_t ed25519_L_c[uECC_X25519_WORDS / 2] uECC_COMB_PROGMEM = 
 
 #if uECC_ED25519_NEED_B_ODD
 /* Odd multiples {1, 3, ..., 2^(wB-1)-1} * B in affine Niels form (y+x, y-x, 2*d*x*y). */
-#if (uECC_ED25519_VERIFY_WB >= 7)
+#if (uECC_ED25519_VERIFY_WB == 8)
 /* Provided by x64_desktop_tables.inc */
 #elif (uECC_ED25519_VERIFY_WB == 6)
 static const uECC_word_t ed25519_B_odd[16 * 3 * uECC_X25519_WORDS] uECC_COMB_PROGMEM = {

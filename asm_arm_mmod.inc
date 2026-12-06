@@ -2766,7 +2766,6 @@ static void vli_mmod_fast_secp256r1(uint32_t *result uECC_MAYBE_UNUSED, uint32_t
         "adcs  r5, r5, #0 \n\t" \
         "adcs  r6, r6, r8, lsr #31 \n\t" \
         "adc   r7, r7, r8 \n\t"
-#if uECC_ARM_M4_NEXTGEN
 /* Next-gen 4+4 UMAAL P256_MUL_8_SP: 2x ldm4 of left in Pass 1, strd pairs for lo[0..3],
    keeps lo[4..7] & hi[0..2] across Pass 1 -> Pass 2, 4x strd for hi[0..7]. */
 #define P256_MUL_8_SP \
@@ -2876,121 +2875,6 @@ static void vli_mmod_fast_secp256r1(uint32_t *result uECC_MAYBE_UNUSED, uint32_t
         "strd  r0, r2, [sp, #40] \n\t" \
         "strd  r9, r10, [sp, #48] \n\t" \
         "strd  r11, r1, [sp, #56] \n\t"
-#else
-#define P256_MUL_8_SP \
-        "ldmia r2!, {r3-r7} \n\t" \
-        "str   r2, [sp, #64] \n\t" \
-        "ldmia r1!, {r0, r2} \n\t" \
-        "umull r8, r9, r3, r0 \n\t" \
-        "str   r8, [sp, #0] \n\t" \
-        "mov   r10, #0 \n\t" \
-        "umaal r9, r10, r4, r0 \n\t" \
-        "mov   r11, #0 \n\t" \
-        "umaal r10, r11, r5, r0 \n\t" \
-        "mov   r12, #0 \n\t" \
-        "umaal r11, r12, r6, r0 \n\t" \
-        "mov   lr, #0 \n\t" \
-        "umaal r12, lr, r7, r0 \n\t" \
-        "mov   r8, #0 \n\t" \
-        "umaal r8, r9, r3, r2 \n\t" \
-        "str   r8, [sp, #4] \n\t" \
-        "umaal r9, r10, r4, r2 \n\t" \
-        "umaal r10, r11, r5, r2 \n\t" \
-        "umaal r11, r12, r6, r2 \n\t" \
-        "umaal r12, lr, r7, r2 \n\t" \
-        "ldmia r1!, {r0, r2} \n\t" \
-        "mov   r8, #0 \n\t" \
-        "umaal r8, r9, r3, r0 \n\t" \
-        "str   r8, [sp, #8] \n\t" \
-        "umaal r9, r10, r4, r0 \n\t" \
-        "umaal r10, r11, r5, r0 \n\t" \
-        "umaal r11, r12, r6, r0 \n\t" \
-        "umaal r12, lr, r7, r0 \n\t" \
-        "mov   r8, #0 \n\t" \
-        "umaal r8, r9, r3, r2 \n\t" \
-        "str   r8, [sp, #12] \n\t" \
-        "umaal r9, r10, r4, r2 \n\t" \
-        "umaal r10, r11, r5, r2 \n\t" \
-        "umaal r11, r12, r6, r2 \n\t" \
-        "umaal r12, lr, r7, r2 \n\t" \
-        "ldmia r1!, {r0, r2} \n\t" \
-        "mov   r8, #0 \n\t" \
-        "umaal r8, r9, r3, r0 \n\t" \
-        "str   r8, [sp, #16] \n\t" \
-        "umaal r9, r10, r4, r0 \n\t" \
-        "umaal r10, r11, r5, r0 \n\t" \
-        "umaal r11, r12, r6, r0 \n\t" \
-        "umaal r12, lr, r7, r0 \n\t" \
-        "mov   r8, #0 \n\t" \
-        "umaal r8, r9, r3, r2 \n\t" \
-        "str   r8, [sp, #20] \n\t" \
-        "umaal r9, r10, r4, r2 \n\t" \
-        "umaal r10, r11, r5, r2 \n\t" \
-        "umaal r11, r12, r6, r2 \n\t" \
-        "umaal r12, lr, r7, r2 \n\t" \
-        "ldmia r1!, {r0, r2} \n\t" \
-        "mov   r8, #0 \n\t" \
-        "umaal r8, r9, r3, r0 \n\t" \
-        "str   r8, [sp, #24] \n\t" \
-        "umaal r9, r10, r4, r0 \n\t" \
-        "umaal r10, r11, r5, r0 \n\t" \
-        "umaal r11, r12, r6, r0 \n\t" \
-        "umaal r12, lr, r7, r0 \n\t" \
-        "mov   r8, #0 \n\t" \
-        "umaal r8, r9, r3, r2 \n\t" \
-        "str   r8, [sp, #28] \n\t" \
-        "umaal r9, r10, r4, r2 \n\t" \
-        "str   r9, [sp, #32] \n\t" \
-        "umaal r10, r11, r5, r2 \n\t" \
-        "umaal r11, r12, r6, r2 \n\t" \
-        "umaal r12, lr, r7, r2 \n\t" \
-        "ldr   r2, [sp, #64] \n\t" \
-        "ldmia r2, {r5, r6, r7} \n\t" \
-        "sub   r1, r1, #32 \n\t" \
-        "ldrd  r3, r4, [sp, #20] \n\t" \
-        "ldr   r8, [sp, #28] \n\t" \
-        "ldmia r1!, {r0, r2} \n\t" \
-        "mov   r9, #0 \n\t" \
-        "umaal r3, r9, r5, r0 \n\t" \
-        "str   r3, [sp, #20] \n\t" \
-        "umaal r4, r9, r6, r0 \n\t" \
-        "umaal r8, r9, r7, r0 \n\t" \
-        "mov   r3, #0 \n\t" \
-        "umaal r4, r3, r5, r2 \n\t" \
-        "str   r4, [sp, #24] \n\t" \
-        "umaal r8, r3, r6, r2 \n\t" \
-        "umaal r9, r3, r7, r2 \n\t" \
-        "ldmia r1!, {r0, r2} \n\t" \
-        "mov   r4, #0 \n\t" \
-        "umaal r8, r4, r5, r0 \n\t" \
-        "str   r8, [sp, #28] \n\t" \
-        "umaal r9, r4, r6, r0 \n\t" \
-        "umaal r3, r4, r7, r0 \n\t" \
-        "ldr   r8, [sp, #32] \n\t" \
-        "umaal r9, r8, r5, r2 \n\t" \
-        "str   r9, [sp, #32] \n\t" \
-        "umaal r3, r8, r6, r2 \n\t" \
-        "umaal r4, r8, r7, r2 \n\t" \
-        "ldmia r1!, {r0, r2} \n\t" \
-        "umaal r3, r10, r5, r0 \n\t" \
-        "str   r3, [sp, #36] \n\t" \
-        "umaal r4, r10, r6, r0 \n\t" \
-        "umaal r8, r10, r7, r0 \n\t" \
-        "umaal r4, r11, r5, r2 \n\t" \
-        "str   r4, [sp, #40] \n\t" \
-        "umaal r8, r11, r6, r2 \n\t" \
-        "umaal r10, r11, r7, r2 \n\t" \
-        "ldmia r1!, {r0, r2} \n\t" \
-        "umaal r8, r12, r5, r0 \n\t" \
-        "str   r8, [sp, #44] \n\t" \
-        "umaal r10, r12, r6, r0 \n\t" \
-        "umaal r11, r12, r7, r0 \n\t" \
-        "umaal r10, lr, r5, r2 \n\t" \
-        "umaal r11, lr, r6, r2 \n\t" \
-        "umaal r12, lr, r7, r2 \n\t" \
-        "strd  r10, r11, [sp, #48] \n\t" \
-        "strd  r12, lr, [sp, #56] \n\t"
-#endif /* uECC_ARM_M4_NEXTGEN */
 
 __attribute__((naked, noinline, used, visibility("hidden")))
 void uECC_mmod_p256_mont_tail(void) __asm__("uECC_mmod_p256_mont_tail");

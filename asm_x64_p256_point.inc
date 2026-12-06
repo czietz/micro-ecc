@@ -29,12 +29,6 @@
 #define X64_P256_OP_APPLY_ZMUL  2ull /* X *= Z^2, Y *= Z^3; if (n_dbl) Z *= Qx */
 #define X64_P256_OP_COZ_STEP    3ull /* T0 = Qx - X; Z *= T0; XYcZ_add((X,Y),(Qx,Qy)) */
 #define X64_P256_OP_FROM_MONT   4ull /* X = mont_red(X), Y = mont_red(Y) */
-#define uECC_X64_P256_USE_DBLU \
-    (uECC_USE_COZ_DBLU && (uECC_MULT_WINDOW || (uECC_HAS_ECDSA && (uECC_VERIFY_METHOD == 3)) || \
-     uECC_USE_VERIFY_RECOVERABLE_HALFSIZE))
-#if uECC_X64_P256_USE_DBLU
-#define X64_P256_OP_DBLU        5ull /* DBLU (2M+4S, Z'=y): (X,Y)=2P, (Qx,Qy)=P', Z=y */
-#endif
 
 /* Fixed-offset workspace passed via rdi. Qx/Qy sit at offset 256 (64-byte aligned
    when ws is 64-byte aligned) and X/Y sit contiguously at offset 0 for direct
@@ -414,24 +408,6 @@ uECC_INLINE uECC_MAYBE_UNUSED x64_p256_sel_fn_t x64_p256_get_sel_64b_large(void)
     "cmovncq %%r14, %%r10\n\t" \
     "cmovncq %%rax, %%r11\n\t"
 
-#if uECC_X64_P256_USE_DBLU
-#define X64_P256_DBLU_DISPATCH \
-    "cmpq    $4, %%rax\n\t" \
-    "ja      .Ldblu_%=\n\t"
-/* op 5: DBLU (2M+4S, Z'=y, a=-3): in X=x, Y=y, Z=y, T0=R; out (X,Y)=2P, (Qx,Qy)=P', Z=y. */
-#define X64_P256_DBLU_BLOCK \
-    ".Ldblu_%=:\n\t" \
-    "movq    %%rdi, %%rsi\n\t"      "call .Lsqr_%=\n\t" X64_P256_SUB_M(96) X64_P256_TRI_HALF_A X64_P256_ST_A(96) \
-    "leaq    32(%%rdi), %%rsi\n\t"  "call .Lsqr_%=\n\t" X64_P256_ST_A(128) \
-    "leaq    128(%%rdi), %%rsi\n\t" "call .Lsqr_%=\n\t" X64_P256_ST_A(288) \
-    X64_P256_LD_A(128) "movq %%rdi, %%rsi\n\t" "call .Lmul_%=\n\t" X64_P256_ST_A(256) \
-    "leaq    96(%%rdi), %%rsi\n\t"  "call .Lsqr_%=\n\t" X64_P256_SUB_M(256) X64_P256_SUB_M(256) X64_P256_ST_A(0) \
-    X64_P256_RSUB_M(256) "leaq 96(%%rdi), %%rsi\n\t" "call .Lmul_%=\n\t" X64_P256_SUB_M(288) X64_P256_ST_A(32) \
-    "jmp     .Ldone_%=\n\t"
-#else
-#define X64_P256_DBLU_DISPATCH ""
-#define X64_P256_DBLU_BLOCK    ""
-#endif
 
 /* Shared point-operation engine body (identical for ADX and baseline ISAs). */
 #define X64_P256_ENGINE_BODY \
@@ -512,7 +488,6 @@ uECC_INLINE uECC_MAYBE_UNUSED x64_p256_sel_fn_t x64_p256_get_sel_64b_large(void)
     "jmp     .Ldone_%=\n\t" \
     /* op 4: FROM_MONT (X = mont_red(X, 0), Y = mont_red(Y, 0)) */ \
     ".Lfmont_%=:\n\t" \
-    X64_P256_DBLU_DISPATCH \
     "movq    0(%%rdi), %%r12\n\t" \
     "movq    8(%%rdi), %%r13\n\t" \
     "movq    16(%%rdi), %%r14\n\t" \
@@ -533,8 +508,7 @@ uECC_INLINE uECC_MAYBE_UNUSED x64_p256_sel_fn_t x64_p256_get_sel_64b_large(void)
     "xorl    %%r11d, %%r11d\n\t" \
     "call    .Lred_%=\n\t" \
     X64_P256_ST_A(32) \
-    "jmp     .Ldone_%=\n\t" \
-    X64_P256_DBLU_BLOCK
+    "jmp     .Ldone_%=\n\t"
 
 /* ---- BMI2 + ADX field kernel subroutines ---- */
 #if uECC_X64_CAN_ADX
@@ -973,44 +947,6 @@ static void x64_p256_precomp_coz(uint64_t *out_pts,
     uint64_t x2[4], y2[4];
     unsigned i, k;
 
-#if uECC_X64_P256_USE_DBLU
-    for (k = 0; k < 4; ++k) {
-        ws.X[k] = base_pt[k];
-        ws.Y[k] = base_pt[4 + k];
-        ws.Z[k] = base_pt[4 + k];
-        ws.T0[k] = x64_p256_mont_one[k];
-    }
-    ws.op = X64_P256_OP_DBLU;
-    engine(&ws); /* (ws.X, ws.Y)=2*P, (ws.Qx, ws.Qy)=1*P, ws.Z=y */
-    if (initial_Z) {
-        /* Apply random projective Z blinding via existing APPLY_ZMUL (saves ASM size):
-           (2P, P', Z) -> (2P*z^2/z^3, P'*z^2/z^3, y*z). */
-        uint64_t z0[4];
-        for (k = 0; k < 4; ++k) {
-            z0[k] = ws.Z[k];
-            ws.Z[k] = initial_Z[k];
-        }
-        ws.n_dbl = 0ull;
-        ws.op = X64_P256_OP_APPLY_ZMUL;
-        engine(&ws); /* (ws.X, ws.Y) = 2*P blinded by initial_Z */
-        for (k = 0; k < 4; ++k) {
-            x2[k] = ws.X[k];
-            y2[k] = ws.Y[k];
-            ws.X[k] = ws.Qx[k];
-            ws.Y[k] = ws.Qy[k];
-            ws.Qx[k] = z0[k];
-        }
-        ws.n_dbl = 1ull;
-        ws.op = X64_P256_OP_APPLY_ZMUL;
-        engine(&ws); /* (ws.X, ws.Y) = 1*P blinded; ws.Z = initial_Z * y */
-        for (k = 0; k < 4; ++k) {
-            ws.Qx[k] = ws.X[k];
-            ws.Qy[k] = ws.Y[k];
-            ws.X[k] = x2[k];
-            ws.Y[k] = y2[k];
-        }
-    }
-#else
     for (k = 0; k < 4; ++k) {
         ws.X[k] = base_pt[k];
         ws.Y[k] = base_pt[4 + k];
@@ -1047,7 +983,6 @@ static void x64_p256_precomp_coz(uint64_t *out_pts,
         ws.X[k] = x2[k];
         ws.Y[k] = y2[k];
     }
-#endif
 
     for (i = 0; i < num_pts; ++i) {
         uint64_t *dst = out_pts + (size_t)i * 8u;

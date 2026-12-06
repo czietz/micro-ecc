@@ -112,7 +112,7 @@ static const sha512_cell_t sha512_IV[8u * SHA512_CELLS] uECC_COMB_PROGMEM = {
 };
 #undef SHA512_K64
 
-#if uECC_SIZE_CLEANUPS && uECC_SUPPORTS_SHA256
+#if uECC_SUPPORTS_SHA256
 /* Read the upper 32 bits of sha512_K[idx] or sha512_IV[idx] for FIPS 180-4 SHA-256 table sharing
    (sha256_K[0..63] == upper 32 bits of sha512_K[0..63]; sha256_IV[0..7] == upper 32 bits of sha512_IV[0..7]). */
 uECC_NOINLINE uECC_MAYBE_UNUSED static uint32_t sha512_read_hi32_rom(const sha512_cell_t *tbl, unsigned idx) {
@@ -515,7 +515,7 @@ static uint64_t sha512_read_u64_rom(const uint64_t *p) {
 #endif
 }
 
-#if uECC_SIZE_CLEANUPS && uECC_SUPPORTS_SHA256
+#if uECC_SUPPORTS_SHA256
 uECC_MAYBE_UNUSED static uint32_t sha512_read_hi32_rom(const uint64_t *tbl, unsigned idx) {
 #if (uECC_PLATFORM == uECC_avr)
     return pgm_read_dword((const uint8_t *)&tbl[idx] + 4);
@@ -812,7 +812,7 @@ uECC_NOINLINE static void uECC_sha512_builtin_update(uECC_sha512_builtin_ctx *ct
                     ctx->buf[b++] = *data++;
                     --len;
                 }
-                ctx->buflen = b;
+                ctx->buflen = (uint8_t)b;
                 return;
             }
             while (b < 128u) {
@@ -831,7 +831,7 @@ uECC_NOINLINE static void uECC_sha512_builtin_update(uECC_sha512_builtin_ctx *ct
             ctx->buf[b++] = *data++;
             --len;
         }
-        ctx->buflen = b;
+        ctx->buflen = (uint8_t)b;
     }
 #else
     while (len > 0) {

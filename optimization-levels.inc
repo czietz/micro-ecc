@@ -40,21 +40,11 @@
     #error "uECC_SUPPORT_NORMALIZE_SIGNATURE=1 requires uECC_SUPPORTS_ECDSA=1"
 #endif
 
-/* uECC_BRAINPOOL_TWIST - If nonzero (and Brainpool curves run in Montgomery domain at L >= 1),
-   maps Brainpool curves onto their isomorphic RFC 5639 a = -3 twisted curves (x' = x*Z^2,
-   y' = y*Z^3) fused directly into Montgomery domain entry/exit (0 extra multiplications).
-   Eliminates generic-a Jacobian doubling so Brainpool uses the faster, smaller a = -3 paths.
-   Default: 1 at L >= 1 on all targets. */
-#ifndef uECC_BRAINPOOL_TWIST
-    #define uECC_BRAINPOOL_TWIST (uECC_OPTIMIZATION_LEVEL >= 1)
-#endif
-#if (uECC_BRAINPOOL_TWIST < 0) || (uECC_BRAINPOOL_TWIST > 1)
-    #error "uECC_BRAINPOOL_TWIST must be 0 or 1"
-#endif
+/* Brainpool curves always use Montgomery domain + isomorphic RFC 5639 a = -3 twist at L >= 1
+   (fused into Montgomery entry/exit with zero extra multiplications). L0 remains untwisted C. */
 #define uECC_USE_BRAINPOOL_MONT \
     (uECC_SUPPORTS_BRAINPOOL && (uECC_OPTIMIZATION_LEVEL > 0))
-#define uECC_USE_BRAINPOOL_TWIST \
-    (uECC_BRAINPOOL_TWIST && uECC_USE_BRAINPOOL_MONT)
+#define uECC_USE_BRAINPOOL_TWIST uECC_USE_BRAINPOOL_MONT
 #define uECC_SUPPORTS_GENERIC_A \
     (uECC_SUPPORTS_BRAINPOOL && !uECC_USE_BRAINPOOL_TWIST)
 #define uECC_SUPPORTS_A_MINUS_3 \
@@ -236,34 +226,6 @@
     #else
         #define uECC_MCU_X25519_COMB_ASM 0
     #endif
-#endif
-
-/* uECC_MCU_KARATSUBA_PACK - Enables embedded Karatsuba and streaming optimizations at
-   optimization level >= 1 across four MCUs (strictly integer ALU/multiply: zero DSP
-   instructions and zero PIC24 DO instructions):
-   - PIC24: 1-level Karatsuba vli_mult_16 (3x 128x128) and 2-half register-resident
-     P-256 Montgomery reduction (vli_mmod_fast_secp256r1).
-   - MSP430 MPY32 (small & -mlarge): @rX+ auto-increment streaming in MPY32 mult/square
-     kernels and 1-level Karatsuba 256x256.
-   - dsPIC33A: 3x 4x4 1-level Karatsuba vli_mult_8 (48 MULUU.d instead of 64).
-   - PIC18: 3-level Karatsuba 256x256 (32->16->8->4 bytes) within the 256-byte
-     uECC_pic18_k RAM bank.
-   Clean no-op at L0 or on other targets.
-   Default: 0 (opt-in via -DuECC_MCU_KARATSUBA_PACK=1 until Pareto sweep). */
-#ifndef uECC_MCU_KARATSUBA_PACK
-    #if (uECC_OPTIMIZATION_LEVEL == 0)
-        #define uECC_MCU_KARATSUBA_PACK 0
-    #elif (uECC_PLATFORM == uECC_pic18) || (uECC_PLATFORM == uECC_pic24) || \
-          (uECC_PLATFORM == uECC_dspic33a)
-        #define uECC_MCU_KARATSUBA_PACK 1
-    #elif (uECC_PLATFORM == uECC_msp430)
-        #define uECC_MCU_KARATSUBA_PACK (uECC_MSP430_HWMULT == 32)
-    #else
-        #define uECC_MCU_KARATSUBA_PACK 0
-    #endif
-#endif
-#if (uECC_MCU_KARATSUBA_PACK < 0) || (uECC_MCU_KARATSUBA_PACK > 1)
-    #error "uECC_MCU_KARATSUBA_PACK must be 0 or 1"
 #endif
 
 /* uECC_MCU_WEIER_FUSED - Enables zero-stack fused 8x32-bit secp256r1 CIOS/FIPS Montgomery
@@ -529,33 +491,6 @@
     #error "uECC_COMPACT_TABLES must be 0 or 1"
 #endif
 
-/* uECC_SIZE_CLEANUPS - Enables zero-risk ROM/code-size and verify cleanups:
-   - Shares SHA-256 K[0..63] and IV[0..7] from the upper 32 bits of SHA-512 K/IV when
-     both built-in SHA-256 and SHA-512 are compiled in.
-   - Deduplicates verify_add_affine_ram -> jacobian_madd(_fast), wMOF next-digit
-     scanning (strict-aliasing-safe little-endian), GLV split core, bits2int, and cswap;
-     outlines mod_sqrt_secp224r1_cmul; and avoids over-inlining s14_update_de/fg.
-   - Enables hardware CLZ in public wMOF verification across AArch64, ARM/Thumb-2,
-     MIPS32, PIC24 (ff1l), dsPIC33A, and RISC-V Zbb.
-   Default: 0 (opt-in via -DuECC_SIZE_CLEANUPS=1 until Pareto sweep). */
-#ifndef uECC_SIZE_CLEANUPS
-    #if (uECC_OPTIMIZATION_LEVEL == 0)
-        #define uECC_SIZE_CLEANUPS 0
-    #elif (uECC_PLATFORM == uECC_x86_64)
-        #define uECC_SIZE_CLEANUPS (uECC_OPTIMIZATION_LEVEL <= 5)
-    #elif (uECC_PLATFORM == uECC_pic18)
-        #define uECC_SIZE_CLEANUPS (uECC_OPTIMIZATION_LEVEL >= 4)
-    #elif (uECC_PLATFORM == uECC_pic24)
-        #define uECC_SIZE_CLEANUPS \
-            (uECC_MULTI_CURVE || uECC_SUPPORTS_CURVE25519 || (uECC_OPTIMIZATION_LEVEL >= 4))
-    #else
-        #define uECC_SIZE_CLEANUPS 1
-    #endif
-#endif
-#if (uECC_SIZE_CLEANUPS < 0) || (uECC_SIZE_CLEANUPS > 1)
-    #error "uECC_SIZE_CLEANUPS must be 0 or 1"
-#endif
-
 /* uECC_ASM_384_OPT - Enables 384-bit and fused assembly kernel closure across ARM32/Thumb-2
    (secp384r1 Solinas reduction, nw=12 CT modAdd/modSub, out-of-line UMAAL 12-word mult/square,
    fused 12-word CIOS Montgomery mult), RISC-V RV64/RV32 (native secp384r1 Solinas reduction,
@@ -583,24 +518,6 @@
 #endif
 #if (uECC_ASM_384_OPT < 0) || (uECC_ASM_384_OPT > 1)
     #error "uECC_ASM_384_OPT must be 0 or 1"
-#endif
-
-/* uECC_ARM_M4_NEXTGEN - Enables next-generation ARM32/Thumb-2 UMAAL kernels for
-   Cortex-M4/M33/A7: 4+4 register-resident fe25519_mul, optimized fe25519_sq /
-   fe25519_add / fe25519_sub / fe25519_addsub / fused X25519 ladder step
-   (fe25519_sub_mul121665_add), 2-block 4-word-batched UMAAL CIOS arm_mont_mult_8 /
-   arm_mont_redc_8 and dedicated fused arm_mont_square_8, plus 4+4 P256_MUL_8_SP.
-   Requires ARM32/Thumb-2 with UMAAL and uECC_OPTIMIZATION_LEVEL >= 1.
-   Default: 0 (opt-in via -DuECC_ARM_M4_NEXTGEN=1 until Pareto sweep). */
-#ifndef uECC_ARM_M4_NEXTGEN
-    #define uECC_ARM_M4_NEXTGEN \
-        (uECC_IS_ARM32_OR_THUMB2 && uECC_ARM_USE_UMAAL && (uECC_OPTIMIZATION_LEVEL >= 2))
-#endif
-#if (uECC_ARM_M4_NEXTGEN < 0) || (uECC_ARM_M4_NEXTGEN > 1)
-    #error "uECC_ARM_M4_NEXTGEN must be 0 or 1"
-#endif
-#if uECC_ARM_M4_NEXTGEN && (!uECC_IS_ARM32_OR_THUMB2 || !uECC_ARM_USE_UMAAL || (uECC_OPTIMIZATION_LEVEL == 0))
-    #error "uECC_ARM_M4_NEXTGEN=1 requires ARM32/Thumb-2 with UMAAL and uECC_OPTIMIZATION_LEVEL >= 1"
 #endif
 
 /* uECC_RVV - OPT-IN (default 0): enables RISC-V Vector Extension (RVV 1.0) kernels
@@ -725,23 +642,6 @@
     #error "uECC_MMOD_COMPACT (variable-time reductions) cannot be used with uECC_CONSTANT_TIME"
 #endif
 
-/* uECC_MODN_GENERIC - If nonzero, the arithmetic mod n in uECC_sign() and uECC_verify() uses the
-   generic uECC_vli_modMult() (shift-and-subtract reduction) instead of Montgomery multiplication
-   (smaller on some targets, but slower). Always 1 at level 0. */
-#ifndef uECC_MODN_GENERIC
-    #define uECC_MODN_GENERIC \
-        ((uECC_OPTIMIZATION_LEVEL == 0) || \
-         ((uECC_ARM_COMPACT_L1 || \
-           (uECC_IS_ARM_THUMB && (uECC_OPTIMIZATION_LEVEL == 2) && !uECC_CONSTANT_TIME)) && \
-          !uECC_USE_UNIFIED_MONT))
-#endif
-#if (uECC_OPTIMIZATION_LEVEL == 0) && !uECC_MODN_GENERIC
-    #error "uECC_MODN_GENERIC=0 is not supported at optimization level 0"
-#endif
-#if uECC_MODN_GENERIC && uECC_CONSTANT_TIME && uECC_HAS_ECDSA
-    #error "uECC_MODN_GENERIC=1 (variable-time mod-n) cannot be used with uECC_CONSTANT_TIME"
-#endif
-
 /* uECC_ASM_MULT_UNROLL - If nonzero, multiplication and squaring use fully unrolled (or
    Karatsuba) assembly for each enabled curve size. Otherwise compact looped assembly is used
    (C on Cortex-M3/M4 and ARM). On 8/16-bit MSP430, PIC18, and PIC24, multi-curve builds defer
@@ -766,19 +666,15 @@
 #endif
 
 /* uECC_MCU_X25519_FUSED - Enables zero-stack fused fe25519_mul / fe25519_sq folding *38
-   inline on embedded MCUs (dsPIC33A, MIPS32/microMIPS, PIC24, MSP430 MPY16/MPY32, AVR)
-   at optimization level >= 1. Clean no-op at L0, on non-MCU targets, or when
-   !uECC_SUPPORTS_CURVE25519.
-   Default: !uECC_ASM_MULT_UNROLL on PIC24/dsPIC33A/AVR; L2-L3 on MIPS32; 0 on MSP430. */
+   inline on embedded MCUs (dsPIC33A, PIC24, AVR) at optimization level >= 1.
+   Clean no-op at L0, on non-target platforms, or when !uECC_SUPPORTS_CURVE25519.
+   Default: !uECC_ASM_MULT_UNROLL on PIC24/dsPIC33A/AVR; 0 elsewhere. */
 #ifndef uECC_MCU_X25519_FUSED
     #if (uECC_OPTIMIZATION_LEVEL == 0)
         #define uECC_MCU_X25519_FUSED 0
     #elif (uECC_PLATFORM == uECC_pic24) || (uECC_PLATFORM == uECC_dspic33a) || \
           (uECC_PLATFORM == uECC_avr)
         #define uECC_MCU_X25519_FUSED (!uECC_ASM_MULT_UNROLL)
-    #elif (uECC_PLATFORM == uECC_mips)
-        #define uECC_MCU_X25519_FUSED \
-            ((uECC_OPTIMIZATION_LEVEL >= 2) && (uECC_OPTIMIZATION_LEVEL <= 3))
     #else
         #define uECC_MCU_X25519_FUSED 0
     #endif
@@ -1045,9 +941,9 @@
    0 - disabled (uses general EccPoint_mult or EccPoint_mult_windowed, smallest code size).
    1 - 1 table (2^(uECC_COMB_TEETH - 1) points per curve; 8 points with 4 teeth).
    2 - 2 tables (16 points with 4 teeth, 32 points with 5 teeth).
-   3 - 4 tables (32 points with 4 teeth, 64 points with 5 teeth).
-   Multi-curve builds cap the default comb at 32 points (64-point t5T4 is single-curve L6 only;
-   opt-in for multi-curve builds via -DuECC_FIXED_BASE_COMB=3 -DuECC_COMB_TEETH=5). */
+   3 - 4 tables (64 points with 5 teeth; t4T4 was removed).
+   Multi-curve builds cap the default comb at 32 points (t5T2; 64-point t5T4 is single-curve L6
+   and desktop only, or opt-in for multi-curve builds via -DuECC_FIXED_BASE_COMB=3). */
 #ifndef uECC_FIXED_BASE_COMB
     #if !uECC_HAS_WEIERSTRASS || (uECC_OPTIMIZATION_LEVEL <= 2)
         #define uECC_FIXED_BASE_COMB 0
@@ -1065,15 +961,13 @@
             #define uECC_FIXED_BASE_COMB 2
         #endif
     #elif (uECC_OPTIMIZATION_LEVEL == 5)
-        #if (uECC_PLATFORM == uECC_x86_64) || (uECC_PLATFORM == uECC_arm64) || \
-            (uECC_IS_RISCV_ASM && uECC_MULTI_CURVE)
+        #if (uECC_PLATFORM == uECC_x86_64) || (uECC_PLATFORM == uECC_arm64)
             #define uECC_FIXED_BASE_COMB 3
         #else
             #define uECC_FIXED_BASE_COMB 2
         #endif
     #else /* uECC_OPTIMIZATION_LEVEL >= 6 */
-        #if !uECC_MULTI_CURVE || (uECC_PLATFORM == uECC_x86_64) || (uECC_PLATFORM == uECC_arm64) || \
-            (uECC_IS_ARM32_OR_THUMB2 && uECC_ARM_USE_UMAAL)
+        #if !uECC_MULTI_CURVE || (uECC_PLATFORM == uECC_x86_64) || (uECC_PLATFORM == uECC_arm64)
             #define uECC_FIXED_BASE_COMB 3
         #else
             #define uECC_FIXED_BASE_COMB 2
@@ -1085,18 +979,19 @@
    4 teeth = 8 points per table (512 B per 256-bit table); 5 teeth = 16 points per table
    (1024 B per 256-bit table). uECC_FIXED_BASE_COMB = c selects 2^(c-1) tables (1, 2, or 4). */
 #ifndef uECC_COMB_TEETH
-    #if (uECC_FIXED_BASE_COMB >= 2) && (uECC_OPTIMIZATION_LEVEL >= 6) && \
-        !((uECC_IS_ARM32_OR_THUMB2 && uECC_ARM_USE_UMAAL) && uECC_MULTI_CURVE)
+    #if (uECC_FIXED_BASE_COMB >= 3)
+        #define uECC_COMB_TEETH 5
+    #elif (uECC_FIXED_BASE_COMB >= 2) && (uECC_OPTIMIZATION_LEVEL >= 6)
         #define uECC_COMB_TEETH 5
     #elif (uECC_FIXED_BASE_COMB >= 2) && (uECC_OPTIMIZATION_LEVEL == 5)
         #if (uECC_PLATFORM == uECC_x86_64) || (uECC_PLATFORM == uECC_arm64) || \
-            uECC_IS_ARM_THUMB || (uECC_PLATFORM == uECC_mips) || \
+            uECC_IS_ARM_THUMB || (uECC_PLATFORM == uECC_mips) || uECC_IS_RISCV_ASM || \
             ((uECC_PLATFORM == uECC_msp430) && (uECC_MSP430_HWMULT == 32))
             #define uECC_COMB_TEETH 5
         #elif (uECC_PLATFORM == uECC_avr) && uECC_MULTI_CURVE
             #define uECC_COMB_TEETH 5
         #elif !uECC_MULTI_CURVE && \
-              (uECC_IS_ARM32_OR_THUMB2 || uECC_IS_RISCV_ASM || (uECC_PLATFORM == uECC_msp430))
+              (uECC_IS_ARM32_OR_THUMB2 || (uECC_PLATFORM == uECC_msp430))
             #define uECC_COMB_TEETH 5
         #else
             #define uECC_COMB_TEETH 4
@@ -1133,45 +1028,25 @@
 #endif
 
 /* uECC_COMB_SELECT_FAST - Selects the constant-time comb table selection implementation
-   (AVR with LPMX+MOVW and PIC18 always use their inline assembly scan for both 4 and 5 teeth):
+   (AVR with LPMX+MOVW, PIC18, and x86-64 SIMD always use their assembly scan):
    0 - portable C loop.
-   1 - portable unrolled register-accumulated C scan.
-   2 - platform-specific inline assembly scan (ARM32, Thumb-2, Thumb-1, MSP430, PIC24/dsPIC33A, MIPS, RISC-V),
-       falling back to 1 on other platforms. */
+   2 - platform-specific inline assembly scan (ARM32, Thumb-2, Thumb-1, MSP430, PIC24/dsPIC33A,
+       MIPS, RISC-V, ARM64), falling back to 0 on targets without an assembly scanner. */
 #ifndef uECC_COMB_SELECT_FAST
     #if (uECC_OPTIMIZATION_LEVEL <= 2)
         #define uECC_COMB_SELECT_FAST 0
-    #elif uECC_IS_ARM32_OR_THUMB2 || (uECC_PLATFORM == uECC_msp430) || \
-          (uECC_PLATFORM == uECC_dspic33a) || uECC_IS_RISCV_ASM || uECC_ARM64_ASM
+    #elif uECC_IS_ARM || (uECC_PLATFORM == uECC_msp430) || \
+          (uECC_PLATFORM == uECC_dspic33a) || (uECC_PLATFORM == uECC_mips) || \
+          uECC_IS_RISCV_ASM || uECC_ARM64_ASM || (uECC_PLATFORM == uECC_x86_64)
         #define uECC_COMB_SELECT_FAST 2
-    #elif uECC_IS_ARM_THUMB
-        #define uECC_COMB_SELECT_FAST ((uECC_OPTIMIZATION_LEVEL >= 5) ? 2 : 1)
-    #elif (uECC_PLATFORM == uECC_mips)
-        #define uECC_COMB_SELECT_FAST ((uECC_OPTIMIZATION_LEVEL >= 4) ? 2 : 1)
     #elif (uECC_PLATFORM == uECC_pic24)
-        #define uECC_COMB_SELECT_FAST ((uECC_OPTIMIZATION_LEVEL >= 6) ? 2 : 1)
-    #elif uECC_IS_GENERIC_C
-        #define uECC_COMB_SELECT_FAST 1
+        #define uECC_COMB_SELECT_FAST ((uECC_OPTIMIZATION_LEVEL >= 6) ? 2 : 0)
     #else
         #define uECC_COMB_SELECT_FAST 0
     #endif
 #endif
-#if (uECC_COMB_SELECT_FAST < 0) || (uECC_COMB_SELECT_FAST > 2)
-    #error "uECC_COMB_SELECT_FAST must be 0, 1, or 2"
-#endif
-
-/* uECC_ARM_SELC_MLA - If nonzero on ARM32 / Thumb-2, uses MUL/MLA instead of AND/ORR for
-   comb table selection (ARM32 / Thumb-2 Weierstrass comb when uECC_COMB_SELECT_FAST == 2,
-   and ARM32 / Thumb-2 Curve25519 comb when uECC_X25519_ASM_HELPERS == 1). Disabled by
-   default on pre-ARMv6 cores under uECC_CONSTANT_TIME=1 because legacy ARMv4T/ARMv5TE
-   multipliers can early-out on operand values. */
-#ifndef uECC_ARM_SELC_MLA
-    #if uECC_IS_ARM32_OR_THUMB2 && (uECC_OPTIMIZATION_LEVEL >= 3) && \
-        !(uECC_CONSTANT_TIME && defined(__ARM_ARCH) && (__ARM_ARCH < 6))
-        #define uECC_ARM_SELC_MLA 1
-    #else
-        #define uECC_ARM_SELC_MLA 0
-    #endif
+#if (uECC_COMB_SELECT_FAST != 0) && (uECC_COMB_SELECT_FAST != 2)
+    #error "uECC_COMB_SELECT_FAST must be 0 or 2 (mode 1 was removed)"
 #endif
 
 /* uECC_DBL_3M5S - Selects the a = -3 Jacobian doubling formula:
@@ -1190,16 +1065,6 @@
         #define uECC_DBL_3M5S 1
     #else
         #define uECC_DBL_3M5S 0
-    #endif
-#endif
-
-/* uECC_MODHALF_SINGLE_PASS - If 1, compute a / 2 mod p in a single double-word pass
-   (faster and smaller on MIPS and RISC-V). */
-#ifndef uECC_MODHALF_SINGLE_PASS
-    #if (uECC_PLATFORM == uECC_mips) || uECC_IS_RISCV_ASM
-        #define uECC_MODHALF_SINGLE_PASS 1
-    #else
-        #define uECC_MODHALF_SINGLE_PASS 0
     #endif
 #endif
 
@@ -1246,76 +1111,13 @@
     #elif uECC_IS_GENERIC_C && (uECC_OPTIMIZATION_LEVEL >= 6)
         #define uECC_MULT_WINDOW 4
     #else
-        /* uECC_HAMBURG_COZ=1 (MW=0) dominates MW=4 in code, RAM, and speed on 13 of 15 arches. */
+        /* Hamburg Co-Z ladder (MW=0) dominates MW=4 in code, RAM, and speed on 13 of 15 arches. */
         #define uECC_MULT_WINDOW 0
     #endif
 #endif
 
 #if uECC_MULT_WINDOW && (uECC_MULT_WINDOW != 4) && (uECC_MULT_WINDOW != 5)
     #error "uECC_MULT_WINDOW must be 0, 4, or 5"
-#endif
-
-/* uECC_MADD_HMV - Selects the affine-to-Jacobian mixed addition formula for window/comb loops:
-   0 - madd-2007-bl (7M + 4S, 5 modAdd + 9 modSub, 5 temporaries; best when S << M).
-   1 - madd-2004-hmv (8M + 3S, 1 modAdd + 6 modSub, 4 temporaries). */
-#ifndef uECC_MADD_HMV
-    #if (uECC_IS_ARM_THUMB && !uECC_CONSTANT_TIME && uECC_MULT_WINDOW) || \
-        ((uECC_PLATFORM == uECC_pic18) && (!uECC_ASM_MULT_UNROLL || (uECC_SUPPORTS_384 && !uECC_MULTI_CURVE))) || \
-        ((uECC_PLATFORM == uECC_msp430) && (uECC_MSP430_HWMULT == 0))
-        #define uECC_MADD_HMV 0
-    #else
-        #define uECC_MADD_HMV 1
-    #endif
-#endif
-
-/* uECC_HAMBURG_COZ - Selects Mike Hamburg's TCHES 2020 (ePrint 2020/437) complete Co-Z
-   Montgomery ladder (8M + 3S + 7A per bit, 6 field registers) when uECC_MULT_WINDOW == 0:
-   0 - Classic Meloni/Hutter-Joye XYcZ_add/XYcZ_addC Co-Z ladder (9M + 5S + 17A per bit).
-   1 - Hamburg complete Co-Z Montgomery ladder (8M + 3S + 7A per bit; handles all scalars
-       1..n-1 including edge cases 1, n-2, n-1, with lower peak stack RAM). */
-#ifndef uECC_HAMBURG_COZ
-    #if (uECC_OPTIMIZATION_LEVEL == 0) || uECC_MULT_WINDOW
-        #define uECC_HAMBURG_COZ 0
-    #elif (uECC_PLATFORM == uECC_x86_64)
-        #define uECC_HAMBURG_COZ ((uECC_OPTIMIZATION_LEVEL >= 2) && (uECC_OPTIMIZATION_LEVEL <= 3))
-    #elif (uECC_PLATFORM == uECC_arm64)
-        #define uECC_HAMBURG_COZ (uECC_OPTIMIZATION_LEVEL >= 2)
-    #elif (uECC_PLATFORM == uECC_msp430) || (uECC_PLATFORM == uECC_mips)
-        #define uECC_HAMBURG_COZ ((uECC_OPTIMIZATION_LEVEL >= 2) || uECC_MULTI_CURVE)
-    #else
-        #define uECC_HAMBURG_COZ 1
-    #endif
-#endif
-
-#if (uECC_HAMBURG_COZ < 0) || (uECC_HAMBURG_COZ > 1)
-    #error "uECC_HAMBURG_COZ must be 0 or 1"
-#endif
-
-/* uECC_COZ_DBLU - Enables Rivain ePrint 2011/338 Co-Z affine initial doubling (DBLU:
-   1M + 5S when uECC_SQUARE_FUNC == 1, 2M + 4S when uECC_SQUARE_FUNC == 0) with free P'
-   extraction across XYcZ_initial_double(), windowed ECDH table precomputation, wMOF
-   ECDSA Verify Q-table precomputation, and x86-64 P-256 ASM Co-Z precomputation.
-   Preserves full initial_Z projective randomization when RNG blinding is active.
-   Clean no-op when 0, at L0, or when !uECC_HAS_WEIERSTRASS.
-   Default: 0 (opt-in until Pareto sweep). */
-#ifndef uECC_COZ_DBLU
-    #if (uECC_OPTIMIZATION_LEVEL == 0)
-        #define uECC_COZ_DBLU 0
-    #elif (uECC_PLATFORM == uECC_arm64)
-        #define uECC_COZ_DBLU \
-            ((uECC_OPTIMIZATION_LEVEL >= 6) || \
-             ((uECC_OPTIMIZATION_LEVEL == 1) && uECC_USE_UNIFIED_MONT))
-    #elif (uECC_PLATFORM == uECC_dspic33a)
-        #define uECC_COZ_DBLU (!uECC_HAMBURG_COZ)
-    #elif (uECC_PLATFORM == uECC_pic18) || (uECC_PLATFORM == uECC_pic24) || \
-          (uECC_PLATFORM == uECC_avr)
-        #define uECC_COZ_DBLU 0
-    #else
-        #define uECC_COZ_DBLU (uECC_OPTIMIZATION_LEVEL >= 6)
-    #endif
-#endif
-#if (uECC_COZ_DBLU < 0) || (uECC_COZ_DBLU > 1)
-    #error "uECC_COZ_DBLU must be 0 or 1"
 #endif
 
 /* uECC_POINT_VM - Replaces straight-line C point-arithmetic formulas (Weierstrass Co-Z,
@@ -1525,7 +1327,11 @@
    separate verify_G / ed25519_B_odd ROM tables. Has no effect when no fixed-base table is
    enabled (e.g. L0-L2). Default: 0. */
 #ifndef uECC_VERIFY_COMB_REUSE
-    #if (uECC_OPTIMIZATION_LEVEL <= 2)
+    #if uECC_HAS_ECDSA && (uECC_VERIFY_METHOD == 3) && uECC_FIXED_BASE_COMB && \
+        uECC_SUPPORTS_secp256r1 && \
+        !((uECC_OPTIMIZATION_LEVEL > 0) && uECC_P256_MONTGOMERY && !uECC_USE_UNIFIED_MONT)
+        #define uECC_VERIFY_COMB_REUSE 1
+    #elif (uECC_OPTIMIZATION_LEVEL <= 2)
         #define uECC_VERIFY_COMB_REUSE 0
     #elif (uECC_PLATFORM == uECC_x86_64) || (uECC_PLATFORM == uECC_arm64)
         #define uECC_VERIFY_COMB_REUSE \
@@ -1718,7 +1524,7 @@
 #if (uECC_MODN_MULT != 0) && (uECC_MODN_MULT != 2)
     #error "uECC_MODN_MULT must be 0 or 2"
 #endif
-#define uECC_MODN_MULT_TABLE (uECC_HAS_ECDSA && (uECC_MODN_MULT == 2) && !uECC_MODN_GENERIC && !uECC_USE_UNIFIED_MONT)
+#define uECC_MODN_MULT_TABLE (uECC_HAS_ECDSA && (uECC_MODN_MULT == 2) && (uECC_OPTIMIZATION_LEVEL >= 1) && !uECC_USE_UNIFIED_MONT)
 
 #define uECC_USE_P256_MONT \
     (uECC_SUPPORTS_secp256r1 && (uECC_OPTIMIZATION_LEVEL > 0) && uECC_P256_MONTGOMERY && !uECC_USE_UNIFIED_MONT)
@@ -1784,60 +1590,10 @@
          (uECC_ONLY_SECP256R1 || uECC_RV64_P256_FUSED_MULTICURVE))
 #endif
 
-/* uECC_PIC18_HELPERS - Master override for the small PIC18 assembly helpers (vli_set,
-   vli_clear, vli_isZero, vli_cmp_unsafe). If defined, sets all four sub-toggles unless
-   overridden individually; otherwise each sub-toggle follows its per-level default. */
-#ifndef uECC_PIC18_ASM_CMP_UNSAFE
-    #ifdef uECC_PIC18_HELPERS
-        #define uECC_PIC18_ASM_CMP_UNSAFE uECC_PIC18_HELPERS
-    #else
-        #define uECC_PIC18_ASM_CMP_UNSAFE (uECC_OPTIMIZATION_LEVEL >= 1)
-    #endif
-#endif
-#ifndef uECC_PIC18_ASM_SET
-    #ifdef uECC_PIC18_HELPERS
-        #define uECC_PIC18_ASM_SET uECC_PIC18_HELPERS
-    #else
-        #define uECC_PIC18_ASM_SET (uECC_OPTIMIZATION_LEVEL >= 1)
-    #endif
-#endif
+/* uECC_PIC18_ASM_ISZERO - Enables PIC18 assembly vli_isZero (default: L2+; vli_set and
+   vli_cmp_unsafe assembly helpers are always active at L1+). */
 #ifndef uECC_PIC18_ASM_ISZERO
-    #ifdef uECC_PIC18_HELPERS
-        #define uECC_PIC18_ASM_ISZERO uECC_PIC18_HELPERS
-    #else
-        #define uECC_PIC18_ASM_ISZERO (uECC_OPTIMIZATION_LEVEL >= 2)
-    #endif
-#endif
-#ifndef uECC_PIC18_ASM_CLEAR
-    #ifdef uECC_PIC18_HELPERS
-        #define uECC_PIC18_ASM_CLEAR uECC_PIC18_HELPERS
-    #else
-        #define uECC_PIC18_ASM_CLEAR (uECC_OPTIMIZATION_LEVEL >= 6)
-    #endif
-#endif
-
-/* uECC_MSP430_HELPERS - Master override for the small MSP430 assembly helpers (vli_set,
-   vli_isZero). If defined, sets both sub-toggles unless overridden individually; otherwise each
-   sub-toggle follows its per-level default (isZero at L2 with HWMULT / L5 SW; set at L6 HWMULT). */
-#ifndef uECC_MSP430_ASM_ISZERO
-    #ifdef uECC_MSP430_HELPERS
-        #define uECC_MSP430_ASM_ISZERO uECC_MSP430_HELPERS
-    #elif (uECC_PLATFORM == uECC_msp430) && !(uECC_ONLY_CURVE25519 && !uECC_ENABLE_VLI_API)
-        #define uECC_MSP430_ASM_ISZERO \
-            ((uECC_MSP430_HWMULT != 0) ? (uECC_OPTIMIZATION_LEVEL >= 2) : \
-             (uECC_OPTIMIZATION_LEVEL >= (uECC_MULTI_CURVE ? 5 : 4)))
-    #else
-        #define uECC_MSP430_ASM_ISZERO 0
-    #endif
-#endif
-#ifndef uECC_MSP430_ASM_SET
-    #ifdef uECC_MSP430_HELPERS
-        #define uECC_MSP430_ASM_SET uECC_MSP430_HELPERS
-    #elif (uECC_PLATFORM == uECC_msp430)
-        #define uECC_MSP430_ASM_SET ((uECC_MSP430_HWMULT != 0) && (uECC_OPTIMIZATION_LEVEL >= 6))
-    #else
-        #define uECC_MSP430_ASM_SET 0
-    #endif
+    #define uECC_PIC18_ASM_ISZERO (uECC_OPTIMIZATION_LEVEL >= 2)
 #endif
 
 /* uECC_X25519_ASM_FE - Enables per-architecture constant-time F_{2^255-19} assembly
@@ -1862,16 +1618,6 @@
     #define uECC_X25519_X64_ASM \
         ((uECC_PLATFORM == uECC_x86_64) && (uECC_WORD_SIZE == 8) && \
          uECC_HAVE_GNU_ASM && (uECC_OPTIMIZATION_LEVEL >= 1))
-#endif
-
-/* uECC_X25519_ARM_FUSED - Enables fused ARM/Thumb-2 fe25519_mul / fe25519_sq sharing a
-   single stack frame and tail reduction with FAST_MULT_ASM_8 / FAST_SQUARE_ASM_8.
-   Default: enabled at L2+ for standalone Curve25519 (X25519/Ed25519 without Weierstrass
-   curves) and L3+ when Weierstrass curves are also enabled. */
-#ifndef uECC_X25519_ARM_FUSED
-    #define uECC_X25519_ARM_FUSED \
-        (uECC_X25519_ASM_FE && uECC_IS_ARM32_OR_THUMB2 && uECC_ASM_MULT_UNROLL && \
-         (uECC_ONLY_CURVE25519 || (uECC_OPTIMIZATION_LEVEL >= 3)))
 #endif
 
 /* uECC_X25519_X64_ADX - Enables BMI2+ADX (mulx/adcx/adox) x86-64 X25519 field kernels
@@ -1912,7 +1658,7 @@
         #define uECC_X25519_ASM_ADDSUB (uECC_OPTIMIZATION_LEVEL >= 1)
     #elif !uECC_X25519_ASM_FE
         #define uECC_X25519_ASM_ADDSUB 0
-    #elif uECC_IS_ARM32_OR_THUMB2 && uECC_ARM_M4_NEXTGEN
+    #elif uECC_IS_ARM32_OR_THUMB2 && uECC_ARM_USE_UMAAL && (uECC_OPTIMIZATION_LEVEL >= 2)
         #define uECC_X25519_ASM_ADDSUB (uECC_OPTIMIZATION_LEVEL >= 2)
     #elif uECC_IS_ARM_THUMB && uECC_USE_EMBEDDED_INV_OPT
         #define uECC_X25519_ASM_ADDSUB (uECC_OPTIMIZATION_LEVEL >= 1)
@@ -1974,10 +1720,9 @@
    uECC_x25519_make_key(), uECC_ed25519_public_key(), uECC_ed25519_make_key(), and
    uECC_ed25519_sign*(): 0 = off (Montgomery ladder with mul9 for X25519; double-and-add for
    Ed25519), 1 = t4T1 (8 pts, 768 B), 2 = t4T2 (16 pts, 1.5 KB), 3 = t4T4 (32 pts, 3.0 KB,
-   8-way scan), 4 = t5T2 (32 pts, 3.0 KB, 16-way), 5 = t4T8 (64 pts, 6.0 KB, 8-way scan),
-   6 = t5T4 (64 pts, 6.0 KB, 16-way), plus 96 B for -B when nonzero. Default: 0 at L0-L2
-   (zero-table default), 1 at L3, 2 at L4, 3 at L5, and 5/6 at L6 (Curve25519-only builds;
-   builds with Weierstrass curves cap at 3 to match the Weierstrass 32-pt comb cap). */
+   8-way scan), 6 = t5T4 (64 pts, 6.0 KB, 16-way), plus 96 B for -B when nonzero. Default: 0 at
+   L0-L2 (zero-table default), 1 at L3, 2 at L4, 3 at L5 (6 on x86-64/AArch64), and 6 at L6
+   (Curve25519-only builds; builds with Weierstrass curves cap at 3 on embedded targets). */
 #ifndef uECC_X25519_COMB
     #if (uECC_OPTIMIZATION_LEVEL <= 2)
         #define uECC_X25519_COMB 0
@@ -1994,53 +1739,22 @@
             #define uECC_X25519_COMB 2
         #endif
     #elif (uECC_OPTIMIZATION_LEVEL == 5)
-        #if (uECC_PLATFORM == uECC_x86_64)
+        #if (uECC_PLATFORM == uECC_x86_64) || (uECC_PLATFORM == uECC_arm64)
             #define uECC_X25519_COMB 6
-        #elif (uECC_PLATFORM == uECC_arm64)
-            #define uECC_X25519_COMB 5
         #elif (uECC_PLATFORM == uECC_msp430) && (uECC_MSP430_HWMULT == 16)
             #define uECC_X25519_COMB 2
-        #elif (uECC_PLATFORM == uECC_msp430) && (uECC_MSP430_HWMULT == 0)
-            #define uECC_X25519_COMB 4
         #else
             #define uECC_X25519_COMB 3
         #endif
     #elif !uECC_ONLY_CURVE25519 && (uECC_PLATFORM != uECC_x86_64) && (uECC_PLATFORM != uECC_arm64)
         #define uECC_X25519_COMB 3
-    #elif (uECC_PLATFORM == uECC_x86_64) || (uECC_PLATFORM == uECC_arm64) || \
-          uECC_IS_ARM_THUMB || (uECC_IS_ARM32_OR_THUMB2 && !uECC_ARM_USE_UMAAL) || \
-          uECC_IS_RISCV32_ASM || \
-          ((uECC_PLATFORM == uECC_msp430) && (uECC_MSP430_HWMULT != 32)) || \
-          (uECC_PLATFORM == uECC_mips) || (uECC_PLATFORM == uECC_pic18) || \
-          (uECC_PLATFORM == uECC_dspic33a) || (uECC_PLATFORM == uECC_avr)
+    #else
         #define uECC_X25519_COMB 6
-    #else
-        #define uECC_X25519_COMB 5
     #endif
 #endif
-#if (uECC_X25519_COMB < 0) || (uECC_X25519_COMB > 6)
-    #error "uECC_X25519_COMB must be 0..6"
-#endif
-
-/* uECC_X25519_COMB_AFFINE2 - If nonzero (with uECC_SUPPORTS_CURVE25519, uECC_X25519_COMB > 0,
-   and uECC_OPTIMIZATION_LEVEL >= 1), stores only 2 coordinates (y+x, y-x) = 64 B per entry
-   instead of 3-coordinate Niels (y+x, y-x, 2*d*x*y) = 96 B per entry in x25519_comb_table,
-   x25519_comb_neg_B, and desktop x64_ed25519_dtbl (-33.3% Curve25519/Ed25519 fixed-base ROM
-   and -32 B stack RAM; -42.5 KB ROM on x64/AArch64 desktop tables). Reconstructs the twist
-   term on the fly via (y+x)+(y-x)=2y, (y+x)-(y-x)=2x -> 4*x*y (using 9M with d/2 on scalar
-   targets, or 8M + 243332-scaled small-constant multiplication on MSP430 SW and 4/8-way x64
-   SIMD). Clean byte-for-byte no-op when 0, at L0, when !uECC_SUPPORTS_CURVE25519, or when
-   !uECC_X25519_COMB. Default 0 until updated L1-L6 Pareto sweep. */
-#ifndef uECC_X25519_COMB_AFFINE2
-    #if (uECC_PLATFORM == uECC_msp430)
-        #define uECC_X25519_COMB_AFFINE2 \
-            ((uECC_OPTIMIZATION_LEVEL == 3) || (uECC_OPTIMIZATION_LEVEL == 4))
-    #else
-        #define uECC_X25519_COMB_AFFINE2 0
-    #endif
-#endif
-#if (uECC_X25519_COMB_AFFINE2 < 0) || (uECC_X25519_COMB_AFFINE2 > 1)
-    #error "uECC_X25519_COMB_AFFINE2 must be 0 or 1"
+#if (uECC_X25519_COMB < 0) || (uECC_X25519_COMB > 6) || \
+    (uECC_X25519_COMB == 4) || (uECC_X25519_COMB == 5)
+    #error "uECC_X25519_COMB must be 0, 1, 2, 3, or 6 (modes 4 and 5 were removed)"
 #endif
 
 /* uECC_ED25519_VERIFY_WB - Width of the precomputed odd-multiple ROM table for B
@@ -2070,8 +1784,8 @@
 #endif
 #if (uECC_ED25519_VERIFY_WB != 2) && (uECC_ED25519_VERIFY_WB != 4) && \
     (uECC_ED25519_VERIFY_WB != 5) && (uECC_ED25519_VERIFY_WB != 6) && \
-    !((uECC_WORD_SIZE == 8) && ((uECC_ED25519_VERIFY_WB == 7) || (uECC_ED25519_VERIFY_WB == 8)))
-    #error "uECC_ED25519_VERIFY_WB must be 2, 4, 5, or 6 (7 or 8 on 64-bit)"
+    !((uECC_WORD_SIZE == 8) && (uECC_ED25519_VERIFY_WB == 8))
+    #error "uECC_ED25519_VERIFY_WB must be 2, 4, 5, or 6 (or 8 on 64-bit; 7 was removed)"
 #endif
 
 /* uECC_ED25519_VERIFY_WA - Width of the on-stack odd-multiple cached table for -A
@@ -2278,27 +1992,11 @@
     (!uECC_C25519_COMB_ODD || uECC_ED25519_VERIFY_COMB_REUSE || \
      (uECC_ED25519_HALFSIZE_VERIFY && uECC_X25519_COMB))
 
-/* Effective SZ-09 predicate: active only when uECC_X25519_COMB_AFFINE2=1 with Curve25519/Ed25519
-   and a fixed-base comb/desktop table at optimization level >= 1. */
-#define uECC_USE_X25519_COMB_AFFINE2 \
-    (uECC_X25519_COMB_AFFINE2 && uECC_SUPPORTS_CURVE25519 && uECC_X25519_COMB && \
-     (uECC_OPTIMIZATION_LEVEL >= 1))
-#if uECC_USE_X25519_COMB_AFFINE2
-    #define uECC_X25519_COMB_COORDS 2
-#else
-    #define uECC_X25519_COMB_COORDS 3
-#endif
-
 /* Effective ALGO-10 predicate: active only when uECC_ED25519_FAST_SUBGROUP=1 at L1..L6
    with both Ed25519 and X25519 enabled (clean no-op at L0 or single-curve builds). */
 #define uECC_USE_ED25519_FAST_SUBGROUP \
     (uECC_ED25519_FAST_SUBGROUP && (uECC_OPTIMIZATION_LEVEL >= 1) && \
      uECC_SUPPORTS_ed25519 && uECC_SUPPORTS_x25519)
-
-/* Effective ALGO-12 predicate: active only when uECC_COZ_DBLU=1 at L1..L6 with at least
-   one Weierstrass curve enabled (clean no-op at L0 or Curve25519-only builds). */
-#define uECC_USE_COZ_DBLU \
-    (uECC_COZ_DBLU && (uECC_OPTIMIZATION_LEVEL >= 1) && uECC_HAS_WEIERSTRASS)
 
 /* Effective ALGO-14 predicate: active only when uECC_VERIFY_RECOVERABLE_HALFSIZE=1
    at L1..L6 with ECDSA, recoverable public-key support, a fixed-base comb table
@@ -2324,6 +2022,21 @@
 
 /* ---- Compile-time diagnostics for broken or strictly-lossy option combinations ---- */
 
+#if uECC_HAS_WEIERSTRASS && uECC_FIXED_BASE_COMB
+    #if (uECC_COMB_TEETH == 4) && (uECC_FIXED_BASE_COMB == 3)
+        #error "uECC_COMB_TEETH=4 with uECC_FIXED_BASE_COMB=3 (t4T4) was removed; use uECC_COMB_TEETH=5"
+    #endif
+    #if (uECC_COMB_TEETH == 5) && (uECC_FIXED_BASE_COMB == 1)
+        #error "uECC_COMB_TEETH=5 with uECC_FIXED_BASE_COMB=1 (t5T1) was removed; use uECC_COMB_TEETH=4 or uECC_FIXED_BASE_COMB=2"
+    #endif
+    #if uECC_SUPPORTS_secp256r1 && (uECC_COMB_TEETH == 5) && !uECC_USE_P256_MONT
+        #error "uECC_COMB_TEETH=5 for secp256r1 requires uECC_P256_MONTGOMERY=1 (and !uECC_USE_UNIFIED_MONT)"
+    #endif
+#endif
+#if uECC_HAS_ECDSA && uECC_SUPPORTS_secp256r1 && (uECC_VERIFY_METHOD == 3) && \
+    !uECC_WEIER_VERIFY_COMB_REUSE && !uECC_USE_P256_MONT
+    #error "uECC_VERIFY_METHOD=3 without comb reuse for secp256r1 requires uECC_P256_MONTGOMERY=1"
+#endif
 #if (uECC_SAFEGCD == 1) && ((uECC_PLATFORM == uECC_avr) || (uECC_PLATFORM == uECC_pic18))
     #error "uECC_SAFEGCD=1 (30-bit limbs) is not supported on 8-bit AVR/PIC18; use 0 or 2"
 #endif
@@ -2349,10 +2062,6 @@
 #endif
 #if uECC_SECP256K1_GLV_ECDH && uECC_SUPPORTS_secp256k1 && !uECC_MULT_WINDOW
     #error "uECC_SECP256K1_GLV_ECDH=1 requires uECC_MULT_WINDOW != 0"
-#endif
-#if uECC_X25519_ARM_FUSED && \
-    (!uECC_IS_ARM32_OR_THUMB2 || !uECC_ASM_MULT_UNROLL || (uECC_OPTIMIZATION_LEVEL == 0))
-    #error "uECC_X25519_ARM_FUSED=1 requires ARM/Thumb-2 with GNU asm and uECC_ASM_MULT_UNROLL=1 at optimization level >= 1"
 #endif
 #if uECC_X64_ASM && \
     ((uECC_PLATFORM != uECC_x86_64) || (uECC_WORD_SIZE != 8) || \
@@ -2508,24 +2217,6 @@
     #if uECC_IS_ARM32_OR_THUMB2 && uECC_ARM_USE_UMAAL && uECC_ASM_MULT_UNROLL && \
         uECC_SQUARE_FUNC && uECC_ONLY_SECP160R1 && !uECC_SUPPORTS_CURVE25519
         #warning "uECC_SQUARE_FUNC=1 adds code with no speedup on ARM UMAAL for secp160r1"
-    #endif
-    #if uECC_HAS_WEIERSTRASS && (uECC_FIXED_BASE_COMB == 1) && (uECC_COMB_TEETH == 5) && \
-        (uECC_PLATFORM != uECC_avr)
-        #warning "uECC_FIXED_BASE_COMB=1 with uECC_COMB_TEETH=5 (t5T1) is larger and slower than uECC_FIXED_BASE_COMB=2 with uECC_COMB_TEETH=4 (t4T2)"
-    #endif
-    #if uECC_SUPPORTS_CURVE25519 && (uECC_X25519_COMB == 4) && \
-        (uECC_IS_ARM32_OR_THUMB2 || (uECC_PLATFORM == uECC_avr) || \
-         ((uECC_PLATFORM == uECC_msp430) && (uECC_MSP430_HWMULT != 0)) || \
-         (uECC_PLATFORM == uECC_pic18) || (uECC_PLATFORM == uECC_pic24) || \
-         (uECC_PLATFORM == uECC_mips))
-        #warning "uECC_X25519_COMB=4 (t5T2) is larger and slower than uECC_X25519_COMB=3 (t4T4) on this target"
-    #endif
-    #if uECC_SUPPORTS_CURVE25519 && (uECC_X25519_COMB == 6) && \
-        ((uECC_IS_ARM32_OR_THUMB2 && uECC_ARM_USE_UMAAL) || \
-         (((uECC_PLATFORM == uECC_avr) || (uECC_PLATFORM == uECC_pic18)) && \
-          !uECC_MCU_X25519_COMB_ASM) || \
-         (uECC_PLATFORM == uECC_pic24))
-        #warning "uECC_X25519_COMB=6 (t5T4) is larger and slower than uECC_X25519_COMB=5 (t4T8) on this target"
     #endif
     #if uECC_ONLY_CURVE25519 && !uECC_ENABLE_VLI_API && uECC_IS_ARM32_OR_THUMB2 && \
         uECC_X25519_ASM_FE && uECC_ASM_MULT_UNROLL && !uECC_X25519_FUSED_MUL

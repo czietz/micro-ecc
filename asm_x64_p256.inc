@@ -913,43 +913,6 @@ static uECC_word_t x64_jacobian_madd_p384(uECC_word_t *X1, uECC_word_t *Y1, uECC
     #define X64_BP4_FSQR_BASE(r, a, p, m0) x64_mont_mult_4_base((r), (a), (a), (p), (m0))
 #endif
 
-#if !uECC_USE_BRAINPOOL_TWIST
-#define X64_BP_DBLN_BODY(NW, ADD, SUB, MUL, SQR) do { \
-    uint64_t W[NW], xx[NW], yy[NW], yyyy[NW], s[NW], m[NW], t[NW]; \
-    int step; \
-    SQR(t, Z1, p, m0);                    /* t = Z^2 */ \
-    SQR(t, t, p, m0);                     /* t = Z^4 */ \
-    MUL(W, t, a_coeff, p, m0);            /* W = a * Z^4 */ \
-    for (step = 0; step < count; ++step) { \
-        SQR(xx, X1, p, m0);               /* xx = X^2 */ \
-        SQR(yy, Y1, p, m0);               /* yy = Y^2 */ \
-        SQR(yyyy, yy, p, m0);             /* yyyy = Y^4 */ \
-        ADD(s, X1, yy, p);                /* s = X + Y^2 */ \
-        SQR(s, s, p, m0);                 /* s = (X + Y^2)^2 */ \
-        SUB(s, s, xx, p); \
-        SUB(s, s, yyyy, p);               /* s = 2*X*Y^2 */ \
-        ADD(s, s, s, p);                  /* s = S = 4*X*Y^2 */ \
-        ADD(m, xx, xx, p); \
-        ADD(m, m, xx, p); \
-        ADD(m, m, W, p);                  /* m = M = 3*X^2 + W */ \
-        SQR(X1, m, p, m0);                /* X1 = M^2 */ \
-        SUB(X1, X1, s, p); \
-        SUB(X1, X1, s, p);                /* X3 = M^2 - 2*S */ \
-        ADD(t, yyyy, yyyy, p);            /* 2*Y^4 */ \
-        ADD(t, t, t, p);                  /* 4*Y^4 */ \
-        ADD(t, t, t, p);                  /* t = 8*Y^4 */ \
-        MUL(Z1, Y1, Z1, p, m0);           /* Y*Z */ \
-        ADD(Z1, Z1, Z1, p);               /* Z3 = 2*Y*Z */ \
-        SUB(s, s, X1, p);                 /* S - X3 */ \
-        MUL(Y1, m, s, p, m0);             /* M*(S - X3) */ \
-        SUB(Y1, Y1, t, p);                /* Y3 = M*(S - X3) - 8*Y^4 */ \
-        if (step + 1 < count) { \
-            ADD(t, t, t, p);              /* 16*Y^4 */ \
-            MUL(W, W, t, p, m0);          /* W3 = 16*Y^4*W */ \
-        } \
-    } \
-} while (0)
-#endif /* !uECC_USE_BRAINPOOL_TWIST */
 
 #define X64_BP_MADD_BODY(NW, ADD, SUB, MUL, SQR) do { \
     uint64_t t1[NW], t2[NW], t3[NW], t4[NW]; \
@@ -978,13 +941,6 @@ static uECC_word_t x64_jacobian_madd_p384(uECC_word_t *X1, uECC_word_t *Y1, uECC
 } while (0)
 
 #if uECC_X64_CAN_ADX
-#if !uECC_USE_BRAINPOOL_TWIST
-uECC_MAYBE_UNUSED uECC_X64_TARGET_ADX
-static void x64_bp256_dbln_adx(uint64_t *X1, uint64_t *Y1, uint64_t *Z1, int count,
-                               const uint64_t *p, const uint64_t *a_coeff, uint64_t m0) {
-    X64_BP_DBLN_BODY(4, x64_modAdd_4, x64_modSub_4, x64_mont_mult_4_adx, X64_BP4_FSQR_ADX);
-}
-#endif
 
 uECC_MAYBE_UNUSED uECC_X64_TARGET_ADX
 static uint64_t x64_bp256_madd_adx(uint64_t *X1, uint64_t *Y1, uint64_t *Z1,
@@ -995,13 +951,6 @@ static uint64_t x64_bp256_madd_adx(uint64_t *X1, uint64_t *Y1, uint64_t *Z1,
 #endif
 
 #if !uECC_X64_STATIC_ADX
-#if !uECC_USE_BRAINPOOL_TWIST
-uECC_MAYBE_UNUSED
-static void x64_bp256_dbln_base(uint64_t *X1, uint64_t *Y1, uint64_t *Z1, int count,
-                                const uint64_t *p, const uint64_t *a_coeff, uint64_t m0) {
-    X64_BP_DBLN_BODY(4, x64_modAdd_4, x64_modSub_4, x64_mont_mult_4_base, X64_BP4_FSQR_BASE);
-}
-#endif
 
 uECC_MAYBE_UNUSED
 static uint64_t x64_bp256_madd_base(uint64_t *X1, uint64_t *Y1, uint64_t *Z1,
@@ -1028,43 +977,6 @@ static uint64_t x64_bp256_madd_base(uint64_t *X1, uint64_t *Y1, uint64_t *Z1,
     #define X64_BP6_FSQR_BASE(r, a, p, m0) X64_BP6_FMUL_BASE((r), (a), (a), (p), (m0))
 #endif
 
-#if !uECC_USE_BRAINPOOL_TWIST && !defined(X64_BP_DBLN_BODY)
-#define X64_BP_DBLN_BODY(NW, ADD, SUB, MUL, SQR) do { \
-    uint64_t W[NW], xx[NW], yy[NW], yyyy[NW], s[NW], m[NW], t[NW]; \
-    int step; \
-    SQR(t, Z1, p, m0); \
-    SQR(t, t, p, m0); \
-    MUL(W, t, a_coeff, p, m0); \
-    for (step = 0; step < count; ++step) { \
-        SQR(xx, X1, p, m0); \
-        SQR(yy, Y1, p, m0); \
-        SQR(yyyy, yy, p, m0); \
-        ADD(s, X1, yy, p); \
-        SQR(s, s, p, m0); \
-        SUB(s, s, xx, p); \
-        SUB(s, s, yyyy, p); \
-        ADD(s, s, s, p); \
-        ADD(m, xx, xx, p); \
-        ADD(m, m, xx, p); \
-        ADD(m, m, W, p); \
-        SQR(X1, m, p, m0); \
-        SUB(X1, X1, s, p); \
-        SUB(X1, X1, s, p); \
-        ADD(t, yyyy, yyyy, p); \
-        ADD(t, t, t, p); \
-        ADD(t, t, t, p); \
-        MUL(Z1, Y1, Z1, p, m0); \
-        ADD(Z1, Z1, Z1, p); \
-        SUB(s, s, X1, p); \
-        MUL(Y1, m, s, p, m0); \
-        SUB(Y1, Y1, t, p); \
-        if (step + 1 < count) { \
-            ADD(t, t, t, p); \
-            MUL(W, W, t, p, m0); \
-        } \
-    } \
-} while (0)
-#endif
 
 #ifndef X64_BP_MADD_BODY
 #define X64_BP_MADD_BODY(NW, ADD, SUB, MUL, SQR) do { \
@@ -1095,13 +1007,6 @@ static uint64_t x64_bp256_madd_base(uint64_t *X1, uint64_t *Y1, uint64_t *Z1,
 #endif
 
 #if uECC_X64_CAN_ADX
-#if !uECC_USE_BRAINPOOL_TWIST
-uECC_MAYBE_UNUSED uECC_X64_TARGET_ADX
-static void x64_bp384_dbln_adx(uint64_t *X1, uint64_t *Y1, uint64_t *Z1, int count,
-                               const uint64_t *p, const uint64_t *a_coeff, uint64_t m0) {
-    X64_BP_DBLN_BODY(6, x64_modAdd_6, x64_modSub_6, x64_mont_mult_6_adx, X64_BP6_FSQR_ADX);
-}
-#endif
 
 uECC_MAYBE_UNUSED uECC_X64_TARGET_ADX
 static uint64_t x64_bp384_madd_adx(uint64_t *X1, uint64_t *Y1, uint64_t *Z1,
@@ -1112,13 +1017,6 @@ static uint64_t x64_bp384_madd_adx(uint64_t *X1, uint64_t *Y1, uint64_t *Z1,
 #endif
 
 #if !uECC_X64_STATIC_ADX
-#if !uECC_USE_BRAINPOOL_TWIST
-uECC_MAYBE_UNUSED
-static void x64_bp384_dbln_base(uint64_t *X1, uint64_t *Y1, uint64_t *Z1, int count,
-                                const uint64_t *p, const uint64_t *a_coeff, uint64_t m0) {
-    X64_BP_DBLN_BODY(6, x64_modAdd_6, x64_modSub_6, X64_BP6_FMUL_BASE, X64_BP6_FSQR_BASE);
-}
-#endif
 
 uECC_MAYBE_UNUSED
 static uint64_t x64_bp384_madd_base(uint64_t *X1, uint64_t *Y1, uint64_t *Z1,
@@ -1129,43 +1027,6 @@ static uint64_t x64_bp384_madd_base(uint64_t *X1, uint64_t *Y1, uint64_t *Z1,
 #endif
 #endif /* uECC_SUPPORTS_brainpoolP384r1 */
 
-#if !uECC_USE_BRAINPOOL_TWIST
-uECC_MAYBE_UNUSED
-static void x64_double_jacobian_n_brainpool(uECC_word_t *X1, uECC_word_t *Y1, uECC_word_t *Z1,
-                                            int count, uECC_Curve curve) {
-    wordcount_t nw = uECC_CURVE_NUM_WORDS(curve);
-    const uint64_t *p = curve->p;
-    const uint64_t *a_coeff = curve->a_coeff;
-    uint64_t m0 = curve->mont_m0inv;
-#if uECC_SUPPORTS_brainpoolP256r1
-    if (nw == 4) {
-#if uECC_X64_STATIC_ADX
-        x64_bp256_dbln_adx(X1, Y1, Z1, count, p, a_coeff, m0);
-#elif uECC_X64_CAN_ADX
-        if (uECC_X64_HAS_ADX()) { x64_bp256_dbln_adx(X1, Y1, Z1, count, p, a_coeff, m0); }
-        else { x64_bp256_dbln_base(X1, Y1, Z1, count, p, a_coeff, m0); }
-#else
-        x64_bp256_dbln_base(X1, Y1, Z1, count, p, a_coeff, m0);
-#endif
-        return;
-    }
-#endif
-#if uECC_SUPPORTS_brainpoolP384r1
-    if (nw == 6) {
-#if uECC_X64_STATIC_ADX
-        x64_bp384_dbln_adx(X1, Y1, Z1, count, p, a_coeff, m0);
-#elif uECC_X64_CAN_ADX
-        if (uECC_X64_HAS_ADX()) { x64_bp384_dbln_adx(X1, Y1, Z1, count, p, a_coeff, m0); }
-        else { x64_bp384_dbln_base(X1, Y1, Z1, count, p, a_coeff, m0); }
-#else
-        x64_bp384_dbln_base(X1, Y1, Z1, count, p, a_coeff, m0);
-#endif
-        return;
-    }
-#endif
-    (void)X1; (void)Y1; (void)Z1; (void)count; (void)nw; (void)p; (void)a_coeff; (void)m0;
-}
-#endif /* !uECC_USE_BRAINPOOL_TWIST */
 
 uECC_MAYBE_UNUSED
 static uECC_word_t x64_jacobian_madd_brainpool(uECC_word_t *X1, uECC_word_t *Y1, uECC_word_t *Z1,
@@ -1202,9 +1063,6 @@ static uECC_word_t x64_jacobian_madd_brainpool(uECC_word_t *X1, uECC_word_t *Y1,
     return 0;
 }
 
-#if !uECC_USE_BRAINPOOL_TWIST
-    #define asm_double_jacobian_n_brainpool 1
-#endif
 #define asm_jacobian_madd_brainpool 1
 
 #ifdef X64_BP4_FSQR_ADX
@@ -1215,9 +1073,6 @@ static uECC_word_t x64_jacobian_madd_brainpool(uECC_word_t *X1, uECC_word_t *Y1,
     #undef X64_BP6_FSQR_ADX
     #undef X64_BP6_FSQR_BASE
     #undef X64_BP6_FMUL_BASE
-#endif
-#ifdef X64_BP_DBLN_BODY
-    #undef X64_BP_DBLN_BODY
 #endif
 #ifdef X64_BP_MADD_BODY
     #undef X64_BP_MADD_BODY

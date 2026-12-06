@@ -179,11 +179,7 @@ def main():
         if name == "secp256r1":
             R = 1 << 256
             mt = [((x * R) % p, (y * R) % p) for (x, y) in tbl]
-            lines.append("#if uECC_USE_P256_MONT")
             emit_tbl(mt)
-            lines.append("#else")
-            emit_tbl(tbl)
-            lines.append("#endif /* uECC_USE_P256_MONT */")
         elif name.startswith("brainpool"):
             R = 1 << (nbytes * 8)
             Z = BRAINPOOL_TWIST_Z[name]
@@ -195,14 +191,7 @@ def main():
                 xt, yt = (x * z2) % p, (y * z3) % p
                 assert (yt * yt - (xt * xt * xt - 3 * xt + bt)) % p == 0
             mt_twist = [((x * z2 * R) % p, (y * z3 * R) % p) for (x, y) in tbl]
-            mt = [((x * R) % p, (y * R) % p) for (x, y) in tbl]
-            lines.append("#if uECC_USE_BRAINPOOL_TWIST")
             emit_tbl(mt_twist)
-            lines.append("#elif uECC_USE_BRAINPOOL_MONT")
-            emit_tbl(mt)
-            lines.append("#else")
-            emit_tbl(tbl)
-            lines.append("#endif /* uECC_USE_BRAINPOOL_TWIST / uECC_USE_BRAINPOOL_MONT */")
         else:
             emit_tbl(tbl)
         if is_pack32:

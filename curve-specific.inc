@@ -752,9 +752,6 @@ uECC_MAYBE_UNUSED uECC_INLINE const uECC_word_t *vli_field_load_G(uECC_word_t *b
 #endif
 
 uECC_MONT_NOINLINE
-#if uECC_USE_COZ_DBLU
-uECC_MAYBE_UNUSED
-#endif
 static void vli_field_set_one(uECC_word_t *z, uECC_Curve curve) {
     (void)curve;
 #if uECC_USE_UNIFIED_MONT
@@ -778,7 +775,7 @@ static void vli_field_set_one(uECC_word_t *z, uECC_Curve curve) {
 
 /* Inversions of public data (verification, ECDH window table) use vli_field_inv_pub(). */
 #define uECC_NEED_FIELD_INV_PUB (uECC_MULT_WINDOW || (uECC_HAS_ECDSA && ((uECC_VERIFY_METHOD == 3) || uECC_NEED_NON_GLV_VERIFY || !uECC_VERIFY_NO_FINAL_INV)))
-#if uECC_MULT_WINDOW || uECC_FIXED_BASE_COMB || uECC_ENABLE_VLI_API || (!uECC_MULT_WINDOW && uECC_HAMBURG_COZ) || (uECC_NEED_FIELD_INV_PUB && !uECC_PUB_INV_DISTINCT)
+#if 1 /* always needed for Hamburg Co-Z / windowed / comb / verify / VLI API */
 uECC_MONT_NOINLINE
 uECC_MAYBE_UNUSED static void vli_field_inv(uECC_word_t *z, uECC_Curve curve) {
 #if uECC_USE_UNIFIED_MONT
@@ -869,39 +866,13 @@ uECC_MAYBE_UNUSED static void vli_field_inv_pub(uECC_word_t *z, uECC_Curve curve
 #undef uECC_MONT_NOINLINE
 
 #define uECC_NEED_JACOBIAN_DBL \
-    ((!uECC_HAMBURG_COZ && !uECC_USE_COZ_DBLU) || uECC_MULT_WINDOW || \
+    (uECC_MULT_WINDOW || \
      uECC_FIXED_BASE_COMB || uECC_HAS_ECDSA || uECC_ENABLE_VLI_API)
 
 #if uECC_NEED_JACOBIAN_DBL && (((!uECC_DBL_3M5S) && uECC_SUPPORTS_A_MINUS_3) || \
     uECC_SUPPORTS_secp256k1)
 /* a = a / 2 mod p (a < p, p odd), constant time. */
 #if !asm_modHalf
-#if uECC_MODHALF_SINGLE_PASS && ((uECC_WORD_SIZE < 8) || SUPPORTS_INT128)
-static void vli_modHalf(uECC_word_t *a,
-                        uECC_word_t *scratch,
-                        const uECC_word_t *p,
-                        wordcount_t num_words) {
-    uECC_word_t bit = a[0] & 1;
-    uECC_word_t mask, lo;
-    uECC_dword_t acc;
-    wordcount_t i;
-    (void)scratch;
-    uECC_BARRIER_R(bit);
-    mask = (uECC_word_t)0 - bit;
-    acc = (uECC_dword_t)a[0] + (p[0] & mask);
-    lo = (uECC_word_t)acc;
-    acc >>= uECC_WORD_BITS;
-    for (i = 1; i < num_words; ++i) {
-        uECC_word_t w;
-        acc += (uECC_dword_t)a[i] + (p[i] & mask);
-        w = (uECC_word_t)acc;
-        acc >>= uECC_WORD_BITS;
-        a[i - 1] = (uECC_word_t)((lo >> 1) | (uECC_word_t)(w << (uECC_WORD_BITS - 1)));
-        lo = w;
-    }
-    a[num_words - 1] = (uECC_word_t)((lo >> 1) | (uECC_word_t)((uECC_word_t)acc << (uECC_WORD_BITS - 1)));
-}
-#else
 static void vli_modHalf(uECC_word_t *a,
                         uECC_word_t *scratch,
                         const uECC_word_t *p,
@@ -918,7 +889,6 @@ static void vli_modHalf(uECC_word_t *a,
     uECC_vli_rshift1(a, num_words);
     a[num_words - 1] |= carry << (uECC_WORD_BITS - 1);
 }
-#endif
 #endif /* !asm_modHalf */
 #endif
 
@@ -928,7 +898,7 @@ static void vli_modHalf(uECC_word_t *a,
      byte 0: [op:4 | dst:4]   (0x00 terminates execution; valid ops are 1..15)
      byte 1: [src1:4 | src2:4]
    Operates directly over caller-provided pointer register file regs[N] (zero copy-in/out). */
-#define uECC_VM_NEED_SET     (!uECC_HAMBURG_COZ || uECC_MULT_WINDOW || uECC_HAS_ECDSA || uECC_ENABLE_VLI_API)
+#define uECC_VM_NEED_SET     (uECC_MULT_WINDOW || uECC_HAS_ECDSA || uECC_ENABLE_VLI_API)
 #define uECC_VM_NEED_HALF     (uECC_NEED_JACOBIAN_DBL &&      (((!uECC_DBL_3M5S) && uECC_SUPPORTS_A_MINUS_3) || uECC_SUPPORTS_secp256k1))
 
 enum {
@@ -1193,9 +1163,7 @@ static void double_jacobian_generic_a(uECC_word_t * X1,
                                       uECC_word_t * Y1,
                                       uECC_word_t * Z1,
                                       uECC_Curve curve) {
-#if asm_double_jacobian_n_brainpool
-    x64_double_jacobian_n_brainpool(X1, Y1, Z1, 1, curve);
-#elif uECC_POINT_VM
+#if uECC_POINT_VM
     uECC_word_t t1[uECC_MAX_WORDS];
     uECC_word_t t2[uECC_MAX_WORDS];
     uECC_word_t t3[uECC_MAX_WORDS];
@@ -2159,9 +2127,14 @@ static void omega_mult_secp160r1(uint32_t *result, const uint32_t *right) {
 #if (uECC_WORD_SIZE == 4) || (uECC_WORD_SIZE == 8)
 /* r += c * (2^31 + 1), where 2^160 = 2^31 + 1 (mod p). Returns the carry. */
 static int32_t mmod_fold_secp160r1(uint32_t *r, int64_t c) {
+    /* Split c * 2^31 = (c & 1) * 2^31 + floor(c / 2) * 2^32 so compilers cannot fold
+       c + (c << 31) into a 64-bit multiply (__aeabi_lmul) on ARM Thumb-1. */
+    uint64_t cu = (uint64_t)c;
+    int64_t c_lo = (int64_t)((cu & 1ull) << 31);
+    int64_t c_hi = (int64_t)((cu >> 1) | (cu & ((uint64_t)1u << 63)));
     int64_t acc;
-    acc = (int64_t)r[0] + c + c * ((int64_t)1 << 31); r[0] = (uint32_t)acc; acc >>= 32;
-    acc += r[1];                                r[1] = (uint32_t)acc; acc >>= 32;
+    acc = (int64_t)r[0] + c + c_lo;             r[0] = (uint32_t)acc; acc >>= 32;
+    acc += (int64_t)r[1] + c_hi;                r[1] = (uint32_t)acc; acc >>= 32;
     acc += r[2];                                r[2] = (uint32_t)acc; acc >>= 32;
     acc += r[3];                                r[3] = (uint32_t)acc; acc >>= 32;
     acc += r[4];                                r[4] = (uint32_t)acc; acc >>= 32;
@@ -2790,9 +2763,7 @@ uECC_Curve uECC_secp224r1(void) { return &curve_secp224r1; }
 #if uECC_NEED_MOD_SQRT
 /* Constant-time conditional field multiply mod p224: if (mask == ~0), dst = dst * factor.
    scratch must not alias dst or factor. */
-#if uECC_SIZE_CLEANUPS
 uECC_NOINLINE
-#endif
 static void mod_sqrt_secp224r1_cmul(uECC_word_t *dst,
                                     const uECC_word_t *factor,
                                     uECC_word_t *scratch,
@@ -4398,7 +4369,6 @@ static const uECC_word_t brainpool_p256_mont_r2[num_words_brainpoolP256r1] uECC_
     BYTES_TO_WORDS_8(07, C8, 1A, 6B, CD, DA, EC, A1),
     BYTES_TO_WORDS_8(A8, 7F, 95, E5, 21, AA, 17, 47)
 };
-#if uECC_USE_BRAINPOOL_TWIST
 /* RFC 5639 brainpoolP256t1 (a' = -3) twisted Montgomery G' = (Gx*Z^2*R, Gy*Z^3*R) mod p. */
 static const uECC_word_t brainpool_p256_mont_G[num_words_brainpoolP256r1 * 2] uECC_COMB_PROGMEM = {
     BYTES_TO_WORDS_8(2C, B1, 18, D9, 90, 98, 76, 39),
@@ -4411,19 +4381,6 @@ static const uECC_word_t brainpool_p256_mont_G[num_words_brainpoolP256r1 * 2] uE
     BYTES_TO_WORDS_8(C0, 0B, 7E, 6A, 67, 48, E4, 37),
     BYTES_TO_WORDS_8(30, 7E, F1, 79, 12, E3, B1, 8B)
 };
-#else /* !uECC_USE_BRAINPOOL_TWIST */
-static const uECC_word_t brainpool_p256_mont_G[num_words_brainpoolP256r1 * 2] uECC_COMB_PROGMEM = {
-    BYTES_TO_WORDS_8(0C, D1, 1F, 35, 2D, D9, C0, 27),
-    BYTES_TO_WORDS_8(0A, F3, 7C, B9, 9A, 4D, DE, 80),
-    BYTES_TO_WORDS_8(D3, 2A, 89, 6B, 1D, 31, 4C, 70),
-    BYTES_TO_WORDS_8(DF, 9B, 11, 9E, 7A, 76, 1F, 8E),
-
-    BYTES_TO_WORDS_8(17, 7A, 91, A0, 48, E9, 4F, 9A),
-    BYTES_TO_WORDS_8(62, 01, 95, CD, 59, F2, 18, A6),
-    BYTES_TO_WORDS_8(03, 8B, BD, DF, E8, F6, FD, 16),
-    BYTES_TO_WORDS_8(A2, B0, 6E, 02, C6, 78, EB, 14)
-};
-#endif /* uECC_USE_BRAINPOOL_TWIST */
 #endif /* uECC_USE_BRAINPOOL_MONT && !uECC_USE_UNIFIED_MONT */
 
 #if uECC_USE_BRAINPOOL_TWIST
@@ -4451,21 +4408,12 @@ static const uECC_word_t brainpool_p256_mont_twist[num_words_brainpoolP256r1 * 4
 };
 #endif /* uECC_USE_BRAINPOOL_TWIST */
 
-#if uECC_USE_BRAINPOOL_MONT && !uECC_USE_BRAINPOOL_TWIST
-static const uECC_word_t a_brainpoolP256r1[num_words_brainpoolP256r1] uECC_COMB_PROGMEM = {
-    BYTES_TO_WORDS_8(61, 62, 69, 69, DF, 8E, D1, D5),
-    BYTES_TO_WORDS_8(64, 0C, D2, C1, F1, 23, 81, A6),
-    BYTES_TO_WORDS_8(6E, 55, 98, 63, 5E, 1E, EC, 95),
-    BYTES_TO_WORDS_8(17, BC, 66, D6, AB, 76, 46, 1E)
-};
-#else /* standard untwisted domain (L0, or L1+ with uECC_USE_BRAINPOOL_TWIST for curve_x_side) */
 static const uECC_word_t a_brainpoolP256r1[num_words_brainpoolP256r1] uECC_COMB_PROGMEM = {
     BYTES_TO_WORDS_8(D9, B5, 30, F3, 44, 4B, 4A, E9),
     BYTES_TO_WORDS_8(6C, 5C, DC, 26, C1, 55, 80, FB),
     BYTES_TO_WORDS_8(E7, FF, 7A, 41, 30, 75, F6, EE),
     BYTES_TO_WORDS_8(57, 30, 2C, FC, 75, 09, 5A, 7D)
 };
-#endif /* uECC_USE_BRAINPOOL_MONT && !uECC_USE_BRAINPOOL_TWIST */
 
 #if uECC_MODN_MULT_TABLE
 static const uECC_word_t modn_inv_brainpoolP256r1[] uECC_COMB_PROGMEM = {
@@ -4682,7 +4630,6 @@ static const uECC_word_t brainpool_p384_mont_r2[num_words_brainpoolP384r1] uECC_
     BYTES_TO_WORDS_8(2C, 05, 7E, A5, 3B, EF, C6, D5),
     BYTES_TO_WORDS_8(42, F8, 8D, 17, 83, 68, BF, 36)
 };
-#if uECC_USE_BRAINPOOL_TWIST
 /* RFC 5639 brainpoolP384t1 (a' = -3) twisted Montgomery G' = (Gx*Z^2*R, Gy*Z^3*R) mod p. */
 static const uECC_word_t brainpool_p384_mont_G[num_words_brainpoolP384r1 * 2] uECC_COMB_PROGMEM = {
     BYTES_TO_WORDS_8(8B, B0, E0, 3D, BC, DF, 88, CE),
@@ -4699,23 +4646,6 @@ static const uECC_word_t brainpool_p384_mont_G[num_words_brainpoolP384r1 * 2] uE
     BYTES_TO_WORDS_8(13, EF, 0D, 15, 91, E2, D2, F1),
     BYTES_TO_WORDS_8(19, 42, 01, DB, 01, 20, CD, 10)
 };
-#else /* !uECC_USE_BRAINPOOL_TWIST */
-static const uECC_word_t brainpool_p384_mont_G[num_words_brainpoolP384r1 * 2] uECC_COMB_PROGMEM = {
-    BYTES_TO_WORDS_8(C1, FB, 38, D4, EB, DE, 89, A1),
-    BYTES_TO_WORDS_8(BF, 86, A8, D5, E8, 80, FC, 66),
-    BYTES_TO_WORDS_8(23, 2F, 20, 9D, E9, 78, C3, 94),
-    BYTES_TO_WORDS_8(64, 21, 5C, F9, 4E, 26, 8B, 06),
-    BYTES_TO_WORDS_8(99, 00, CD, BA, CF, 0D, DD, 9C),
-    BYTES_TO_WORDS_8(C1, 3F, F5, 88, 33, 75, 00, 85),
-
-    BYTES_TO_WORDS_8(A5, 40, E1, 0D, 31, B3, 38, E7),
-    BYTES_TO_WORDS_8(55, 6F, 99, C7, 46, D2, E0, F5),
-    BYTES_TO_WORDS_8(FC, 37, 07, 8F, A3, 09, 83, F8),
-    BYTES_TO_WORDS_8(17, 92, 71, D5, D4, AC, 80, A1),
-    BYTES_TO_WORDS_8(B6, DD, 21, 4F, 66, 25, 16, C6),
-    BYTES_TO_WORDS_8(B5, 68, 89, 45, 62, A0, F4, 2C)
-};
-#endif /* uECC_USE_BRAINPOOL_TWIST */
 #endif /* uECC_USE_BRAINPOOL_MONT && !uECC_USE_UNIFIED_MONT */
 
 #if uECC_USE_BRAINPOOL_TWIST
@@ -4751,16 +4681,6 @@ static const uECC_word_t brainpool_p384_mont_twist[num_words_brainpoolP384r1 * 4
 };
 #endif /* uECC_USE_BRAINPOOL_TWIST */
 
-#if uECC_USE_BRAINPOOL_MONT && !uECC_USE_BRAINPOOL_TWIST
-static const uECC_word_t a_brainpoolP384r1[num_words_brainpoolP384r1] uECC_COMB_PROGMEM = {
-    BYTES_TO_WORDS_8(99, 3C, 6C, 46, 95, B8, 26, DB),
-    BYTES_TO_WORDS_8(7B, B0, 57, F1, FE, F3, D7, 75),
-    BYTES_TO_WORDS_8(B4, 0D, F1, D7, B9, 71, 67, 93),
-    BYTES_TO_WORDS_8(74, 93, 52, 35, E5, E9, FF, E7),
-    BYTES_TO_WORDS_8(60, 0C, B0, 42, DF, 8F, 0A, 40),
-    BYTES_TO_WORDS_8(D1, C0, E8, A2, 21, 80, 33, 7C)
-};
-#else /* standard untwisted domain (L0, or L1+ with uECC_USE_BRAINPOOL_TWIST for curve_x_side) */
 static const uECC_word_t a_brainpoolP384r1[num_words_brainpoolP384r1] uECC_COMB_PROGMEM = {
     BYTES_TO_WORDS_8(26, 28, CE, 22, DD, C7, A8, 04),
     BYTES_TO_WORDS_8(EB, D4, 3A, 50, 4A, 81, A5, 8A),
@@ -4769,7 +4689,6 @@ static const uECC_word_t a_brainpoolP384r1[num_words_brainpoolP384r1] uECC_COMB_
     BYTES_TO_WORDS_8(A0, AF, 05, CE, 0A, 08, 72, 3C),
     BYTES_TO_WORDS_8(0C, 15, 8C, 3D, C6, 82, C3, 7B)
 };
-#endif /* uECC_USE_BRAINPOOL_MONT && !uECC_USE_BRAINPOOL_TWIST */
 
 #if uECC_MODN_MULT_TABLE
 static const uECC_word_t modn_inv_brainpoolP384r1[] uECC_COMB_PROGMEM = {

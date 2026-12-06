@@ -711,103 +711,6 @@ uECC_INLINE void x64_ifma_load_niels(x64_u64x4 C[5], const uint64_t niels[12]) {
     }
 }
 
-#if uECC_USE_X25519_COMB_AFFINE2
-/* Load a 64-byte 2-coord affine point (yp=y+x, ym=y-x), conditionally negate (swap yp<->ym),
-   and pack C = (yp, ym, 4*x*y, 2) in 4-way IFMA 5x51 lanes (1 mul4 for 4*x*y = (yp+ym)*(yp-ym)). */
-uECC_MAYBE_UNUSED uECC_NOINLINE uECC_X64_TARGET_IFMA
-static void x64_ifma_load_aff2_cneg(x64_u64x4 C[5],
-                                         const uint64_t aff2[8],
-                                         uint32_t neg) {
-    static const uint64_t p2[5] = {
-        X64_IFMA_2P0, X64_IFMA_2P1, X64_IFMA_2P1, X64_IFMA_2P1, X64_IFMA_2P1
-    };
-    uint64_t adj[8], yp[5], ym[5];
-    x64_u64x4 va[5], vb[5], xy4[5];
-    uint64_t ng = (uint64_t)neg, mask;
-    int i;
-    uECC_BARRIER_R(ng);
-    mask = (uint64_t)0 - ng;
-    uECC_BARRIER_G(mask);
-    for (i = 0; i < 4; ++i) {
-        uint64_t a = aff2[i], b = aff2[i + 4];
-        uint64_t d = (a ^ b) & mask;
-        adj[i] = a ^ d;
-        adj[i + 4] = b ^ d;
-    }
-    x64_ifma_fe_to_51(yp, adj);
-    x64_ifma_fe_to_51(ym, adj + 4);
-    for (i = 0; i < 5; ++i) {
-        x64_u64x4 a = { yp[i] + ym[i], 0ull, 0ull, 0ull };
-        x64_u64x4 b = { yp[i] + p2[i] - ym[i], 0ull, 0ull, 0ull };
-        va[i] = a;
-        vb[i] = b;
-    }
-    x64_ifma_carry_par(va);
-    x64_ifma_carry_par(vb);
-    x64_ifma_mul4(xy4, va, vb);
-    {
-        x64_u64x4 c0 = { yp[0], ym[0], xy4[0][0], 2ull };
-        C[0] = c0;
-    }
-    for (i = 1; i < 5; ++i) {
-        x64_u64x4 ci = { yp[i], ym[i], xy4[i][0], 0ull };
-        C[i] = ci;
-    }
-}
-
-/* Complete 4-way IFMA addition P += C_aff2 where C_aff2 = (yp, ym, 4*x*y, 2):
-   uses 243332-scaled 5-limb vpmadd52 small-const mul [243332, 243332, 121665, 243332]
-   to absorb d = -121665/121666 in 10 instructions (zero d/2 mul4). */
-uECC_MAYBE_UNUSED uECC_NOINLINE uECC_X64_TARGET_IFMA
-static void x64_ifma_ed_add_aff2(x64_u64x4 P[5], const x64_u64x4 C[5]) {
-    const x64_u64x4 p2_0 = { X64_IFMA_2P0, X64_IFMA_2P0, X64_IFMA_2P0, X64_IFMA_2P0 };
-    const x64_u64x4 p2_1 = { X64_IFMA_2P1, X64_IFMA_2P1, X64_IFMA_2P1, X64_IFMA_2P1 };
-    const x64_u64x4 z = { 0ull, 0ull, 0ull, 0ull };
-    const x64_u64x4 k = { 243332ull, 243332ull, 121665ull, 243332ull };
-    x64_u64x4 u[5], m1[5], op1[5], op2[5];
-
-#define _AA_U(k_) do { \
-        x64_u64x4 p2 = ((k_) == 0) ? p2_0 : p2_1; \
-        x64_u64x4 psw = X64_IFMA_PERM(0xB1, P[k_]); \
-        x64_u64x4 sm = P[k_] + psw; \
-        x64_u64x4 df = psw + p2 - P[k_]; \
-        x64_u64x4 _u0 = X64_IFMA_BLEND(0x1, X64_IFMA_PERM(0xB0, P[k_]), sm); \
-        u[k_] = X64_IFMA_BLEND(0x2, _u0, X64_IFMA_PERM(0x00, df)); \
-    } while (0)
-    X64_IFMA_STEP5(_AA_U);
-#undef _AA_U
-    x64_ifma_carry_par(u);
-    x64_ifma_mul4(m1, u, C); /* (B, A, P=4*T*x*y, D=2*Z) */
-    {
-        x64_u64x4 lo0 = x64_ifma_madd52lo(z, m1[0], k), hi0 = x64_ifma_madd52hi(z, m1[0], k);
-        x64_u64x4 lo1 = x64_ifma_madd52lo(z, m1[1], k), hi1 = x64_ifma_madd52hi(z, m1[1], k);
-        x64_u64x4 lo2 = x64_ifma_madd52lo(z, m1[2], k), hi2 = x64_ifma_madd52hi(z, m1[2], k);
-        x64_u64x4 lo3 = x64_ifma_madd52lo(z, m1[3], k), hi3 = x64_ifma_madd52hi(z, m1[3], k);
-        x64_u64x4 lo4 = x64_ifma_madd52lo(z, m1[4], k), hi4 = x64_ifma_madd52hi(z, m1[4], k);
-        m1[0] = lo0 + x64_ifma_mul19(hi4 << 1);
-        m1[1] = lo1 + (hi0 << 1);
-        m1[2] = lo2 + (hi1 << 1);
-        m1[3] = lo3 + (hi2 << 1);
-        m1[4] = lo4 + (hi3 << 1);
-        x64_ifma_carry_par(m1);
-        x64_ifma_carry_par(m1);
-    }
-    /* m1 = (B', A', -C', D') -> sm = (H', H', F', F'), df = (E', -E', -G', G') */
-#define _AA_OP(k_) do { \
-        x64_u64x4 p2 = ((k_) == 0) ? p2_0 : p2_1; \
-        x64_u64x4 sw = X64_IFMA_PERM(0xB1, m1[k_]); \
-        x64_u64x4 sm = m1[k_] + sw; \
-        x64_u64x4 df = m1[k_] + p2 - sw; \
-        op1[k_] = X64_IFMA_BLEND(0x4, X64_IFMA_PERM(0x0C, df), X64_IFMA_PERM(0xAA, sm)); \
-        op2[k_] = X64_IFMA_BLEND(0x4, X64_IFMA_PERM(0x02, sm), X64_IFMA_PERM(0xFF, df)); \
-    } while (0)
-    X64_IFMA_STEP5(_AA_OP);
-#undef _AA_OP
-    x64_ifma_carry_par(op1);
-    x64_ifma_carry_par(op2);
-    x64_ifma_mul4(P, op1, op2);
-}
-#endif /* uECC_USE_X25519_COMB_AFFINE2 */
 
 /* Convert extended IFMA point P = (X, Y, Z, T) to cached (Y+X, Y-X, 2d*T, 2*Z). */
 uECC_X64_TARGET_IFMA
@@ -871,7 +774,7 @@ static void x64_ed25519_scalarmult_base_comb_ifma(uint64_t X_out[4],
 #endif
     uint64_t z_51[5];
     x64_u64x4 P[5], C[5];
-    uint64_t niels[4 * uECC_X25519_COMB_COORDS];
+    uint64_t niels[4 * 3];
     int j, t, i;
     const int b = uECC_X25519_COMB_D / uECC_X25519_COMB_TABLES;
 
@@ -904,49 +807,13 @@ static void x64_ed25519_scalarmult_base_comb_ifma(uint64_t X_out[4],
             uint8_t neg = (uint8_t)((((unsigned)m[top_pos >> 3] >> (unsigned)(top_pos & 7)) & 1u) ^ 1u);
             uint8_t idx = 0;
             const uint64_t *tbl = comb_table +
-                (unsigned)t * (unsigned)uECC_X25519_COMB_PTS * (unsigned)(4u * uECC_X25519_COMB_COORDS);
+                (unsigned)t * (unsigned)uECC_X25519_COMB_PTS * (unsigned)(4u * 3);
 
             for (i = 0; i < uECC_X25519_COMB_TEETH - 1; ++i) {
                 int pos = col + i * uECC_X25519_COMB_D;
                 uint8_t bit = (uint8_t)(((unsigned)m[pos >> 3] >> (unsigned)(pos & 7)) & 1u);
                 idx |= (uint8_t)((bit ^ neg) << i);
             }
-#if uECC_USE_X25519_COMB_AFFINE2
-            /* Inline AVX2-compatible 64-byte CT scan (2 YMMs/entry, -33% loads). */
-            {
-                uint64_t one = 1u;
-                const uint64_t *p = tbl;
-                uint64_t cnt = (uint64_t)uECC_X25519_COMB_PTS;
-                uint64_t idx64 = (uint64_t)idx;
-                __asm__ volatile (
-                    "vpxor       %%ymm0, %%ymm0, %%ymm0\n\t"
-                    "vpxor       %%ymm1, %%ymm1, %%ymm1\n\t"
-                    "vmovq       %[idx], %%xmm2\n\t"
-                    "vpbroadcastq %%xmm2, %%ymm2\n\t"
-                    "vpxor       %%ymm3, %%ymm3, %%ymm3\n\t"
-                    "vmovq       %[one], %%xmm4\n\t"
-                    "vpbroadcastq %%xmm4, %%ymm4\n\t"
-                    "1:\n\t"
-                    "vpcmpeqq    %%ymm2, %%ymm3, %%ymm5\n\t"
-                    "vpand       0(%[p]), %%ymm5, %%ymm6\n\t"
-                    "vpor        %%ymm6, %%ymm0, %%ymm0\n\t"
-                    "vpand       32(%[p]), %%ymm5, %%ymm6\n\t"
-                    "vpor        %%ymm6, %%ymm1, %%ymm1\n\t"
-                    "vpaddq      %%ymm4, %%ymm3, %%ymm3\n\t"
-                    "addq        $64, %[p]\n\t"
-                    "decq        %[cnt]\n\t"
-                    "jnz         1b\n\t"
-                    "vmovdqu     %%ymm0, 0(%[out])\n\t"
-                    "vmovdqu     %%ymm1, 32(%[out])\n\t"
-                    : [p] "+&r"(p), [cnt] "+&r"(cnt)
-                    : [out] "r"(niels), [idx] "r"(idx64), [one] "r"(one)
-                    : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6",
-                      "cc", "memory"
-                );
-            }
-            x64_ifma_load_aff2_cneg(C, niels, (uint32_t)neg);
-            x64_ifma_ed_add_aff2(P, C);
-#else
             /* Inline AVX2-compatible 96-byte CT scan (valid under TARGET_IFMA). */
             {
                 uint64_t one = 1u;
@@ -1006,7 +873,6 @@ static void x64_ed25519_scalarmult_base_comb_ifma(uint64_t X_out[4],
                 );
             }
             x64_ifma_ed_add(P, C);
-#endif
         }
     }
 
@@ -1018,23 +884,18 @@ static void x64_ed25519_scalarmult_base_comb_ifma(uint64_t X_out[4],
         uECC_BARRIER_R(is_even);
         mask = (uint64_t)0 - is_even;
         uECC_BARRIER_G(mask);
-        for (u = 0; u < (unsigned)(4u * uECC_X25519_COMB_COORDS); ++u) {
+        for (u = 0; u < (unsigned)(4u * 3); ++u) {
             uint64_t id_w = (u == 0u || u == 4u) ? 1ull : 0ull;
             niels[u] = (neg_B[u] & mask) | (id_w & ~mask);
         }
     }
 #else
-    for (u = 0; u < (unsigned)(4u * uECC_X25519_COMB_COORDS); ++u) {
+    for (u = 0; u < (unsigned)(4u * 3); ++u) {
         niels[u] = neg_B[u];
     }
 #endif
-#if uECC_USE_X25519_COMB_AFFINE2
-    x64_ifma_load_aff2_cneg(C, niels, 0u);
-    x64_ifma_ed_add_aff2(P, C);
-#else
     x64_ifma_load_niels(C, niels);
     x64_ifma_ed_add(P, C);
-#endif
 #endif /* !uECC_C25519_COMB_ODD */
 
     {
@@ -1178,21 +1039,16 @@ static void x64_ed25519_double_scalarmult_ifma(uint64_t Rx_out[4],
                             uECC_LOOP_BARRIER(r);
                         }
                         pt = x25519_comb_table +
-                            ((size_t)t * (size_t)uECC_X25519_COMB_PTS + (size_t)idx) * (size_t)(4u * uECC_X25519_COMB_COORDS);
+                            ((size_t)t * (size_t)uECC_X25519_COMB_PTS + (size_t)idx) * (size_t)(4u * 3);
                     } else {
                         pt = x25519_comb_neg_B;
                     }
                     uECC_LOOP_BARRIER(neg);
-#if uECC_USE_X25519_COMB_AFFINE2
-                    x64_ifma_load_aff2_cneg(C, pt, (uint32_t)neg);
-                    x64_ifma_ed_add_aff2(P, C);
-#else
                     x64_ifma_load_niels(C, pt);
                     if (neg) {
                         x64_ifma_neg_cached(C, C);
                     }
                     x64_ifma_ed_add(P, C);
-#endif
                     uECC_LOOP_BARRIER(t);
                 }
             }
@@ -1228,10 +1084,6 @@ static void x64_ed25519_double_scalarmult_ifma(uint64_t Rx_out[4],
         if (i == spos) {
             int mag = (sd < 0) ? -sd : sd;
             unsigned idx = (unsigned)(mag >> 1);
-#if uECC_ED25519_VERIFY_COMB_REUSE && uECC_USE_X25519_COMB_AFFINE2
-            x64_ifma_load_aff2_cneg(C, B_odd + (size_t)idx * 16u, (uint32_t)(sd < 0));
-            x64_ifma_ed_add_aff2(P, C);
-#else
 #if uECC_ED25519_VERIFY_COMB_REUSE
             x64_ifma_load_niels(C, B_odd + (size_t)idx * 24u);
 #else
@@ -1241,7 +1093,6 @@ static void x64_ed25519_double_scalarmult_ifma(uint64_t Rx_out[4],
                 x64_ifma_neg_cached(C, C);
             }
             x64_ifma_ed_add(P, C);
-#endif
             --spos;
             sd = wmof_fn(s, &spos, wB);
         }
@@ -1298,12 +1149,6 @@ static void x64_ifma_ed_add_out(x64_u64x4 P[5], const x64_u64x4 C[5]) {
     x64_ifma_ed_add(P, C);
 }
 
-#if uECC_USE_X25519_COMB_AFFINE2
-uECC_MAYBE_UNUSED uECC_CT_NOINLINE uECC_X64_TARGET_IFMA
-static void x64_ifma_ed_add_aff2_out(x64_u64x4 P[5], const x64_u64x4 C[5]) {
-    x64_ifma_ed_add_aff2(P, C);
-}
-#endif
 
 uECC_MAYBE_UNUSED uECC_CT_NOINLINE uECC_X64_TARGET_IFMA
 static void x64_ifma_ed_dbl_out(x64_u64x4 P[5]) {
@@ -1548,19 +1393,14 @@ static void x64_ed25519_halfsize_scalarmult_ifma(
                             uECC_LOOP_BARRIER(r);
                         }
                         pt = x25519_comb_table +
-                            ((size_t)t * (size_t)uECC_X25519_COMB_PTS + (size_t)idx) * (size_t)(4u * uECC_X25519_COMB_COORDS);
+                            ((size_t)t * (size_t)uECC_X25519_COMB_PTS + (size_t)idx) * (size_t)(4u * 3);
                     } else {
                         pt = x25519_comb_neg_B;
                     }
                     uECC_LOOP_BARRIER(neg);
-#if uECC_USE_X25519_COMB_AFFINE2
-                    x64_ifma_load_aff2_cneg(C, pt, (uint32_t)neg);
-                    x64_ifma_ed_add_aff2_out(P, C);
-#else
                     x64_ifma_load_niels(C, pt);
                     if (neg) { x64_ifma_neg_cached(C, C); }
                     x64_ifma_ed_add_out(P, C);
-#endif
                     uECC_LOOP_BARRIER(t);
                 }
             }
