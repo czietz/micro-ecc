@@ -1141,7 +1141,7 @@ def build_jobs(avail, quick=False):
             add(f"rt_{a}_bp384_L2", a, ["-DuECC_OPTIMIZATION_LEVEL=2"], ("brainpoolP384r1",))
             add(f"rt_{a}_bp384_L6", a, ["-DuECC_OPTIMIZATION_LEVEL=6", "-DuECC_CONSTANT_TIME=1"], ("brainpoolP384r1",))
             add(f"rt_{a}_ct1_L6", a, ["-DuECC_OPTIMIZATION_LEVEL=6", "-DuECC_CONSTANT_TIME=1"], ("secp256r1",))
-            add(f"rt_{a}_glv_vm2", a, ["-DuECC_OPTIMIZATION_LEVEL=6", "-DuECC_SECP256K1_GLV=1", "-DuECC_VERIFY_METHOD=2"], ("secp256k1",))
+            add(f"rt_{a}_glv_vm3", a, ["-DuECC_OPTIMIZATION_LEVEL=6", "-DuECC_SECP256K1_GLV=1", "-DuECC_VERIFY_METHOD=3"], ("secp256k1",))
             add(f"rt_{a}_rec_L6", a, ["-DuECC_OPTIMIZATION_LEVEL=6", "-DuECC_SUPPORT_RECOVER_PUBKEY=1", "-DuECC_SUPPORT_NORMALIZE_SIGNATURE=1"], ("secp256r1", "secp256k1"))
             add(f"rt_{a}_x25519_L2", a, ["-DuECC_OPTIMIZATION_LEVEL=2", "-DuECC_SUPPORTS_x25519=1"], ())
             add(f"rt_{a}_x25519_L6", a, ["-DuECC_OPTIMIZATION_LEVEL=6", "-DuECC_SUPPORTS_x25519=1", "-DuECC_CONSTANT_TIME=1"], ())
@@ -1184,8 +1184,8 @@ def build_jobs(avail, quick=False):
         add(f"rt_{a}_comp0_L2", a, ["-DuECC_OPTIMIZATION_LEVEL=2", "-DuECC_SUPPORT_COMPRESSED_POINT=0"], ALL5)
         add(f"rt_{a}_ecdsa0_L6", a, ["-DuECC_OPTIMIZATION_LEVEL=6", "-DuECC_SUPPORTS_ECDSA=0"], ALL8)
         add(f"rt_{a}_sha_vli_L2", a, ["-DuECC_OPTIMIZATION_LEVEL=2", "-DuECC_SUPPORTS_SHA256=1", "-DuECC_SUPPORTS_SHA512=1", "-DuECC_SUPPORT_RECOVER_PUBKEY=1", "-DuECC_ENABLE_VLI_API=1"], ("secp256r1",))
-        add(f"rt_{a}_glv_vm1_k1", a, ["-DuECC_OPTIMIZATION_LEVEL=2", "-DuECC_SECP256K1_GLV=1", "-DuECC_VERIFY_METHOD=1"], ("secp256k1",))
-        add(f"rt_{a}_glv_vm2_mc5", a, ["-DuECC_OPTIMIZATION_LEVEL=6", "-DuECC_SECP256K1_GLV=1", "-DuECC_VERIFY_METHOD=2"], ALL5)
+        add(f"rt_{a}_glv_vm3_k1", a, ["-DuECC_OPTIMIZATION_LEVEL=2", "-DuECC_SECP256K1_GLV=1", "-DuECC_VERIFY_METHOD=3"], ("secp256k1",))
+        add(f"rt_{a}_glv_vm3_mc5", a, ["-DuECC_OPTIMIZATION_LEVEL=6", "-DuECC_SECP256K1_GLV=1", "-DuECC_VERIFY_METHOD=3"], ALL5)
 
     # Full pairwise option coverage on host
     pair_host = "x64_gcc" if "x64_gcc" in avail_set else ("x64_clang" if "x64_clang" in avail_set else None)
@@ -1196,22 +1196,22 @@ def build_jobs(avail, quick=False):
         for g in (0, 1, 2):
             add(f"rt_host_gcd{g}", pair_host, ["-DuECC_OPTIMIZATION_LEVEL=2", f"-DuECC_SAFEGCD={g}"], ALL5)
         for c in (0, 1, 2):
-            for mw in (0, 3, 4):
+            for mw in (0, 4, 5):
                 add(f"rt_host_c{c}_mw{mw}", pair_host, ["-DuECC_OPTIMIZATION_LEVEL=2", f"-DuECC_FIXED_BASE_COMB={c}", f"-DuECC_MULT_WINDOW={mw}"], ALL5)
-        for vm in (0, 1, 2, 3):
-            for glv in (0, 1):
+        for vm in (0, 3):
+            for glv in ((0,) if vm == 0 else (0, 1)):
                 add(f"rt_host_vm{vm}_glv{glv}", pair_host, ["-DuECC_OPTIMIZATION_LEVEL=2", f"-DuECC_VERIFY_METHOD={vm}", f"-DuECC_SECP256K1_GLV={glv}"], ALL5)
         add("rt_host_sink", pair_host, [
             "-DuECC_OPTIMIZATION_LEVEL=6", "-DuECC_CONSTANT_TIME=1",
-            "-DuECC_SUPPORT_COMPRESSED_POINT=0", "-DuECC_ENABLE_VLI_API=1", "-DuECC_SECP256K1_GLV=1", "-DuECC_VERIFY_METHOD=2",
+            "-DuECC_SUPPORT_COMPRESSED_POINT=0", "-DuECC_ENABLE_VLI_API=1", "-DuECC_SECP256K1_GLV=1", "-DuECC_VERIFY_METHOD=3",
         ], ALL5)
         for L in range(7):
             add(f"rt_host_bp_L{L}", pair_host, [f"-DuECC_OPTIMIZATION_LEVEL={L}"], ("brainpoolP256r1", "brainpoolP384r1"))
         add("rt_host_bp_noint128_L6", pair_host, ["-DuECC_OPTIMIZATION_LEVEL=6", "-DSUPPORTS_INT128=0"], ALL8)
         add("rt_host_reconly_L2", pair_host, ["-DuECC_OPTIMIZATION_LEVEL=2", "-DuECC_SUPPORT_RECOVER_PUBKEY=1"], ALL8)
         add("rt_host_normonly_L2", pair_host, ["-DuECC_OPTIMIZATION_LEVEL=2", "-DuECC_SUPPORT_NORMALIZE_SIGNATURE=1"], ALL8)
-        for vm in (0, 1, 2, 3):
-            for glv in (0, 1):
+        for vm in (0, 3):
+            for glv in ((0,) if vm == 0 else (0, 1)):
                 add(f"rt_host_rec_vm{vm}_glv{glv}", pair_host, ["-DuECC_OPTIMIZATION_LEVEL=2", f"-DuECC_VERIFY_METHOD={vm}", f"-DuECC_SECP256K1_GLV={glv}", "-DuECC_SUPPORT_RECOVER_PUBKEY=1", "-DuECC_SUPPORT_NORMALIZE_SIGNATURE=1"], ALL8)
 
     for g in (0, 1, 2):
@@ -1259,14 +1259,13 @@ def build_jobs(avail, quick=False):
         add(f"rt_{a}_vli_mc5_ct1_L6", a, ["-DuECC_OPTIMIZATION_LEVEL=6", "-DuECC_CONSTANT_TIME=1", "-DuECC_ENABLE_VLI_API=1"], ("secp160r1", "secp256r1") if a.startswith("msp430") else ALL5)
         add(f"rt_{a}_ecdsa0_L6", a, ["-DuECC_OPTIMIZATION_LEVEL=6", "-DuECC_SUPPORTS_ECDSA=0"], ("secp256r1",))
         add(f"rt_{a}_sha_L2", a, ["-DuECC_OPTIMIZATION_LEVEL=2", "-DuECC_SUPPORTS_SHA256=1", "-DuECC_SUPPORTS_SHA512=1", "-DuECC_SUPPORT_RECOVER_PUBKEY=1"], ("secp256r1",))
-        add(f"rt_{a}_glv_vm1", a, ["-DuECC_OPTIMIZATION_LEVEL=2", "-DuECC_SECP256K1_GLV=1", "-DuECC_VERIFY_METHOD=1"], ("secp256k1",))
-        add(f"rt_{a}_glv_vm2", a, ["-DuECC_OPTIMIZATION_LEVEL=6", "-DuECC_SECP256K1_GLV=1", "-DuECC_VERIFY_METHOD=2"], ("secp256k1",))
+        add(f"rt_{a}_glv_vm3", a, ["-DuECC_OPTIMIZATION_LEVEL=2", "-DuECC_SECP256K1_GLV=1", "-DuECC_VERIFY_METHOD=3"], ("secp256k1",))
         add(f"rt_{a}_mont0_L2", a, ["-DuECC_OPTIMIZATION_LEVEL=2", "-DuECC_P256_MONTGOMERY=0"], ("secp256r1",))
         add(f"rt_{a}_sq1_L1", a, ["-DuECC_OPTIMIZATION_LEVEL=1", "-DuECC_SQUARE_FUNC=1"], ("secp256r1",))
         add(f"rt_{a}_gcd2_L2", a, ["-DuECC_OPTIMIZATION_LEVEL=2", "-DuECC_SAFEGCD=2"], ("secp256r1",))
         if not no_gcd1:
             add(f"rt_{a}_gcd1_L2", a, ["-DuECC_OPTIMIZATION_LEVEL=2", "-DuECC_SAFEGCD=1"], ("secp256r1",))
-        add(f"rt_{a}_c1_mw3_vm2", a, ["-DuECC_OPTIMIZATION_LEVEL=2", "-DuECC_FIXED_BASE_COMB=1", "-DuECC_MULT_WINDOW=3", "-DuECC_VERIFY_METHOD=2"], ("secp256r1",))
+        add(f"rt_{a}_c1_mw4_vm3", a, ["-DuECC_OPTIMIZATION_LEVEL=2", "-DuECC_FIXED_BASE_COMB=1", "-DuECC_MULT_WINDOW=4", "-DuECC_VERIFY_METHOD=3"], ("secp256r1",))
 
     # Extra platform-specific checks
     for a in ("arm_m4", "arm32_qemu", "dspic33a", "mips"):
@@ -1544,10 +1543,10 @@ def main():
             "-DuECC_SUPPORTS_SHA256=1", "-DuECC_FIXED_BASE_COMB=0",
         ]) + san_flags
         upstream_jobs.append(("test_sign_r_mod_n.c", 0, rmod_base + ("-DuECC_VERIFY_METHOD=0",), "_rec0"))
-        upstream_jobs.append(("test_sign_r_mod_n.c", 2, rmod_base + ("-DuECC_VERIFY_METHOD=1",), "_rec0"))
-        upstream_jobs.append(("test_sign_r_mod_n.c", 2, rmod_base + ("-DuECC_VERIFY_METHOD=1", "-DuECC_SUPPORT_RECOVER_PUBKEY=1"), "_rec1"))
-        upstream_jobs.append(("test_sign_r_mod_n.c", 6, rmod_base + ("-DuECC_VERIFY_METHOD=2", "-DuECC_SECP256K1_GLV=1"), "_rec0_mw4_vm2"))
-        upstream_jobs.append(("test_sign_r_mod_n.c", 6, rmod_base + ("-DuECC_VERIFY_METHOD=1", "-DuECC_CONSTANT_TIME=1"), "_rec0_ct1"))
+        upstream_jobs.append(("test_sign_r_mod_n.c", 2, rmod_base + ("-DuECC_VERIFY_METHOD=0",), "_rec0"))
+        upstream_jobs.append(("test_sign_r_mod_n.c", 2, rmod_base + ("-DuECC_VERIFY_METHOD=0", "-DuECC_SUPPORT_RECOVER_PUBKEY=1"), "_rec1"))
+        upstream_jobs.append(("test_sign_r_mod_n.c", 6, rmod_base + ("-DuECC_VERIFY_METHOD=0", "-DuECC_MULT_WINDOW=4"), "_rec0_mw4"))
+        upstream_jobs.append(("test_sign_r_mod_n.c", 6, rmod_base + ("-DuECC_VERIFY_METHOD=0", "-DuECC_CONSTANT_TIME=1"), "_rec0_ct1"))
         upstream_jobs.append(("test_sign_r_mod_n.c", 2, rmod_base + ("-DuECC_VERIFY_METHOD=0", "-DuECC_RFC6979_CONFORMANT=0"), "_rec0_rfc0"))
         for ws in (1, 2, 4):
             upstream_jobs.append((

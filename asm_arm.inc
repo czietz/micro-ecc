@@ -652,12 +652,7 @@ uECC_ARM_MULT_UNROLL_FN(uint32_t *result,
         RESUME_SYNTAX
         : "+r" (r0), "+r" (r1), "+r" (r2)
         :
-#if uECC_ARM_VFP_CACHE && uECC_ARM_USE_UMAAL && uECC_ARM_NEED_8 && !uECC_ARM_NEED_5 && !uECC_ARM_NEED_MULT_6 && !uECC_ARM_NEED_7
-        : "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10", "r11", "r12", "r14",
-          "s0", "s1", "s2", "s3", "s4", "s5", "s6", "s7", "cc", "memory"
-#else
         : "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10", "r11", "r12", "r14", "cc", "memory"
-#endif
     );
     }
 }
@@ -1571,9 +1566,6 @@ uECC_VLI_API uECC_word_t uECC_vli_sub(uECC_word_t *result,
 #endif
 #endif
 
-#if uECC_USE_ARM_MVE
-#include "asm_arm_mve.inc"
-#endif
 #if uECC_USE_ARM_NEON
 #include "asm_arm_neon.inc"
 #endif
@@ -1593,20 +1585,6 @@ uECC_VLI_API void uECC_vli_mult(
     if (num_words <= 0) {
         return;
     }
-#endif
-#if uECC_USE_ARM_MVE && !defined(asm_mult)
-#if uECC_ARM_NEED_8 || uECC_ENABLE_VLI_API
-    if (num_words == 8) {
-        mve_vli_mult_8(result, left, right);
-        return;
-    }
-#endif
-#if uECC_ARM_NEED_12 || uECC_ENABLE_VLI_API
-    if (num_words == 12) {
-        mve_vli_mult_12(result, left, right);
-        return;
-    }
-#endif
 #endif
 #if (uECC_PLATFORM != uECC_arm_thumb)
     {
@@ -1792,20 +1770,6 @@ uECC_VLI_API void uECC_vli_square(
     if (num_words <= 0) {
         return;
     }
-#endif
-#if uECC_USE_ARM_MVE && !defined(asm_square)
-#if uECC_ARM_NEED_8 || uECC_ENABLE_VLI_API
-    if (num_words == 8) {
-        mve_vli_mult_8(result, left, left);
-        return;
-    }
-#endif
-#if uECC_ARM_NEED_12 || uECC_ENABLE_VLI_API
-    if (num_words == 12) {
-        mve_vli_mult_12(result, left, left);
-        return;
-    }
-#endif
 #endif
 #if (uECC_PLATFORM != uECC_arm_thumb)
     {

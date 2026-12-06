@@ -2603,188 +2603,6 @@ static void x64_mont_redc_6_base(uint64_t *result,
     result[3] = t3; result[4] = t4; result[5] = t5;
 }
 
-#if uECC_USE_X64_MONT6_BASE
-/* Fused 6-word CIOS Montgomery multiply (baseline mulq/addq/adcq, 13 GPRs, zero stack
-   product buffer): preloads a[0..5] and m0inv into XMM registers so the 6-word accumulator
-   stays register-resident across all 6 iterations. */
-uECC_MAYBE_UNUSED
-static void x64_mont_mult_6_base(uint64_t *result,
-                                 const uint64_t *a,
-                                 const uint64_t *b,
-                                 const uint64_t *mod,
-                                 uint64_t m0inv) {
-    uint64_t t0, t1, t2, t3, t4, t5, t6, c0, top;
-    uint64_t a0 = a[0], a1 = a[1], a2 = a[2], a3 = a[3], a4 = a[4], a5 = a[5];
-#define X64_MM6_BASE_RED(U0, U1, U2, U3, U4, U5, U6) \
-        "movq   %[m0inv], %%rax\n\t" \
-        "imulq  %[" #U0 "], %%rax\n\t" \
-        "movq   %%rax, %%xmm0\n\t" \
-        "mulq   0(%[m])\n\t" \
-        "addq   %%rax, %[" #U0 "]\n\t" \
-        "movq   %%rdx, %[c0]\n\t" \
-        "adcq   $0, %[c0]\n\t" \
-        "movq   %%xmm0, %[" #U0 "]\n\t" \
-        "movq   %[" #U0 "], %%rax\n\t" \
-        "mulq   8(%[m])\n\t" \
-        "addq   %[c0], %[" #U1 "]\n\t" \
-        "movl   $0, %k[c0]\n\t" \
-        "adcq   $0, %[c0]\n\t" \
-        "addq   %%rax, %[" #U1 "]\n\t" \
-        "adcq   %%rdx, %[c0]\n\t" \
-        "movq   %[" #U0 "], %%rax\n\t" \
-        "mulq   16(%[m])\n\t" \
-        "addq   %[c0], %[" #U2 "]\n\t" \
-        "movl   $0, %k[c0]\n\t" \
-        "adcq   $0, %[c0]\n\t" \
-        "addq   %%rax, %[" #U2 "]\n\t" \
-        "adcq   %%rdx, %[c0]\n\t" \
-        "movq   %[" #U0 "], %%rax\n\t" \
-        "mulq   24(%[m])\n\t" \
-        "addq   %[c0], %[" #U3 "]\n\t" \
-        "movl   $0, %k[c0]\n\t" \
-        "adcq   $0, %[c0]\n\t" \
-        "addq   %%rax, %[" #U3 "]\n\t" \
-        "adcq   %%rdx, %[c0]\n\t" \
-        "movq   %[" #U0 "], %%rax\n\t" \
-        "mulq   32(%[m])\n\t" \
-        "addq   %[c0], %[" #U4 "]\n\t" \
-        "movl   $0, %k[c0]\n\t" \
-        "adcq   $0, %[c0]\n\t" \
-        "addq   %%rax, %[" #U4 "]\n\t" \
-        "adcq   %%rdx, %[c0]\n\t" \
-        "movq   %[" #U0 "], %%rax\n\t" \
-        "mulq   40(%[m])\n\t" \
-        "addq   %[c0], %[" #U5 "]\n\t" \
-        "movl   $0, %k[c0]\n\t" \
-        "adcq   $0, %[c0]\n\t" \
-        "addq   %%rax, %[" #U5 "]\n\t" \
-        "adcq   %%rdx, %[c0]\n\t" \
-        "addq   %[c0], %[" #U6 "]\n\t" \
-        "adcq   $0, %[top]\n\t"
-#define X64_MM6_BASE_STEP(AXMM, U0, U1, U2, U3, U4, U5, U6) \
-        "movq   %[top], %[" #U6 "]\n\t" \
-        "movq   " #AXMM ", %[top]\n\t" \
-        "movq   %[top], %%rax\n\t" \
-        "mulq   0(%[b])\n\t" \
-        "addq   %%rax, %[" #U0 "]\n\t" \
-        "movq   %%rdx, %[c0]\n\t" \
-        "adcq   $0, %[c0]\n\t" \
-        "movq   %[top], %%rax\n\t" \
-        "mulq   8(%[b])\n\t" \
-        "addq   %[c0], %[" #U1 "]\n\t" \
-        "movl   $0, %k[c0]\n\t" \
-        "adcq   $0, %[c0]\n\t" \
-        "addq   %%rax, %[" #U1 "]\n\t" \
-        "adcq   %%rdx, %[c0]\n\t" \
-        "movq   %[top], %%rax\n\t" \
-        "mulq   16(%[b])\n\t" \
-        "addq   %[c0], %[" #U2 "]\n\t" \
-        "movl   $0, %k[c0]\n\t" \
-        "adcq   $0, %[c0]\n\t" \
-        "addq   %%rax, %[" #U2 "]\n\t" \
-        "adcq   %%rdx, %[c0]\n\t" \
-        "movq   %[top], %%rax\n\t" \
-        "mulq   24(%[b])\n\t" \
-        "addq   %[c0], %[" #U3 "]\n\t" \
-        "movl   $0, %k[c0]\n\t" \
-        "adcq   $0, %[c0]\n\t" \
-        "addq   %%rax, %[" #U3 "]\n\t" \
-        "adcq   %%rdx, %[c0]\n\t" \
-        "movq   %[top], %%rax\n\t" \
-        "mulq   32(%[b])\n\t" \
-        "addq   %[c0], %[" #U4 "]\n\t" \
-        "movl   $0, %k[c0]\n\t" \
-        "adcq   $0, %[c0]\n\t" \
-        "addq   %%rax, %[" #U4 "]\n\t" \
-        "adcq   %%rdx, %[c0]\n\t" \
-        "movq   %[top], %%rax\n\t" \
-        "mulq   40(%[b])\n\t" \
-        "addq   %[c0], %[" #U5 "]\n\t" \
-        "movl   $0, %k[c0]\n\t" \
-        "adcq   $0, %[c0]\n\t" \
-        "addq   %%rax, %[" #U5 "]\n\t" \
-        "adcq   %%rdx, %[c0]\n\t" \
-        "xorl   %k[top], %k[top]\n\t" \
-        "addq   %[c0], %[" #U6 "]\n\t" \
-        "adcq   $0, %[top]\n\t" \
-        X64_MM6_BASE_RED(U0, U1, U2, U3, U4, U5, U6)
-    __asm__ volatile (
-        "movq   %[a0], %[top]\n\t"
-        "movq   %[top], %%rax\n\t"
-        "mulq   0(%[b])\n\t"
-        "movq   %%rax, %[t0]\n\t"
-        "movq   %%rdx, %[t1]\n\t"
-        "movq   %[top], %%rax\n\t"
-        "mulq   8(%[b])\n\t"
-        "xorl   %k[t2], %k[t2]\n\t"
-        "addq   %%rax, %[t1]\n\t"
-        "adcq   %%rdx, %[t2]\n\t"
-        "movq   %[top], %%rax\n\t"
-        "mulq   16(%[b])\n\t"
-        "xorl   %k[t3], %k[t3]\n\t"
-        "addq   %%rax, %[t2]\n\t"
-        "adcq   %%rdx, %[t3]\n\t"
-        "movq   %[top], %%rax\n\t"
-        "mulq   24(%[b])\n\t"
-        "xorl   %k[t4], %k[t4]\n\t"
-        "addq   %%rax, %[t3]\n\t"
-        "adcq   %%rdx, %[t4]\n\t"
-        "movq   %[top], %%rax\n\t"
-        "mulq   32(%[b])\n\t"
-        "xorl   %k[t5], %k[t5]\n\t"
-        "addq   %%rax, %[t4]\n\t"
-        "adcq   %%rdx, %[t5]\n\t"
-        "movq   %[top], %%rax\n\t"
-        "mulq   40(%[b])\n\t"
-        "xorl   %k[t6], %k[t6]\n\t"
-        "addq   %%rax, %[t5]\n\t"
-        "adcq   %%rdx, %[t6]\n\t"
-        "xorl   %k[top], %k[top]\n\t"
-        X64_MM6_BASE_RED(t0, t1, t2, t3, t4, t5, t6)
-        X64_MM6_BASE_STEP(%[a1], t1, t2, t3, t4, t5, t6, t0)
-        X64_MM6_BASE_STEP(%[a2], t2, t3, t4, t5, t6, t0, t1)
-        X64_MM6_BASE_STEP(%[a3], t3, t4, t5, t6, t0, t1, t2)
-        X64_MM6_BASE_STEP(%[a4], t4, t5, t6, t0, t1, t2, t3)
-        X64_MM6_BASE_STEP(%[a5], t5, t6, t0, t1, t2, t3, t4)
-        "movq    %[t6], %%xmm0\n\t"
-        "movq    %[t0], %%xmm1\n\t"
-        "movq    %[t1], %%xmm2\n\t"
-        "movq    %[t2], %%xmm3\n\t"
-        "movq    %[t3], %%xmm4\n\t"
-        "movq    %[t4], %%xmm5\n\t"
-        "subq    0(%[m]), %[t6]\n\t"
-        "sbbq    8(%[m]), %[t0]\n\t"
-        "sbbq    16(%[m]), %[t1]\n\t"
-        "sbbq    24(%[m]), %[t2]\n\t"
-        "sbbq    32(%[m]), %[t3]\n\t"
-        "sbbq    40(%[m]), %[t4]\n\t"
-        "sbbq    $0, %[top]\n\t"
-        "movq    %%xmm0, %[c0]\n\t"
-        "cmovcq  %[c0], %[t6]\n\t"
-        "movq    %%xmm1, %[c0]\n\t"
-        "cmovcq  %[c0], %[t0]\n\t"
-        "movq    %%xmm2, %[c0]\n\t"
-        "cmovcq  %[c0], %[t1]\n\t"
-        "movq    %%xmm3, %[c0]\n\t"
-        "cmovcq  %[c0], %[t2]\n\t"
-        "movq    %%xmm4, %[c0]\n\t"
-        "cmovcq  %[c0], %[t3]\n\t"
-        "movq    %%xmm5, %[c0]\n\t"
-        "cmovcq  %[c0], %[t4]\n\t"
-        : [t0] "=&r"(t0), [t1] "=&r"(t1), [t2] "=&r"(t2),
-          [t3] "=&r"(t3), [t4] "=&r"(t4), [t5] "=&r"(t5), [t6] "=&r"(t6),
-          [c0] "=&r"(c0), [top] "=&r"(top)
-        : [b] "r"(b), [m] "r"(mod), [m0inv] "x"(m0inv),
-          [a0] "x"(a0), [a1] "x"(a1), [a2] "x"(a2), [a3] "x"(a3), [a4] "x"(a4), [a5] "x"(a5)
-        : "rax", "rdx", "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5",
-          "cc", "memory"
-    );
-#undef X64_MM6_BASE_RED
-#undef X64_MM6_BASE_STEP
-    result[0] = t6; result[1] = t0; result[2] = t1;
-    result[3] = t2; result[4] = t3; result[5] = t4;
-}
-#endif /* uECC_USE_X64_MONT6_BASE */
 #endif /* !uECC_X64_STATIC_ADX */
 #endif /* uECC_X64_NEED_6 */
 
@@ -2890,22 +2708,14 @@ static void uECC_vli_mont_mult(uECC_word_t *result,
         if (uECC_X64_HAS_ADX()) {
             x64_mont_mult_6_adx(result, left, right, mod, (uint64_t)m0inv);
         } else {
-#if uECC_USE_X64_MONT6_BASE
-            x64_mont_mult_6_base(result, left, right, mod, (uint64_t)m0inv);
-#else
             uint64_t prod[12];
             x64_mult_6_base(prod, left, right);
             x64_mont_redc_6_base(result, prod, mod, (uint64_t)m0inv);
-#endif
         }
-#else
-#if uECC_USE_X64_MONT6_BASE
-        x64_mont_mult_6_base(result, left, right, mod, (uint64_t)m0inv);
 #else
         uint64_t prod[12];
         x64_mult_6_base(prod, left, right);
         x64_mont_redc_6_base(result, prod, mod, (uint64_t)m0inv);
-#endif
 #endif
         return;
     }

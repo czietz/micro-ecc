@@ -1,4 +1,4 @@
-/* uECC_SAFEGCD_VT / uECC_MODINV_PUB_BINARY: see optimization-levels.inc. */
+/* uECC_SAFEGCD_VT: see optimization-levels.inc. */
 #if !uECC_SAFEGCD
     #undef uECC_SAFEGCD_VT
     #define uECC_SAFEGCD_VT 0
@@ -10,7 +10,7 @@
     (uECC_SAFEGCD && (uECC_CONSTANT_TIME || !uECC_SAFEGCD_VT || \
                       (uECC_SUPPORTS_CURVE25519 && uECC_X25519_USE_SAFEGCD)))
 /* Binary extended Euclid needed? */
-#define uECC_MODINV_BINARY (!uECC_SAFEGCD || uECC_MODINV_PUB_BINARY)
+#define uECC_MODINV_BINARY (!uECC_SAFEGCD)
 
 /* Number of trailing zero bits of a nonzero 32-bit value (for the variable-time divsteps).
    VT_CTZ32_FUNC defines the portable fallback where it is used. */
@@ -2043,11 +2043,7 @@ static void vli_modInv_update(uECC_word_t *uv,
 
 /* Computes result = (1 / input) % mod. All VLIs are the same size.
    See "From Euclid's GCD to Montgomery Multiplication to the Great Divide" */
-#if !uECC_SAFEGCD
 uECC_VLI_API void uECC_vli_modInv(uECC_word_t *result,
-#else
-uECC_MAYBE_UNUSED static void vli_modInv_binary(uECC_word_t *result,
-#endif
                               const uECC_word_t *input,
                               const uECC_word_t *mod,
                               wordcount_t num_words) {
@@ -2123,12 +2119,9 @@ uECC_VLI_API void uECC_vli_modInv(uECC_word_t *result,
 
 /* vli_modInv_pub(): inversion of public data (always allowed to be variable time).
    uECC_PUB_INV_DISTINCT is 1 if it is a different algorithm than uECC_vli_modInv(). */
-#define uECC_PUB_INV_DISTINCT ((uECC_MODINV_PUB_BINARY && uECC_SAFEGCD) || \
-                               (uECC_SAFEGCD_VT && uECC_SAFEGCD_CT))
+#define uECC_PUB_INV_DISTINCT (uECC_SAFEGCD_VT && uECC_SAFEGCD_CT)
 #if !uECC_PUB_INV_DISTINCT
     #define vli_modInv_pub uECC_vli_modInv
-#elif uECC_MODINV_PUB_BINARY
-    #define vli_modInv_pub vli_modInv_binary
 #else
     #define vli_modInv_pub vli_modInv_vt
 #endif

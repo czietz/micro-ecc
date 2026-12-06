@@ -195,11 +195,6 @@ uECC_NOINLINE static void fe25519_canonical(uECC_word_t *a) {
 #endif
 #if uECC_IS_ARM32_OR_THUMB2 || uECC_IS_ARM_THUMB
     #include "asm_x25519_arm.inc"
-    #if uECC_USE_ARM_MVE
-        #define uECC_ASM_ARM_MVE_X25519 1
-        #include "asm_arm_mve.inc"
-        #undef uECC_ASM_ARM_MVE_X25519
-    #endif
     #if uECC_USE_ARM_NEON
         #define uECC_ASM_ARM_NEON_X25519 1
         #include "asm_arm_neon.inc"
@@ -267,21 +262,6 @@ uECC_NOINLINE static void fe25519_canonical(uECC_word_t *a) {
 #endif
 #ifndef asm_x25519_x64_ifma
     #define asm_x25519_x64_ifma 0
-#endif
-#if uECC_X25519_X64_AVX2
-    #include "asm_x25519_x64_avx2.inc"
-#endif
-#ifndef asm_x25519_x64_avx2
-    #define asm_x25519_x64_avx2 0
-#endif
-#if uECC_RV_REDUNDANT && uECC_IS_RISCV64_ASM && (uECC_OPTIMIZATION_LEVEL >= 1) && !uECC_USE_RVV
-    #include "asm_x25519_riscv_51.inc"
-#endif
-#ifndef asm_x25519_arm_mve
-    #define asm_x25519_arm_mve 0
-#endif
-#ifndef asm_x25519_rv64_51
-    #define asm_x25519_rv64_51 0
 #endif
 #ifndef asm_x25519_rvv
     #define asm_x25519_rvv 0
@@ -1902,11 +1882,6 @@ uECC_NOINLINE
 static void fe25519_pow250m1(uECC_word_t *out250,
                                            uECC_word_t *out11,
                                            const uECC_word_t *z) {
-#if asm_x25519_rv64_51
-    rv64_fe51_pow250m1(out250, out11, z);
-#elif asm_x25519_arm_mve
-    mve_fe25519_pow250m1(out250, out11, z);
-#else
 #if uECC_LOW_RAM_CT
     /* Uses only 2 local field elements (t0, t1) + out250 as scratch after z is consumed
        (safe even when out250 == z; requires out250 != out11). Saves 64 B stack. */
@@ -2045,7 +2020,6 @@ static void fe25519_pow250m1(uECC_word_t *out250,
     fe25519_mul(out250, t2, t1);     /* z^(2^250 - 1) */
 #endif
 #endif
-#endif /* asm_x25519_rv64_51 */
 }
 #endif /* !uECC_X25519_USE_SAFEGCD || uECC_SUPPORTS_ed25519 */
 
@@ -2219,7 +2193,7 @@ uECC_NOINLINE static void x25519_scalarmult(uint8_t out[32],
 
 #if !uECC_X25519_COMB
     if (base_is_9) {
-#if asm_x25519_x64_ifma || asm_x25519_x64_avx2 || asm_x25519_x64_ladder_adx || asm_x25519_rv64_51 || asm_x25519_arm_mve || asm_x25519_rvv || asm_x25519_arm_neon
+#if asm_x25519_x64_ifma || asm_x25519_x64_ladder_adx || asm_x25519_rvv || asm_x25519_arm_neon
         uECC_vli_clear(x1, uECC_X25519_WORDS);
         x1[0] = 9u;
         uECC_vli_set(X3_PTR, x1, uECC_X25519_WORDS);
@@ -2234,14 +2208,10 @@ uECC_NOINLINE static void x25519_scalarmult(uint8_t out[32],
         uECC_vli_set(X3_PTR, x1, uECC_X25519_WORDS);
     }
 
-#if asm_x25519_rv64_51 || asm_x25519_arm_mve || asm_x25519_rvv || asm_x25519_arm_neon
+#if asm_x25519_rvv || asm_x25519_arm_neon
     (void)swap; (void)t; (void)tmp1;
     (void)fe25519_random_z(Z3_PTR);
-#if asm_x25519_rv64_51
-    rv64_x25519_ladder_51(X2_PTR, Z2_PTR, x1, Z3_PTR, k,
-#elif asm_x25519_arm_mve
-    mve_x25519_ladder(X2_PTR, Z2_PTR, x1, Z3_PTR, k,
-#elif asm_x25519_rvv
+#if asm_x25519_rvv
     rvv_x25519_ladder(X2_PTR, Z2_PTR, x1, Z3_PTR, k,
 #else
     neon_x25519_ladder(X2_PTR, Z2_PTR, x1, Z3_PTR, k,
@@ -2266,18 +2236,6 @@ uECC_NOINLINE static void x25519_scalarmult(uint8_t out[32],
     if (uECC_X64_HAS_IFMA()) {
         (void)fe25519_random_z(Z3_PTR);
         x64_x25519_ladder_ifma(X2_PTR, Z2_PTR, x1, Z3_PTR, k);
-        fe25519_inv(tmp0, Z2_PTR);
-        fe25519_mul(X2_PTR, X2_PTR, tmp0);
-        fe25519_canonical(X2_PTR);
-        fe25519_to_bytes(out, X2_PTR);
-        return;
-    }
-#endif
-#if asm_x25519_x64_avx2
-    if (uECC_X64_HAS_AVX2()) {
-        (void)fe25519_random_z(Z3_PTR);
-        fe25519_mul(X3_PTR, x1, Z3_PTR);
-        x64_x25519_ladder_avx2(X2_PTR, Z2_PTR, x1, X3_PTR, Z3_PTR, k);
         fe25519_inv(tmp0, Z2_PTR);
         fe25519_mul(X2_PTR, X2_PTR, tmp0);
         fe25519_canonical(X2_PTR);
@@ -2444,7 +2402,7 @@ uECC_NOINLINE static void x25519_scalarmult(uint8_t out[32],
     #undef Z2_PTR
     #undef X3_PTR
     #undef Z3_PTR
-#endif /* asm_x25519_rv64_51 */
+#endif /* asm_x25519_rvv || asm_x25519_arm_neon */
 }
 
 #endif /* uECC_SUPPORTS_x25519 */
@@ -2951,7 +2909,7 @@ static void c25519_comb_encode_odd(uint8_t m[33], const uint8_t scalar[32]) {
 #endif
 }
 
-#if (uECC_PLATFORM == uECC_x86_64) && !asm_x25519_rv64_51
+#if (uECC_PLATFORM == uECC_x86_64)
 /* Keep the one-time comb init from inlining 3 copies of x64 asm fe25519_mul (~2.4 KB). */
 uECC_CT_NOINLINE static void c25519_fe_mul_comb_init(uECC_word_t *r,
                                                   const uECC_word_t *a,
@@ -2970,15 +2928,11 @@ static void ed25519_scalarmult_base_comb(uECC_word_t *X,
                                          uECC_word_t *Z,
                                          const uint8_t scalar[32],
                                          int need_X) {
-#if asm_x25519_rv64_51 || asm_x25519_arm_mve || asm_x25519_rvv || asm_x25519_arm_neon
+#if asm_x25519_rvv || asm_x25519_arm_neon
     uint8_t m[33];
     c25519_comb_encode_odd(m, scalar);
     (void)fe25519_random_z(Z);
-#if asm_x25519_rv64_51
-    rv64_ed25519_scalarmult_base_comb_51(X, Y, Z, Z, m, x25519_comb_table, need_X);
-#elif asm_x25519_arm_mve
-    mve_ed25519_scalarmult_base_comb(X, Y, Z, Z, m, x25519_comb_table, need_X);
-#elif asm_x25519_rvv
+#if asm_x25519_rvv
     rvv_ed25519_scalarmult_base_comb(X, Y, Z, Z, m, x25519_comb_table, need_X);
 #else
     neon_ed25519_scalarmult_base_comb(X, Y, Z, Z, m, x25519_comb_table, need_X);
@@ -2997,14 +2951,6 @@ static void ed25519_scalarmult_base_comb(uECC_word_t *X,
     if (uECC_X64_HAS_IFMA()) {
         (void)fe25519_random_z(Z);
         x64_ed25519_scalarmult_base_comb_ifma(X, Y, Z, Z, m, x25519_comb_table);
-        X64_WIPE(m);
-        return;
-    }
-#endif
-#if asm_x25519_x64_avx2
-    if (uECC_X64_HAS_AVX2()) {
-        (void)fe25519_random_z(Z);
-        x64_ed25519_scalarmult_base_comb_avx2(X, Y, Z, Z, m, x25519_comb_table);
         X64_WIPE(m);
         return;
     }
@@ -3057,7 +3003,7 @@ static void ed25519_scalarmult_base_comb(uECC_word_t *X,
             }
         }
     }
-#endif /* asm_x25519_rv64_51 */
+#endif /* asm_x25519_rvv || asm_x25519_arm_neon */
 }
 #else /* !uECC_C25519_COMB_ODD */
 #if uECC_SUPPORTS_ed25519
@@ -3068,15 +3014,9 @@ static void ed25519_scalarmult_base_comb(uECC_word_t *X,
                                                        uECC_word_t *Z,
                                                        const uint8_t scalar[32],
                                                        int need_X) {
-#if asm_x25519_rv64_51 || asm_x25519_arm_mve || asm_x25519_rvv || asm_x25519_arm_neon
+#if asm_x25519_rvv || asm_x25519_arm_neon
     (void)fe25519_random_z(Z);
-#if asm_x25519_rv64_51
-    rv64_ed25519_scalarmult_base_comb_51(X, Y, Z, Z, scalar,
-                                         x25519_comb_table, x25519_comb_neg_B, need_X);
-#elif asm_x25519_arm_mve
-    mve_ed25519_scalarmult_base_comb(X, Y, Z, Z, scalar,
-                                     x25519_comb_neg_B, x25519_comb_table, need_X);
-#elif asm_x25519_rvv
+#if asm_x25519_rvv
     rvv_ed25519_scalarmult_base_comb(X, Y, Z, Z, scalar,
                                      x25519_comb_neg_B, x25519_comb_table, need_X);
 #else
@@ -3112,14 +3052,6 @@ static void ed25519_scalarmult_base_comb(uECC_word_t *X,
     if (uECC_X64_HAS_IFMA()) {
         (void)fe25519_random_z(Z);
         x64_ed25519_scalarmult_base_comb_ifma(X, Y, Z, Z, scalar,
-                                              x25519_comb_table, x25519_comb_neg_B);
-        return;
-    }
-#endif
-#if asm_x25519_x64_avx2
-    if (uECC_X64_HAS_AVX2()) {
-        (void)fe25519_random_z(Z);
-        x64_ed25519_scalarmult_base_comb_avx2(X, Y, Z, Z, scalar,
                                               x25519_comb_table, x25519_comb_neg_B);
         return;
     }
@@ -3179,7 +3111,7 @@ static void ed25519_scalarmult_base_comb(uECC_word_t *X,
 #else
     ed25519_ge_add_niels(X, Y, Z, T, niels, t0, t1, t2, 0, need_X);
 #endif
-#endif /* asm_x25519_rv64_51 */
+#endif /* asm_x25519_rvv || asm_x25519_arm_neon */
 }
 #endif /* uECC_C25519_COMB_ODD */
 #endif /* asm_ed25519_scalarmult_base_desktop */

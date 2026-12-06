@@ -50,7 +50,7 @@ option(UECC_SUPPORTS_SHA512           "Enable built-in SHA-512 uECC_HashContext 
 set(UECC_PLATFORM        "" CACHE STRING "Override uECC_PLATFORM (empty = auto-detect)")
 set(UECC_WORD_SIZE       "" CACHE STRING "Override uECC_WORD_SIZE: 1, 2, 4, or 8 (empty = auto-detect)")
 set(UECC_SHA512_CTX_SIZE "" CACHE STRING "Override uECC_SHA512_CTX_SIZE when uECC_ED25519_BUILTIN_SHA512=0 (empty = default 216)")
-set(UECC_EXTRA_DEFINES   "" CACHE STRING "Semicolon-separated extra uECC_* definitions (e.g. uECC_SAFEGCD=1;uECC_VERIFY_METHOD=2)")
+set(UECC_EXTRA_DEFINES   "" CACHE STRING "Semicolon-separated extra uECC_* definitions (e.g. uECC_SAFEGCD=1;uECC_VERIFY_METHOD=3)")
 
 if(UECC_IS_TOP_LEVEL AND NOT CMAKE_CROSSCOMPILING)
     set(_uecc_default_tests ON)

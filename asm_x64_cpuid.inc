@@ -14,7 +14,7 @@
 #define UECC_X64_FEAT_AVX2  (1u << 1) /* AVX2 + OS YMM state */
 #define UECC_X64_FEAT_IFMA  (1u << 2) /* AVX2 + AVX512F + AVX512VL + AVX512IFMA + OS ZMM state */
 #define UECC_X64_FEAT_SHA   (1u << 3) /* SHA-NI + SSSE3 + SSE4.1 */
-#if uECC_USE_X64_SHA512_OPT || uECC_USE_X64_K256_5X52
+#if uECC_USE_X64_SHA512_OPT
 #define UECC_X64_FEAT_AVX2_BMI2 (1u << 4) /* AVX2 + BMI2 + OS YMM state */
 #endif
 #define UECC_X64_FEAT_INIT  (1u << 7)
@@ -92,7 +92,7 @@ static uint32_t uECC_x64_detect_features(void) {
         if (has_ssse3_sse41 && (b & (1u << 29))) {
             feats |= UECC_X64_FEAT_SHA;
         }
-#if uECC_USE_X64_SHA512_OPT || uECC_USE_X64_K256_5X52
+#if uECC_USE_X64_SHA512_OPT
         /* AVX2 (bit 5) + BMI2 (bit 8) + OS YMM state */
         if (os_avx && ((b & ((1u << 5) | (1u << 8))) == ((1u << 5) | (1u << 8)))) {
             feats |= UECC_X64_FEAT_AVX2_BMI2;
@@ -187,7 +187,7 @@ uECC_MAYBE_UNUSED static uint32_t uECC_x64_get_features(void) {
     #define uECC_X64_TARGET_SHA
 #endif
 
-#if uECC_USE_X64_SHA512_OPT || uECC_USE_X64_K256_5X52
+#if uECC_USE_X64_SHA512_OPT
 #if defined(__AVX2__) && defined(__BMI2__)
     #define uECC_X64_STATIC_AVX2_BMI2 1
     #define uECC_X64_CAN_AVX2_BMI2    1
@@ -204,7 +204,7 @@ uECC_MAYBE_UNUSED static uint32_t uECC_x64_get_features(void) {
     #define uECC_X64_HAS_AVX2_BMI2()  0
     #define uECC_X64_TARGET_AVX2_BMI2
 #endif
-#endif /* uECC_USE_X64_SHA512_OPT || uECC_USE_X64_K256_5X52 */
+#endif /* uECC_USE_X64_SHA512_OPT */
 
 /* Constant-time, compiler-barrier stack buffer zeroization for x86-64 secret paths.
    Uses rep stosb (DF=0 guaranteed by SysV & Win64 ABIs) so no memset@PLT is emitted

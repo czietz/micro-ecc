@@ -777,7 +777,7 @@ static void vli_field_set_one(uECC_word_t *z, uECC_Curve curve) {
 }
 
 /* Inversions of public data (verification, ECDH window table) use vli_field_inv_pub(). */
-#define uECC_NEED_FIELD_INV_PUB (uECC_MULT_WINDOW || (uECC_HAS_ECDSA && ((uECC_VERIFY_METHOD == 2) || (uECC_VERIFY_METHOD == 3) || uECC_NEED_NON_GLV_VERIFY || !uECC_VERIFY_NO_FINAL_INV || (uECC_USE_UNIFIED_MONT && uECC_USE_SECP256K1_GLV))))
+#define uECC_NEED_FIELD_INV_PUB (uECC_MULT_WINDOW || (uECC_HAS_ECDSA && ((uECC_VERIFY_METHOD == 3) || uECC_NEED_NON_GLV_VERIFY || !uECC_VERIFY_NO_FINAL_INV)))
 #if uECC_MULT_WINDOW || uECC_FIXED_BASE_COMB || uECC_ENABLE_VLI_API || (!uECC_MULT_WINDOW && uECC_HAMBURG_COZ) || (uECC_NEED_FIELD_INV_PUB && !uECC_PUB_INV_DISTINCT)
 uECC_MONT_NOINLINE
 uECC_MAYBE_UNUSED static void vli_field_inv(uECC_word_t *z, uECC_Curve curve) {
@@ -826,7 +826,7 @@ uECC_MAYBE_UNUSED static void vli_field_inv(uECC_word_t *z, uECC_Curve curve) {
 uECC_MONT_NOINLINE
 uECC_MAYBE_UNUSED static void vli_field_inv_pub(uECC_word_t *z, uECC_Curve curve) {
 #if uECC_USE_UNIFIED_MONT
-#if uECC_SAFEGCD_HAS_SCALED && !uECC_MODINV_PUB_BINARY
+#if uECC_SAFEGCD_HAS_SCALED
     uECC_word_t r2[uECC_MAX_WORDS];
     vli_mont_compute_r2(r2, curve);
     vli_modInv_pub_scaled(z, z, r2, curve->p, uECC_CURVE_NUM_WORDS(curve));
@@ -838,7 +838,7 @@ uECC_MAYBE_UNUSED static void vli_field_inv_pub(uECC_word_t *z, uECC_Curve curve
 #else
 #if uECC_USE_BRAINPOOL_MONT
     if (uECC_IS_MONT_CURVE(curve)) {
-#if uECC_SAFEGCD_HAS_SCALED && !uECC_MODINV_PUB_BINARY
+#if uECC_SAFEGCD_HAS_SCALED
         vli_modInv_pub_scaled_pgm(z, z, curve->mont_r2, curve->p, uECC_CURVE_NUM_WORDS(curve));
 #else
         mont_from_domain(z, z, curve);
@@ -849,7 +849,7 @@ uECC_MAYBE_UNUSED static void vli_field_inv_pub(uECC_word_t *z, uECC_Curve curve
     }
 #elif uECC_USE_P256_MONT
     if (uECC_IS_MONT_CURVE(curve)) {
-#if uECC_SAFEGCD_HAS_SCALED && !uECC_MODINV_PUB_BINARY
+#if uECC_SAFEGCD_HAS_SCALED
         vli_modInv_pub_scaled_pgm(z, z, p256_mont_r2, curve->p, num_words_secp256r1);
 #else
         p256_from_mont(z, z);
@@ -1324,9 +1324,6 @@ static void double_jacobian_generic_a(uECC_word_t * X1,
 #endif
 
 /* Square a n times (n >= 1) in curve's active field domain; safe when r == a. */
-#if uECC_USE_X64_K256_5X52
-uECC_MAYBE_UNUSED
-#endif
 static void mod_sqrt_sq_n(uECC_word_t *r,
                           const uECC_word_t *a,
                           unsigned n,
@@ -1398,11 +1395,6 @@ static void mod_sqrt_secp256r1(uECC_word_t *a, uECC_Curve curve) {
 #if uECC_SUPPORTS_secp256k1
 /* secp256k1: (p + 1) / 4 = (((2^223 - 1) * 2^23 + (2^22 - 1)) * 2^6 + 3) * 2^2 -> 253S + 13M (was 254S + 247M). */
 uECC_NOINLINE static void mod_sqrt_secp256k1(uECC_word_t *a, uECC_Curve curve) {
-#if uECC_USE_X64_K256_5X52
-    (void)curve;
-    x64_k256_fe52_mod_sqrt_4x64(a);
-    return;
-#else
     uECC_word_t x2[num_words_secp256k1];
     uECC_word_t x3[num_words_secp256k1];
     uECC_word_t x22[num_words_secp256k1];
@@ -1438,7 +1430,6 @@ uECC_NOINLINE static void mod_sqrt_secp256k1(uECC_word_t *a, uECC_Curve curve) {
     vli_field_mult(r, r, x2, curve);
     mod_sqrt_sq_n(r, r, 2u, curve);
     vli_field_from_internal(a, r, curve);
-#endif
 }
 #endif
 

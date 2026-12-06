@@ -402,19 +402,6 @@
     #error "uECC_RV_CT_MODADDSUB must be 0 or 1"
 #endif
 
-/* uECC_RV_REDUNDANT - Enables redundant-limb field and point arithmetic tailored for
-   carryless RISC-V: RV64IM(C) 5x51-bit Curve25519/Ed25519 engine (Montgomery ladder,
-   fixed-base comb, base/double/halfsize scalarmult, and register-resident sq_n chain).
-   Clean no-op at L0, on RV32 (where 8x32 + uECC_RV_CT_MODADDSUB dominates), or on
-   non-RISC-V targets.
-   Default: 0 (opt-in via -DuECC_RV_REDUNDANT=1 until Pareto sweep). */
-#ifndef uECC_RV_REDUNDANT
-    #define uECC_RV_REDUNDANT 0
-#endif
-#if (uECC_RV_REDUNDANT < 0) || (uECC_RV_REDUNDANT > 1)
-    #error "uECC_RV_REDUNDANT must be 0 or 1"
-#endif
-
 /* uECC_SC25519_FOLD - Replaces 3-full-256x256 Barrett scalar reduction modulo
    L = 2^252 + c in Ed25519 (sc25519_reduce64 and sc25519_muladd) with two constant-time
    half-width folds by the 125-bit constant c = L - 2^252 and omits the 64 B
@@ -545,7 +532,7 @@
 /* uECC_SIZE_CLEANUPS - Enables zero-risk ROM/code-size and verify cleanups:
    - Shares SHA-256 K[0..63] and IV[0..7] from the upper 32 bits of SHA-512 K/IV when
      both built-in SHA-256 and SHA-512 are compiled in.
-   - Deduplicates verify_add_affine(_ram) -> jacobian_madd(_fast), wMOF next-digit
+   - Deduplicates verify_add_affine_ram -> jacobian_madd(_fast), wMOF next-digit
      scanning (strict-aliasing-safe little-endian), GLV split core, bits2int, and cswap;
      outlines mod_sqrt_secp224r1_cmul; and avoids over-inlining s14_update_de/fg.
    - Enables hardware CLZ in public wMOF verification across AArch64, ARM/Thumb-2,
@@ -614,61 +601,6 @@
 #endif
 #if uECC_ARM_M4_NEXTGEN && (!uECC_IS_ARM32_OR_THUMB2 || !uECC_ARM_USE_UMAAL || (uECC_OPTIMIZATION_LEVEL == 0))
     #error "uECC_ARM_M4_NEXTGEN=1 requires ARM32/Thumb-2 with UMAAL and uECC_OPTIMIZATION_LEVEL >= 1"
-#endif
-
-/* uECC_ARM_VFP_CACHE - STRICTLY OPT-IN (default 0 ALWAYS): uses caller-saved VFP
-   registers s0-s15 as 1-cycle zero-wait-state scratch/operand caches inside hot
-   ARM32/Thumb-2 kernels (fe25519_mul/sq/addsub, arm_mont_mult_8/redc_8/square_8,
-   vli_field_mult_secp256r1/square_secp256r1, FAST_MULT_ASM_8), wiping every
-   touched VFP register before returning.
-   WARNING: Touching any VFP register sets CONTROL.FPCA=1 on Cortex-M4F/M33F,
-   causing hardware exception entry to allocate an extended FP stack frame
-   (+68 bytes on every ISR/context switch until cleared). Therefore this option
-   is strictly opt-in and ALWAYS defaults to 0.
-   Requires ARM32/Thumb-2 with hardware single-precision VFP (__ARM_FP & 4,
-   allowing both -mfloat-abi=hard and -mfloat-abi=softfp with -mfpu=...) and
-   uECC_OPTIMIZATION_LEVEL >= 1. */
-#ifndef uECC_ARM_VFP_CACHE
-    #define uECC_ARM_VFP_CACHE 0
-#endif
-#if (uECC_ARM_VFP_CACHE < 0) || (uECC_ARM_VFP_CACHE > 1)
-    #error "uECC_ARM_VFP_CACHE must be 0 or 1"
-#endif
-#if uECC_ARM_VFP_CACHE
-    #if !uECC_IS_ARM32_OR_THUMB2 || (uECC_OPTIMIZATION_LEVEL == 0)
-        #error "uECC_ARM_VFP_CACHE=1 requires ARM32/Thumb-2 with hardware VFP and uECC_OPTIMIZATION_LEVEL >= 1"
-    #elif !defined(__ARM_FP)
-        #error "uECC_ARM_VFP_CACHE=1 requires hardware VFP (e.g. -mfpu=fpv4-sp-d16 -mfloat-abi=hard or -mfloat-abi=softfp)"
-    #elif !(__ARM_FP & 4)
-        #error "uECC_ARM_VFP_CACHE=1 requires hardware single-precision VFP (__ARM_FP & 4)"
-    #endif
-#endif
-
-/* uECC_ARM_MVE - OPT-IN (default 0): enables Armv8.1-M Helium MVE vector kernels
-   (asm_arm_mve.inc) on Cortex-M55 / Cortex-M85 when compiled with MVE support
-   (__ARM_FEATURE_MVE >= 1, e.g. -mcpu=cortex-m55 -mthumb -mfloat-abi=hard or softfp)
-   at uECC_OPTIMIZATION_LEVEL >= 1.
-   Uses MVE vmlaldav.u32 / vmlaldava.u32 + dls/le hardware loops for radix-<=2^29
-   256-bit and 384-bit multiplication/squaring and F_{2^255-19} arithmetic, plus
-   linear constant-time MVE table scanners (vldrw.u32 + vcmp.u32 + vpsel + dls/le,
-   zero secret-indexed gathers).
-   OPT-IN FPCA NOTICE: MVE uses the FP/vector register file (Q0..Q7 = S0..S31), which
-   sets CONTROL.FPCA=1 on Cortex-M55/M85 (+68 B hardware ISR stack frame unless lazy
-   stacking is managed). Therefore uECC_ARM_MVE remains explicitly opt-in (default 0),
-   and every MVE routine wipes its touched secret vector registers (veor qN, qN, qN)
-   before returning. Clean byte-for-byte no-op at L0 or when __ARM_FEATURE_MVE is
-   absent or on non-ARM32/Thumb-2 targets. */
-#ifndef uECC_ARM_MVE
-    #define uECC_ARM_MVE 0
-#endif
-#if (uECC_ARM_MVE < 0) || (uECC_ARM_MVE > 1)
-    #error "uECC_ARM_MVE must be 0 or 1"
-#endif
-#if uECC_ARM_MVE && uECC_IS_ARM32_OR_THUMB2 && (uECC_OPTIMIZATION_LEVEL >= 1) && \
-    defined(__ARM_FEATURE_MVE) && (__ARM_FEATURE_MVE >= 1)
-    #define uECC_USE_ARM_MVE 1
-#else
-    #define uECC_USE_ARM_MVE 0
 #endif
 
 /* uECC_RVV - OPT-IN (default 0): enables RISC-V Vector Extension (RVV 1.0) kernels
@@ -1108,17 +1040,6 @@
           (uECC_CONSTANT_TIME && uECC_HAS_WEIERSTRASS && (uECC_OPTIMIZATION_LEVEL >= 2))))
 #endif
 
-/* uECC_MODINV_PUB_BINARY - If nonzero, public-data inversions use the binary extended Euclidean
-   algorithm instead of safegcd (fastest variable-time option on MSP430 without HWMULT). */
-#ifndef uECC_MODINV_PUB_BINARY
-    #if uECC_HAS_WEIERSTRASS && uECC_SAFEGCD_VT && (uECC_PLATFORM == uECC_msp430) && \
-        (uECC_MSP430_HWMULT == 0) && (uECC_SAFEGCD == 2) && (uECC_OPTIMIZATION_LEVEL >= 2)
-        #define uECC_MODINV_PUB_BINARY 1
-    #else
-        #define uECC_MODINV_PUB_BINARY 0
-    #endif
-#endif
-
 /* uECC_FIXED_BASE_COMB - Precomputed signed fixed-base comb for G (speeds up uECC_make_key,
    uECC_compute_public_key and uECC_sign by ~2.5-4.5x in constant time):
    0 - disabled (uses general EccPoint_mult or EccPoint_mult_windowed, smallest code size).
@@ -1306,10 +1227,10 @@
 /* uECC_MULT_WINDOW - Selects the constant-time variable-base scalar multiplication algorithm
    used by uECC_shared_secret() (and uECC_make_key()/uECC_sign() when uECC_FIXED_BASE_COMB is 0):
    0 - Co-Z Montgomery ladder (smallest code size and stack/RAM).
-   3 - 3-bit regular signed-digit windowed Jacobian (stores {3P, 5P, 7P} in RAM via one batch
-       inversion; ~130-440 B more peak RAM than 0).
    4 - 4-bit regular signed-digit windowed Jacobian (stores {3P..15P} in RAM via one batch
-       inversion; ~440-840 B more peak RAM than 0). */
+       inversion; ~440-840 B more peak RAM than 0).
+   5 - 5-bit regular signed-digit windowed Jacobian (stores {3P..31P} in RAM via one batch
+       inversion). */
 #ifndef uECC_MULT_WINDOW
     #if !uECC_HAS_WEIERSTRASS || (uECC_IS_ARM32_OR_THUMB2 && uECC_ONLY_SECP160R1)
         #define uECC_MULT_WINDOW 0
@@ -1333,22 +1254,16 @@
     #elif (uECC_IS_ARM_THUMB || ((uECC_PLATFORM == uECC_msp430) && (uECC_MSP430_HWMULT == 0))) && \
           (uECC_OPTIMIZATION_LEVEL >= 6)
         #define uECC_MULT_WINDOW 4
-    #elif uECC_IS_GENERIC_C
-        #if (uECC_OPTIMIZATION_LEVEL >= 6)
-            #define uECC_MULT_WINDOW 4
-        #elif (uECC_OPTIMIZATION_LEVEL >= 5)
-            #define uECC_MULT_WINDOW 3
-        #else
-            #define uECC_MULT_WINDOW 0
-        #endif
+    #elif uECC_IS_GENERIC_C && (uECC_OPTIMIZATION_LEVEL >= 6)
+        #define uECC_MULT_WINDOW 4
     #else
         /* uECC_HAMBURG_COZ=1 (MW=0) dominates MW=4 in code, RAM, and speed on 13 of 15 arches. */
         #define uECC_MULT_WINDOW 0
     #endif
 #endif
 
-#if uECC_MULT_WINDOW && (uECC_MULT_WINDOW != 3) && (uECC_MULT_WINDOW != 4) && (uECC_MULT_WINDOW != 5)
-    #error "uECC_MULT_WINDOW must be 0, 3, 4, or 5"
+#if uECC_MULT_WINDOW && (uECC_MULT_WINDOW != 4) && (uECC_MULT_WINDOW != 5)
+    #error "uECC_MULT_WINDOW must be 0, 4, or 5"
 #endif
 
 /* uECC_HAMBURG_COZ - Selects Mike Hamburg's TCHES 2020 (ePrint 2020/437) complete Co-Z
@@ -1376,8 +1291,8 @@
 
 /* uECC_COZ_DBLU - Enables Rivain ePrint 2011/338 Co-Z affine initial doubling (DBLU:
    1M + 5S when uECC_SQUARE_FUNC == 1, 2M + 4S when uECC_SQUARE_FUNC == 0) with free P'
-   extraction across XYcZ_initial_double(), windowed ECDH table precomputation, wNAF4/wMOF
-   ECDSA Verify Q-table precomputation, and x86-64 P-256/P-384 ASM Co-Z precomputation.
+   extraction across XYcZ_initial_double(), windowed ECDH table precomputation, wMOF
+   ECDSA Verify Q-table precomputation, and x86-64 P-256 ASM Co-Z precomputation.
    Preserves full initial_Z projective randomization when RNG blinding is active.
    Clean no-op when 0, at L0, or when !uECC_HAS_WEIERSTRASS.
    Default: 0 (opt-in until Pareto sweep). */
@@ -1492,44 +1407,12 @@
     #define uECC_PTR_SWAP (!uECC_CACHE_SAFE)
 #endif
 
-/* uECC_SECP256K1_GLV - If enabled (defined as nonzero) and uECC_SUPPORTS_secp256k1 is enabled,
-   uECC_verify() uses the secp256k1 GLV endomorphism to halve point doublings from 255 to 128:
-   - With uECC_VERIFY_METHOD 0 or 1: 2x JSF (~320-425 B more RAM over MW=4).
-   - With uECC_VERIFY_METHOD 2: 4x 4-bit wNAF (~260-325 B more RAM over MW=4).
-   - With uECC_VERIFY_METHOD 3: 4x wMOF (+0 B peak RAM over MW=4, ~37-41% faster than non-GLV
-     method 3 / ~47-55% faster than method 1).
-   Enabled automatically at level 6 when uECC_HAS_ECDSA is enabled and secp256k1 is the only
-   enabled Weierstrass curve; opt-in (0) when multiple Weierstrass curves are enabled. */
-#ifndef uECC_SECP256K1_GLV
-    #define uECC_SECP256K1_GLV \
-        (uECC_HAS_ECDSA && \
-         (uECC_ONLY_SECP256K1 || \
-          (((uECC_PLATFORM == uECC_x86_64) || (uECC_PLATFORM == uECC_arm64)) && uECC_SUPPORTS_secp256k1)) && \
-         (uECC_OPTIMIZATION_LEVEL >= 6))
-#endif
-
-/* uECC_SECP256K1_GLV_ECDH - If enabled (nonzero) and uECC_SUPPORTS_secp256k1 and
-   uECC_MULT_WINDOW are enabled, uECC_shared_secret() on secp256k1 uses constant-time GLV
-   endomorphism decomposition (k = k1 + k2 * lambda mod n) to halve point doublings (~36-43%
-   faster secp256k1 ECDH, +28-80 B RAM over MW=4). Enabled automatically at level 6 when
-   secp256k1 is the only enabled Weierstrass curve; opt-in (0) when multiple Weierstrass curves
-   are enabled. */
-#ifndef uECC_SECP256K1_GLV_ECDH
-    #define uECC_SECP256K1_GLV_ECDH \
-        ((uECC_ONLY_SECP256K1 || ((uECC_PLATFORM == uECC_x86_64) && uECC_SUPPORTS_secp256k1)) && \
-         (uECC_OPTIMIZATION_LEVEL >= 6) && uECC_MULT_WINDOW)
-#endif
-
 /* uECC_VERIFY_METHOD - Selects the multi-scalar multiplication algorithm in uECC_verify():
    0 - binary Shamir's trick with {G, Q, G+Q} (smallest code size and stack/RAM).
-   1 - Solinas Joint Sparse Form with {G, Q, G+Q, G-Q} (~16-22% faster verification,
-       0 ROM tables, ~50-290 B more RAM than method 0).
-   2 - interleaved 4-bit wNAF with {1,3,5,7}G and {1,3,5,7}Q (0 ROM tables, ~550-720 B more
-       peak RAM than method 0 — strictly opt-in at all levels to preserve monotonic RAM).
    3 - interleaved left-to-right wMOF (on-the-fly digits, no digit buffers): odd multiples
-       of G from a precomputed ROM table (uECC_VERIFY_G_WINDOW) and odd multiples of Q in RAM
-       (uECC_VERIFY_Q_WINDOW) built with one batch inversion (~430-545 B less verify stack
-       than method 2). */
+       of G from a precomputed ROM table (uECC_VERIFY_G_WINDOW, or reused from comb_G when
+       uECC_VERIFY_COMB_REUSE is enabled) and odd multiples of Q in RAM (uECC_VERIFY_Q_WINDOW)
+       built with one batch inversion. */
 #ifndef uECC_VERIFY_METHOD
     #if !uECC_HAS_ECDSA
         #define uECC_VERIFY_METHOD 0
@@ -1545,12 +1428,37 @@
     #elif (uECC_PLATFORM == uECC_dspic33a) || (uECC_PLATFORM == uECC_avr)
         #define uECC_VERIFY_METHOD ((uECC_OPTIMIZATION_LEVEL >= 5) ? 3 : 0)
     #else /* Generic C */
-        #define uECC_VERIFY_METHOD ((uECC_OPTIMIZATION_LEVEL >= 5) ? 3 : \
-                                    (uECC_OPTIMIZATION_LEVEL >= 4) ? 1 : 0)
+        #define uECC_VERIFY_METHOD ((uECC_OPTIMIZATION_LEVEL >= 4) ? 3 : 0)
     #endif
 #endif
-#if (uECC_VERIFY_METHOD < 0) || (uECC_VERIFY_METHOD > 3)
-    #error "uECC_VERIFY_METHOD must be 0..3"
+#if (uECC_VERIFY_METHOD != 0) && (uECC_VERIFY_METHOD != 3)
+    #error "uECC_VERIFY_METHOD must be 0 or 3"
+#endif
+
+/* uECC_SECP256K1_GLV - If enabled (defined as nonzero) and uECC_SUPPORTS_secp256k1 is enabled,
+   uECC_verify() uses the secp256k1 GLV endomorphism (4x wMOF; requires uECC_VERIFY_METHOD=3)
+   to halve point doublings from 255 to 128 (~37-41% faster than non-GLV method 3).
+   Enabled automatically at level 6 when uECC_HAS_ECDSA and uECC_VERIFY_METHOD==3 are enabled
+   and secp256k1 is the only enabled Weierstrass curve (or on x86-64/ARM64); opt-in (0)
+   otherwise. */
+#ifndef uECC_SECP256K1_GLV
+    #define uECC_SECP256K1_GLV \
+        (uECC_HAS_ECDSA && (uECC_VERIFY_METHOD == 3) && \
+         (uECC_ONLY_SECP256K1 || \
+          (((uECC_PLATFORM == uECC_x86_64) || (uECC_PLATFORM == uECC_arm64)) && uECC_SUPPORTS_secp256k1)) && \
+         (uECC_OPTIMIZATION_LEVEL >= 6))
+#endif
+
+/* uECC_SECP256K1_GLV_ECDH - If enabled (nonzero) and uECC_SUPPORTS_secp256k1 and
+   uECC_MULT_WINDOW are enabled, uECC_shared_secret() on secp256k1 uses constant-time GLV
+   endomorphism decomposition (k = k1 + k2 * lambda mod n) to halve point doublings (~36-43%
+   faster secp256k1 ECDH, +28-80 B RAM over MW=4). Enabled automatically at level 6 when
+   secp256k1 is the only enabled Weierstrass curve; opt-in (0) when multiple Weierstrass curves
+   are enabled. */
+#ifndef uECC_SECP256K1_GLV_ECDH
+    #define uECC_SECP256K1_GLV_ECDH \
+        ((uECC_ONLY_SECP256K1 || ((uECC_PLATFORM == uECC_x86_64) && uECC_SUPPORTS_secp256k1)) && \
+         (uECC_OPTIMIZATION_LEVEL >= 6) && uECC_MULT_WINDOW)
 #endif
 
 /* uECC_VERIFY_G_WINDOW - wMOF window width for G with uECC_VERIFY_METHOD 3: the ROM table
@@ -1661,8 +1569,8 @@
     #elif (uECC_PLATFORM == uECC_dspic33a) || (uECC_PLATFORM == uECC_avr)
         #define uECC_VERIFY_COMB_REUSE \
             (!uECC_ONLY_CURVE25519 && (uECC_OPTIMIZATION_LEVEL == 5))
-    #else
-        #define uECC_VERIFY_COMB_REUSE 0
+    #else /* Generic C */
+        #define uECC_VERIFY_COMB_REUSE (uECC_OPTIMIZATION_LEVEL == 4)
     #endif
 #endif
 #if (uECC_VERIFY_COMB_REUSE < 0) || (uECC_VERIFY_COMB_REUSE > 1)
@@ -1774,11 +1682,8 @@
    uECC_verify() at levels >= 1 (except ARM level 1 with uECC_CONSTANT_TIME=0, which uses the
    generic uECC_vli_modMult()):
    0 - word-serial Montgomery multiplication in C.
-   1 - full-width Montgomery multiplication on uECC_vli_mult() (3 multiplications), with
-       1 / n mod R computed at run time.
-   2 - same as 1, with 1 / n mod R precomputed per enabled curve (21-48 bytes ROM each).
-   On ARM/Thumb-2 with UMAAL, multi-curve builds already link uECC_vli_mult() so mode 2 adds
-   0 B (enabled at L3+); single-curve builds defer it to L6. Non-UMAAL ARM keeps 0. */
+   2 - full-width Montgomery multiplication on uECC_vli_mult() (3 multiplications), with
+       1 / n mod R precomputed per enabled curve (21-48 bytes ROM each). */
 #ifndef uECC_MODN_MULT
     #if (uECC_PLATFORM == uECC_x86_64)
         #define uECC_MODN_MULT ((uECC_OPTIMIZATION_LEVEL >= 2) ? 2 : 0)
@@ -1807,8 +1712,8 @@
         #define uECC_MODN_MULT 2
     #endif
 #endif
-#if (uECC_MODN_MULT < 0) || (uECC_MODN_MULT > 2)
-    #error "uECC_MODN_MULT must be 0, 1, or 2"
+#if (uECC_MODN_MULT != 0) && (uECC_MODN_MULT != 2)
+    #error "uECC_MODN_MULT must be 0 or 2"
 #endif
 #define uECC_MODN_MULT_TABLE (uECC_HAS_ECDSA && (uECC_MODN_MULT == 2) && !uECC_MODN_GENERIC && !uECC_USE_UNIFIED_MONT)
 
@@ -1828,7 +1733,7 @@
     #define uECC_USE_MONT_REDC (uECC_USE_BRAINPOOL_MONT || uECC_USE_UNIFIED_MONT)
 #endif
 
-#define uECC_USE_SECP256K1_GLV (uECC_HAS_ECDSA && uECC_SECP256K1_GLV && uECC_SUPPORTS_secp256k1)
+#define uECC_USE_SECP256K1_GLV (uECC_HAS_ECDSA && uECC_SECP256K1_GLV && uECC_SUPPORTS_secp256k1 && (uECC_VERIFY_METHOD == 3))
 #define uECC_USE_SECP256K1_GLV_ECDH (uECC_SECP256K1_GLV_ECDH && uECC_SUPPORTS_secp256k1 && uECC_MULT_WINDOW)
 #define uECC_NEED_NON_GLV_VERIFY (!(uECC_USE_SECP256K1_GLV && uECC_ONLY_SECP256K1))
 
@@ -1974,14 +1879,6 @@
     #else
         #define uECC_X25519_X64_ADX 0
     #endif
-#endif
-
-/* uECC_X25519_X64_AVX2 - Enables 4-way AVX2 (256-bit ymm, radix-2^25.5) F_{2^255-19}
-   X25519 Montgomery ladder and Ed25519 extended Twisted Edwards point engine for
-   non-IFMA x86-64 CPUs. Default: 0 (opt-in until Pareto sweep). Clean no-op when
-   !uECC_SUPPORTS_CURVE25519 or when !uECC_X64_RUNTIME_DISPATCH && !defined(__AVX2__). */
-#ifndef uECC_X25519_X64_AVX2
-    #define uECC_X25519_X64_AVX2 0
 #endif
 
 /* uECC_X25519_ASM_HELPERS - Enables per-architecture assembly for small F_{2^255-19}
@@ -2273,18 +2170,6 @@
 #define uECC_USE_X64_P256_POINT_ASM \
     (uECC_X64_P256_POINT_ASM && uECC_USE_P256_MONT)
 
-/* uECC_X64_P384_MONT - Enables x86-64 scalar sparse-Montgomery secp384r1 CIOS point
-   engine (BMI2+ADX and baseline) plus fused non-ADX 6-word CIOS for brainpoolP384r1.
-   Default: 0 (opt-in until Pareto sweep). Clean no-op when !uECC_SUPPORTS_384 or
-   when uECC_USE_UNIFIED_MONT == 1. */
-#ifndef uECC_X64_P384_MONT
-    #define uECC_X64_P384_MONT 0
-#endif
-#define uECC_USE_X64_P384_MONT \
-    (uECC_X64_P384_MONT && uECC_SUPPORTS_secp384r1 && !uECC_USE_UNIFIED_MONT)
-#define uECC_USE_X64_MONT6_BASE \
-    (uECC_X64_P384_MONT && uECC_SUPPORTS_384 && !uECC_USE_UNIFIED_MONT)
-
 /* uECC_X64_IFMA_WEIERSTRASS - Enables AVX-512 IFMA (vpmadd52luq/vpmadd52huq) parallel
    Montgomery Weierstrass engines (8x52 for secp384r1 & brainpoolP384r1, 5x52 for
    secp256r1 & brainpoolP256r1). Default: 0 (opt-in until Pareto sweep). Clean no-op
@@ -2332,28 +2217,14 @@
     (uECC_X64_SHA512_OPT && (uECC_PLATFORM == uECC_x86_64) && (uECC_WORD_SIZE == 8) && \
      uECC_HAVE_GNU_ASM && (uECC_OPTIMIZATION_LEVEL >= 1) && uECC_NEED_BUILTIN_SHA512)
 
-/* uECC_X64_K256_5X52 - Enables x86-64 5x52 redundant-limb secp256k1 field and point
-   engine (asm_x64_k256_5x52.inc). Default: 0 (opt-in until Pareto sweep). Clean no-op
-   at L0, on non-x86-64 targets, or when !uECC_SUPPORTS_secp256k1. */
-#ifndef uECC_X64_K256_5X52
-    #define uECC_X64_K256_5X52 0
-#endif
-#if (uECC_X64_K256_5X52 < 0) || (uECC_X64_K256_5X52 > 1)
-    #error "uECC_X64_K256_5X52 must be 0 or 1"
-#endif
-#define uECC_USE_X64_K256_5X52 \
-    (uECC_X64_K256_5X52 && (uECC_PLATFORM == uECC_x86_64) && (uECC_WORD_SIZE == 8) && \
-     uECC_HAVE_GNU_ASM && (uECC_OPTIMIZATION_LEVEL >= 1) && uECC_SUPPORTS_secp256k1)
-
 /* uECC_X64_RUNTIME_DISPATCH - Enables one-time CPUID/XGETBV dispatch on x86-64 (GCC >= 6
    or Clang) so portable binaries automatically select BMI2+ADX, AVX2, AVX-512 IFMA, and
    SHA-NI kernels at runtime. Default: L2+ when x86-64 GNU assembly is enabled. */
 #ifndef uECC_X64_RUNTIME_DISPATCH
     #if (uECC_PLATFORM == uECC_x86_64) && (uECC_WORD_SIZE == 8) && uECC_HAVE_GNU_ASM && \
         (uECC_OPTIMIZATION_LEVEL >= 4) && \
-        (uECC_X64_ASM || uECC_X25519_X64_ASM || uECC_X25519_X64_AVX2 || uECC_USE_X64_P256_POINT_ASM || \
-         uECC_USE_X64_P384_MONT || uECC_USE_X64_MONT6_BASE || uECC_USE_X64_IFMA_WEIER || \
-         uECC_USE_X64_FRONTIER_OPT || uECC_USE_X64_SHA512_OPT || uECC_USE_X64_K256_5X52) && \
+        (uECC_X64_ASM || uECC_X25519_X64_ASM || uECC_USE_X64_P256_POINT_ASM || \
+         uECC_USE_X64_IFMA_WEIER || uECC_USE_X64_FRONTIER_OPT || uECC_USE_X64_SHA512_OPT) && \
         (defined(__clang__) || (defined(__GNUC__) && (__GNUC__ >= 6)))
         #define uECC_X64_RUNTIME_DISPATCH 1
     #else
@@ -2394,7 +2265,7 @@
    when no fixed-base table is compiled in). */
 #define uECC_WEIER_VERIFY_COMB_REUSE \
     (uECC_VERIFY_COMB_REUSE && uECC_HAS_ECDSA && uECC_FIXED_BASE_COMB && \
-     ((uECC_VERIFY_METHOD == 2) || (uECC_VERIFY_METHOD == 3)))
+     (uECC_VERIFY_METHOD == 3))
 #define uECC_ED25519_VERIFY_COMB_REUSE \
     (uECC_VERIFY_COMB_REUSE && uECC_SUPPORTS_ed25519 && uECC_X25519_COMB)
 #define uECC_ED25519_NEED_B_ODD \
@@ -2470,6 +2341,9 @@
 #if uECC_SAFEGCD_VT && uECC_SAFEGCD && uECC_ONLY_CURVE25519 && !uECC_SUPPORTS_ed25519
     #error "uECC_SAFEGCD_VT=1 cannot be used with standalone X25519 (all inversions operate on unblinded secret Z)"
 #endif
+#if uECC_SECP256K1_GLV && uECC_HAS_ECDSA && uECC_SUPPORTS_secp256k1 && (uECC_VERIFY_METHOD != 3)
+    #error "uECC_SECP256K1_GLV=1 requires uECC_VERIFY_METHOD=3"
+#endif
 #if uECC_SECP256K1_GLV_ECDH && uECC_SUPPORTS_secp256k1 && !uECC_MULT_WINDOW
     #error "uECC_SECP256K1_GLV_ECDH=1 requires uECC_MULT_WINDOW != 0"
 #endif
@@ -2489,14 +2363,6 @@
     ((uECC_PLATFORM != uECC_x86_64) || (uECC_WORD_SIZE != 8) || \
      !uECC_HAVE_GNU_ASM || (uECC_OPTIMIZATION_LEVEL == 0))
     #error "uECC_X64_P256_POINT_ASM=1 requires x86-64 with uECC_WORD_SIZE=8, GNU inline asm, and optimization level >= 1"
-#endif
-#if (uECC_X64_P384_MONT < 0) || (uECC_X64_P384_MONT > 1)
-    #error "uECC_X64_P384_MONT must be 0 or 1"
-#endif
-#if uECC_X64_P384_MONT && \
-    ((uECC_PLATFORM != uECC_x86_64) || (uECC_WORD_SIZE != 8) || \
-     !uECC_HAVE_GNU_ASM || (uECC_OPTIMIZATION_LEVEL == 0))
-    #error "uECC_X64_P384_MONT=1 requires x86-64 with uECC_WORD_SIZE=8, GNU inline asm, and optimization level >= 1"
 #endif
 #if (uECC_X64_IFMA_WEIERSTRASS < 0) || (uECC_X64_IFMA_WEIERSTRASS > 1)
     #error "uECC_X64_IFMA_WEIERSTRASS must be 0 or 1"
@@ -2518,14 +2384,6 @@
 #if uECC_X25519_X64_ADX && \
     (!uECC_X25519_X64_ASM || !defined(__BMI2__) || !defined(__ADX__))
     #error "uECC_X25519_X64_ADX=1 requires uECC_X25519_X64_ASM=1 and BMI2/ADX support (-mbmi2 -madx)"
-#endif
-#if (uECC_X25519_X64_AVX2 < 0) || (uECC_X25519_X64_AVX2 > 1)
-    #error "uECC_X25519_X64_AVX2 must be 0 or 1"
-#endif
-#if uECC_X25519_X64_AVX2 && \
-    ((uECC_PLATFORM != uECC_x86_64) || (uECC_WORD_SIZE != 8) || \
-     !uECC_HAVE_GNU_ASM || (uECC_OPTIMIZATION_LEVEL == 0))
-    #error "uECC_X25519_X64_AVX2=1 requires x86-64 with uECC_WORD_SIZE=8, GNU inline asm, and optimization level >= 1"
 #endif
 #if (uECC_ARM64_ASM < 0) || (uECC_ARM64_ASM > 1)
     #error "uECC_ARM64_ASM must be 0 or 1"
@@ -2597,11 +2455,8 @@
     #error "uECC_ARM_USE_UMAAL=1 requires an ARM architecture with the UMAAL instruction"
 #endif
 #if (uECC_PLATFORM == uECC_pic18) && uECC_HAS_WEIERSTRASS
-    #if (uECC_MULT_WINDOW == 4) && uECC_SUPPORTS_384
-        #error "uECC_MULT_WINDOW=4 with 384-bit curves exceeds the PIC18 256-byte RAM bank limit; use 0 or 3"
-    #endif
-    #if uECC_HAS_ECDSA && (uECC_VERIFY_METHOD == 2) && uECC_SUPPORTS_384
-        #error "uECC_VERIFY_METHOD=2 with 384-bit curves exceeds the PIC18 256-byte RAM bank limit; use 0, 1, or 3"
+    #if (uECC_MULT_WINDOW == 5) || ((uECC_MULT_WINDOW == 4) && uECC_SUPPORTS_384)
+        #error "uECC_MULT_WINDOW exceeds the PIC18 256-byte RAM bank limit; use 0 (or 4 for <= 256-bit curves)"
     #endif
     #if uECC_HAS_ECDSA && (uECC_VERIFY_METHOD == 3) && \
         ((uECC_VERIFY_Q_WINDOW == 5) || ((uECC_VERIFY_Q_WINDOW >= 4) && uECC_SUPPORTS_384))
@@ -2654,10 +2509,6 @@
     #if uECC_HAS_WEIERSTRASS && (uECC_FIXED_BASE_COMB == 1) && (uECC_COMB_TEETH == 5) && \
         (uECC_PLATFORM != uECC_avr)
         #warning "uECC_FIXED_BASE_COMB=1 with uECC_COMB_TEETH=5 (t5T1) is larger and slower than uECC_FIXED_BASE_COMB=2 with uECC_COMB_TEETH=4 (t4T2)"
-    #endif
-    #if uECC_HAS_ECDSA && !uECC_MODN_GENERIC && !uECC_USE_UNIFIED_MONT && (uECC_MODN_MULT == 1) && \
-        !uECC_MULTI_CURVE && (uECC_PLATFORM != uECC_pic18)
-        #warning "uECC_MODN_MULT=1 is larger, uses more RAM, and is slower than uECC_MODN_MULT=2 in single-curve builds"
     #endif
     #if uECC_SUPPORTS_CURVE25519 && (uECC_X25519_COMB == 4) && \
         (uECC_IS_ARM32_OR_THUMB2 || (uECC_PLATFORM == uECC_avr) || \

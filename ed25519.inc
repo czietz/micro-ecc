@@ -870,13 +870,9 @@ uECC_NOINLINE static void ed25519_scalarmult_base_bin(uECC_word_t *X,
                                                       uECC_word_t *Y,
                                                       uECC_word_t *Z,
                                                       const uint8_t scalar[32]) {
-#if asm_x25519_rv64_51 || asm_x25519_arm_mve || asm_x25519_rvv || asm_x25519_arm_neon
+#if asm_x25519_rvv || asm_x25519_arm_neon
     (void)fe25519_random_z(Z);
-#if asm_x25519_rv64_51
-    rv64_ed25519_scalarmult_base_bin_51(X, Y, Z, Z, scalar, ed25519_B_odd);
-#elif asm_x25519_arm_mve
-    mve_ed25519_scalarmult_base_bin(X, Y, Z, Z, scalar, ed25519_B_odd);
-#elif asm_x25519_rvv
+#if asm_x25519_rvv
     rvv_ed25519_scalarmult_base_bin(X, Y, Z, Z, scalar, ed25519_B_odd);
 #else
     neon_ed25519_scalarmult_base_bin(X, Y, Z, Z, scalar, ed25519_B_odd);
@@ -891,13 +887,6 @@ uECC_NOINLINE static void ed25519_scalarmult_base_bin(uECC_word_t *X,
     int i;
     unsigned u;
 
-#if asm_x25519_x64_avx2
-    if (uECC_X64_HAS_AVX2()) {
-        (void)fe25519_random_z(Z);
-        x64_ed25519_scalarmult_base_bin_avx2(X, Y, Z, Z, scalar, ed25519_B_odd);
-        return;
-    }
-#endif
     for (u = 0; u < 31u; ++u) {
         m[u] = (uint8_t)((scalar[u] >> 1) | (scalar[u + 1u] << 7));
     }
@@ -943,7 +932,7 @@ uECC_NOINLINE static void ed25519_scalarmult_base_bin(uECC_word_t *X,
         }
     }
     ed25519_ge_add_niels(X, Y, Z, T, niels, t0, t1, t2, 0, 1);
-#endif /* asm_x25519_rv64_51 */
+#endif /* asm_x25519_rvv || asm_x25519_arm_neon */
 }
 #endif /* !uECC_X25519_COMB */
 
@@ -1054,7 +1043,7 @@ static int8_t ed25519_wmof_next(const uint8_t k[32], int *pos, uint8_t w) {
 
 #define uECC_ED25519_VERIFY_A_PTS (1 << (uECC_ED25519_VERIFY_WA - 2))
 
-#if (uECC_ED25519_VERIFY_COMB_REUSE || (uECC_ED25519_HALFSIZE_VERIFY && uECC_X25519_COMB)) && !uECC_DESKTOP_TABLES && !asm_x25519_rv64_51 && !asm_x25519_arm_mve && !asm_x25519_rvv && !asm_x25519_arm_neon
+#if (uECC_ED25519_VERIFY_COMB_REUSE || (uECC_ED25519_HALFSIZE_VERIFY && uECC_X25519_COMB)) && !uECC_DESKTOP_TABLES && !asm_x25519_rvv && !asm_x25519_arm_neon
 /* Returns bit pos of the signed-binary encoding m = (s >> 1) | 2^(wd - 1) for public s < 2^255. */
 static uint8_t ed25519_comb_mbit(const uint8_t s[32], int pos) {
     if (pos == uECC_X25519_COMB_TEETH * uECC_X25519_COMB_D - 1) {
@@ -1084,12 +1073,8 @@ static void ed25519_double_scalarmult_vartime(uECC_word_t *X,
                                                             const uECC_word_t *Ax,
                                                             const uECC_word_t *Ay,
                                                             const uECC_word_t *At) {
-#if asm_x25519_rv64_51 || asm_x25519_arm_mve || asm_x25519_rvv || asm_x25519_arm_neon
-#if asm_x25519_rv64_51
-    rv64_ed25519_double_scalarmult_51(
-#elif asm_x25519_arm_mve
-    mve_ed25519_double_scalarmult(
-#elif asm_x25519_rvv
+#if asm_x25519_rvv || asm_x25519_arm_neon
+#if asm_x25519_rvv
     rvv_ed25519_double_scalarmult(
 #else
     neon_ed25519_double_scalarmult(
@@ -1131,24 +1116,6 @@ static void ed25519_double_scalarmult_vartime(uECC_word_t *X,
 #if asm_x25519_x64_ifma
     if (uECC_X64_HAS_IFMA()) {
         x64_ed25519_double_scalarmult_ifma(X, Y, Z, s, k, Ax, Ay, At,
-#if uECC_ED25519_VERIFY_COMB_REUSE && uECC_X64_DESKTOP_TABLES
-                                           x64_ed25519_dtbl,
-                                           (uint8_t)6u,
-#elif uECC_ED25519_VERIFY_COMB_REUSE
-                                           (const uint64_t *)0,
-                                           (uint8_t)0u,
-#else
-                                           ed25519_B_odd,
-                                           (uint8_t)uECC_ED25519_VERIFY_WB,
-#endif
-                                           (uint8_t)uECC_ED25519_VERIFY_WA,
-                                           ed25519_wmof_next);
-        return;
-    }
-#endif
-#if asm_x25519_x64_avx2
-    if (uECC_X64_HAS_AVX2()) {
-        x64_ed25519_double_scalarmult_avx2(X, Y, Z, s, k, Ax, Ay, At,
 #if uECC_ED25519_VERIFY_COMB_REUSE && uECC_X64_DESKTOP_TABLES
                                            x64_ed25519_dtbl,
                                            (uint8_t)6u,
@@ -1373,7 +1340,7 @@ static void ed25519_double_scalarmult_vartime(uECC_word_t *X,
 #undef uECC_ED25519_EFF_WB
 #endif /* uECC_ED25519_VERIFY_COMB_REUSE && !uECC_DESKTOP_TABLES */
 #undef uECC_ED25519_TABA
-#endif /* asm_x25519_rv64_51 */
+#endif /* asm_x25519_rvv || asm_x25519_arm_neon */
 }
 
 #else /* uECC_ED25519_HALFSIZE_VERIFY */
@@ -2147,7 +2114,7 @@ uECC_CT_NOINLINE static int ed25519_lattice_reduce_8L(uint8_t v0_out[32],
 #endif
 #define uECC_ED25519_HALF_PTS (1 << (uECC_ED25519_HALF_W - 2))
 
-#if !asm_x25519_rv64_51 && !asm_x25519_arm_mve && !asm_x25519_rvv && !asm_x25519_arm_neon
+#if !asm_x25519_rvv && !asm_x25519_arm_neon
 /* Shared helpers for compact half-size MSM on embedded and desktop targets. */
 uECC_NOINLINE static void ed25519_ge_add_cached_signed(uECC_word_t *X,
                                                        uECC_word_t *Y,
@@ -2212,7 +2179,7 @@ uECC_MAYBE_UNUSED uECC_NOINLINE static void ed25519_ge_add_niels_rom_signed(uECC
     }
     ed25519_ge_add_niels(X, Y, Z, T, work, t0, t1, t2, need_T, 1);
 }
-#endif /* !asm_x25519_rv64_51 */
+#endif /* !asm_x25519_rvv && !asm_x25519_arm_neon */
 
 /* Unified Ed25519 multi-scalar multiplication:
    (X : Y : Z) = [w]B + [v0](-R) + [v1](v1_neg ? +A : -A).
@@ -2238,12 +2205,8 @@ static void ed25519_halfsize_scalarmult_vartime(uECC_word_t *X,
                                                 const uECC_word_t *Rx,
                                                 const uECC_word_t *Ry,
                                                 const uECC_word_t *Rt) {
-#if asm_x25519_rv64_51 || asm_x25519_arm_mve || asm_x25519_rvv || asm_x25519_arm_neon
-#if asm_x25519_rv64_51
-    rv64_ed25519_halfsize_scalarmult_51(
-#elif asm_x25519_arm_mve
-    mve_ed25519_halfsize_scalarmult(
-#elif asm_x25519_rvv
+#if asm_x25519_rvv || asm_x25519_arm_neon
+#if asm_x25519_rvv
     rvv_ed25519_halfsize_scalarmult(
 #else
     neon_ed25519_halfsize_scalarmult(
@@ -2307,19 +2270,6 @@ static void ed25519_halfsize_scalarmult_vartime(uECC_word_t *X,
             x64_ed25519_add_base_desktop_ifma_vt(X, Y, Z, T, w);
         }
 #endif
-        return;
-    }
-#endif
-#if asm_x25519_x64_avx2
-    if (uECC_X64_HAS_AVX2()) {
-        x64_ed25519_halfsize_scalarmult_avx2(
-            X, Y, Z, w, v0, v1, v1_neg, max_pos, Ax, Ay, At, Rx, Ry, Rt,
-#if !uECC_X25519_COMB
-            ed25519_B_odd, ed25519_B128, (uint8_t)uECC_ED25519_VERIFY_WB,
-#else
-            (const uint64_t *)0, (const uint64_t *)0, (uint8_t)0u,
-#endif
-            (uint8_t)uECC_ED25519_HALF_W, ed25519_wmof_next);
         return;
     }
 #endif
@@ -2578,7 +2528,7 @@ static void ed25519_halfsize_scalarmult_vartime(uECC_word_t *X,
 #endif
 #undef uECC_ED25519_HTABR
 #undef uECC_ED25519_HTABA
-#endif /* asm_x25519_rv64_51 */
+#endif /* asm_x25519_rvv || asm_x25519_arm_neon */
 }
 
 /* Full-size verification fallback when lattice reduction yields no odd v0 with |v0|,|v1| < 2^132.
@@ -2883,8 +2833,8 @@ uECC_CT_NOINLINE static int ed25519_ge_from_bytes_nonsmall(uECC_word_t *X,
     return !ed25519_ge_is_small_order(tx, ty, Z);
 }
 
-#if asm_x25519_x64_ifma || asm_x25519_x64_avx2
-/* Strict parallel decode of both A and R using 2-lane SIMD pow22523 when IFMA/AVX2 is active. */
+#if asm_x25519_x64_ifma
+/* Strict parallel decode of both A and R using 2-lane SIMD pow22523 when IFMA is active. */
 uECC_NOINLINE static int ed25519_ge_from_bytes_pair_nonsmall(uECC_word_t *Ax,
                                                              uECC_word_t *Ay,
                                                              uECC_word_t *At,
@@ -2893,17 +2843,7 @@ uECC_NOINLINE static int ed25519_ge_from_bytes_pair_nonsmall(uECC_word_t *Ax,
                                                              uECC_word_t *Ry,
                                                              uECC_word_t *Rt,
                                                              const uint8_t sig[32]) {
-    int use_ifma = 0;
-    int use_avx2 = 0;
-#if asm_x25519_x64_ifma
-    use_ifma = uECC_X64_HAS_IFMA();
-#endif
-#if asm_x25519_x64_avx2
-    if (!use_ifma) {
-        use_avx2 = uECC_X64_HAS_AVX2();
-    }
-#endif
-    if (!use_ifma && !use_avx2) {
+    if (!uECC_X64_HAS_IFMA()) {
         return ed25519_ge_from_bytes_nonsmall(Ax, Ay, At, pub) &&
                ed25519_ge_from_bytes_nonsmall(Rx, Ry, Rt, sig);
     }
@@ -2956,16 +2896,7 @@ uECC_NOINLINE static int ed25519_ge_from_bytes_pair_nonsmall(uECC_word_t *Ax,
         fe25519_mul(zR, zR, uR);
 
         /* Parallel 2-lane SIMD exponentiation: Ax = zA^((p-5)/8), Rx = zR^((p-5)/8). */
-#if asm_x25519_x64_ifma
-        if (use_ifma) {
-            x64_ed25519_pow22523_pair_ifma(Ax, Rx, zA, zR);
-        }
-#endif
-#if asm_x25519_x64_avx2
-        if (use_avx2) {
-            x64_ed25519_pow22523_pair_avx2(Ax, Rx, zA, zR);
-        }
-#endif
+        x64_ed25519_pow22523_pair_ifma(Ax, Rx, zA, zR);
 
         /* Finish A */
         fe25519_mul(Ax, Ax, uA);
@@ -3027,7 +2958,7 @@ uECC_NOINLINE static int ed25519_ge_from_bytes_pair_nonsmall(uECC_word_t *Ax,
         return 1;
     }
 }
-#endif /* asm_x25519_x64_ifma || asm_x25519_x64_avx2 */
+#endif /* asm_x25519_x64_ifma */
 #endif /* uECC_ED25519_HALFSIZE_VERIFY */
 
 uECC_NOINLINE static int ed25519_verify_internal(const uint8_t *public_key,
@@ -3053,7 +2984,7 @@ uECC_NOINLINE static int ed25519_verify_internal(const uint8_t *public_key,
     }
 
     /* 2. Strictly decode public key A and commitment R, rejecting small-order [8]A==O / [8]R==O. */
-#if asm_x25519_x64_ifma || asm_x25519_x64_avx2
+#if asm_x25519_x64_ifma
     if (!ed25519_ge_from_bytes_pair_nonsmall(Ax, Ay, At, public_key,
                                              Rx, Ry, Rt, signature)) {
         return 0;
