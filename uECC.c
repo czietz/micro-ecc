@@ -2645,6 +2645,18 @@ static void vli_field_mmod_unified(uECC_word_t *result,
         uECC_vli_mmod((result), (product), (curve)->p, uECC_CURVE_NUM_WORDS(curve))
 #endif
 
+#if uECC_USE_MCU_WEIER_FUSED && uECC_MULTI_CURVE
+uECC_NOINLINE uECC_MAYBE_UNUSED
+static void vli_field_mult_generic(uECC_word_t *result,
+                                   const uECC_word_t *left,
+                                   const uECC_word_t *right,
+                                   uECC_Curve curve) {
+    uECC_word_t product[2 * uECC_MAX_WORDS];
+    uECC_vli_mult(product, left, right, uECC_CURVE_NUM_WORDS(curve));
+    vli_field_mmod(result, product, curve);
+}
+#endif
+
 #if uECC_USE_UNIFIED_MONT
 uECC_NOINLINE
 #endif
@@ -2684,11 +2696,15 @@ static void vli_field_mult(uECC_word_t *result,
         return;
     }
 #endif
+#if uECC_USE_MCU_WEIER_FUSED && uECC_MULTI_CURVE
+    vli_field_mult_generic(result, left, right, curve);
+#else
     {
         uECC_word_t product[2 * uECC_MAX_WORDS];
         uECC_vli_mult(product, left, right, uECC_CURVE_NUM_WORDS(curve));
         vli_field_mmod(result, product, curve);
     }
+#endif
 #endif /* uECC_USE_UNIFIED_MONT */
 }
 #endif /* uECC_HAS_WEIERSTRASS */
@@ -2713,6 +2729,17 @@ uECC_VLI_API void uECC_vli_modSquare(uECC_word_t *result,
 #endif /* uECC_ENABLE_VLI_API */
 
 #if uECC_HAS_WEIERSTRASS
+#if uECC_USE_MCU_WEIER_FUSED && uECC_MULTI_CURVE
+uECC_NOINLINE uECC_MAYBE_UNUSED
+static void vli_field_square_generic(uECC_word_t *result,
+                                     const uECC_word_t *left,
+                                     uECC_Curve curve) {
+    uECC_word_t product[2 * uECC_MAX_WORDS];
+    uECC_vli_square(product, left, uECC_CURVE_NUM_WORDS(curve));
+    vli_field_mmod(result, product, curve);
+}
+#endif
+
 #if uECC_USE_UNIFIED_MONT
 uECC_NOINLINE
 #endif
@@ -2759,11 +2786,15 @@ static void vli_field_square(uECC_word_t *result,
         return;
     }
 #endif
+#if uECC_USE_MCU_WEIER_FUSED && uECC_MULTI_CURVE
+    vli_field_square_generic(result, left, curve);
+#else
     {
         uECC_word_t product[2 * uECC_MAX_WORDS];
         uECC_vli_square(product, left, uECC_CURVE_NUM_WORDS(curve));
         vli_field_mmod(result, product, curve);
     }
+#endif
 }
 #endif /* uECC_HAS_WEIERSTRASS */
 

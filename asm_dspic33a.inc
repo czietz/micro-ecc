@@ -530,6 +530,10 @@ uECC_VLI_API void uECC_vli_modSub(uECC_word_t *result,
 #include "asm_dspic33a_mmod.inc"
 #endif
 
+#if uECC_USE_MCU_WEIER_FUSED
+#include "asm_dspic33a_weier_fused.inc"
+#endif
+
 #if uECC_FIXED_BASE_COMB && (uECC_COMB_SELECT_FAST >= 2) && defined(__GNUC__)
 /* Constant-time comb table selection: 4-word chunks of every entry accumulated in W registers. */
 #define asm_ct_select_comb_point 1

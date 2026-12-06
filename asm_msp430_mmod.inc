@@ -1016,7 +1016,7 @@ static void vli_mmod_fast_secp256r1(uint16_t *result, uint16_t *product) {
 #define asm_mmod_fast_secp256r1 1
 #endif /* uECC_SUPPORTS_secp256r1 */
 
-#if uECC_SUPPORTS_secp256r1 && uECC_USE_P256_MONT
+#if uECC_SUPPORTS_secp256r1 && uECC_USE_P256_MONT && !defined(asm_mmod_fast_secp256r1)
 /* Computes result = product * 2^-256 % p (secp256r1), constant time.
    96-bit block Montgomery reduction (zero multiplies); uses product[0..15] as scratch
    for M and processes R in two 128-bit register-resident halves (r4..r11) with fused
@@ -1256,7 +1256,7 @@ static void vli_mmod_fast_secp256r1(uint16_t *result, uint16_t *product) {
 #define asm_mmod_fast_secp256r1 1
 #endif /* uECC_SUPPORTS_secp256r1 && uECC_USE_P256_MONT */
 
-#if uECC_SUPPORTS_secp256k1
+#if uECC_SUPPORTS_secp256k1 && !defined(asm_mmod_fast_secp256k1)
 #if (uECC_MSP430_HWMULT == 32)
 /* Computes result = product % p (secp256k1), constant time.
    Column sums of lo + hi * 977 + hi * 2^32 (2^256 = 2^32 + 977 (mod p)) over

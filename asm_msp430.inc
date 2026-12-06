@@ -1770,7 +1770,20 @@ uECC_MSP430_MULT_FN(12)
 uECC_MSP430_MULT_FN(14)
 #endif
 #if uECC_SUPPORTS_256
+#if uECC_USE_MCU_WEIER_FUSED
+static void uECC_msp430_mul8_split(uint16_t *lo,
+                                   const uint16_t *left,
+                                   const uint16_t *right,
+                                   uint16_t *hi);
+__attribute__((noinline))
+static void vli_mult_16(uECC_word_t *result,
+                        const uECC_word_t *left,
+                        const uECC_word_t *right) {
+    uECC_msp430_mul8_split(result, left, right, result + 16);
+}
+#else
 uECC_MSP430_MULT_FN(16)
+#endif
 #endif
 #if uECC_SUPPORTS_384 && ((uECC_MSP430_HWMULT != 32) || uECC_ASM_384_OPT)
 static void vli_mult_192(uECC_word_t *result,
@@ -1942,7 +1955,17 @@ uECC_MSP430_SQUARE_FN(12)
 uECC_MSP430_SQUARE_FN(14)
 #endif
 #if uECC_SUPPORTS_256
+#if uECC_USE_MCU_WEIER_FUSED
+static void uECC_msp430_sqr8_split(uint16_t *lo,
+                                   const uint16_t *left,
+                                   uint16_t *hi);
+__attribute__((noinline))
+static void vli_square_16(uECC_word_t *result, const uECC_word_t *left) {
+    uECC_msp430_sqr8_split(result, left, result + 16);
+}
+#else
 uECC_MSP430_SQUARE_FN(16)
+#endif
 #endif
 #if uECC_SUPPORTS_384
 static void vli_square_192(uECC_word_t *result, const uECC_word_t *left) {
@@ -2728,6 +2751,10 @@ static void uECC_vli_mont_redc(uECC_word_t *result,
 #endif /* uECC_MSP430_HWMULT */
 
 #endif /* uECC_USE_MONT_REDC */
+
+#if uECC_USE_MCU_WEIER_FUSED
+    #include "asm_msp430_weier_fused.inc"
+#endif
 
 #if uECC_WEIER_ASM_MMOD
     #include "asm_msp430_mmod.inc"

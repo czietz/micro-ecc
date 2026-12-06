@@ -219,6 +219,22 @@
     #error "uECC_MCU_KARATSUBA_PACK must be 0 or 1"
 #endif
 
+/* uECC_MCU_WEIER_FUSED - Enables zero-stack fused 8x32-bit secp256r1 CIOS/FIPS Montgomery
+   and secp256k1 Crandall field multiplication and squaring (eliminating the 64-byte
+   intermediate product buffer) on three 32-bit-multiplier MCUs at optimization level >= 1:
+   - dsPIC33A (pure integer MULUU.d/ADD/ADDC/SUB/SUBB, zero DSP instructions)
+   - MSP430 MPY32 (uECC_MSP430_HWMULT == 32, small & -mlarge, zero MPY32 hazards)
+   - MIPS32 / microMIPS (PIC32MX & PIC32MM, MDU-hazard-safe multu/maddu)
+   Clean byte-for-byte no-op when 0, at L0, when uECC_USE_UNIFIED_MONT != 0, on non-target
+   platforms, or when neither secp256r1 (with uECC_USE_P256_MONT) nor secp256k1 is enabled.
+   Default: 0 (opt-in via -DuECC_MCU_WEIER_FUSED=1 until Pareto sweep). */
+#ifndef uECC_MCU_WEIER_FUSED
+    #define uECC_MCU_WEIER_FUSED 0
+#endif
+#if (uECC_MCU_WEIER_FUSED < 0) || (uECC_MCU_WEIER_FUSED > 1)
+    #error "uECC_MCU_WEIER_FUSED must be 0 or 1"
+#endif
+
 /* uECC_EMBEDDED_INV_OPT - Enables embedded modular inversion and Thumb-1 / MSP430-SW
    polish at optimization level >= 1 across disjoint embedded targets:
    - Cortex-M0/M0+ Thumb-1 (D2): CT S14_SHRINK_FG, native Thumb-1 SafeGCD s14 assembly
@@ -1960,6 +1976,18 @@
      uECC_HAS_ECDSA && uECC_SUPPORT_RECOVER_PUBKEY && uECC_FIXED_BASE_COMB && \
      uECC_NEED_NON_GLV_VERIFY)
 
+/* Effective MCU-06 predicate: active only when uECC_MCU_WEIER_FUSED=1 at L1..L6 on a
+   target 32-bit-multiplier MCU (dsPIC33A, MSP430 MPY32, MIPS32/microMIPS), outside
+   uECC_USE_UNIFIED_MONT, with secp256r1 (Montgomery) or secp256k1 enabled. */
+#define uECC_MCU_WEIER_FUSED_TARGET \
+    ((uECC_PLATFORM == uECC_dspic33a) || \
+     ((uECC_PLATFORM == uECC_msp430) && (uECC_MSP430_HWMULT == 32)) || \
+     (uECC_PLATFORM == uECC_mips))
+#define uECC_USE_MCU_WEIER_FUSED \
+    (uECC_MCU_WEIER_FUSED && (uECC_OPTIMIZATION_LEVEL >= 1) && \
+     !uECC_USE_UNIFIED_MONT && uECC_MCU_WEIER_FUSED_TARGET && \
+     (uECC_USE_P256_MONT || (uECC_SUPPORTS_secp256k1 != 0)))
+
 /* ---- Compile-time diagnostics for broken or strictly-lossy option combinations ---- */
 
 #if (uECC_SAFEGCD == 1) && ((uECC_PLATFORM == uECC_avr) || (uECC_PLATFORM == uECC_pic18))
@@ -2133,7 +2161,7 @@
         (uECC_IS_ARM_THUMB || (uECC_PLATFORM == uECC_msp430) || (uECC_PLATFORM == uECC_pic18))
         #warning "uECC_SAFEGCD=2 is larger and slower than uECC_SAFEGCD=0 on this target when uECC_CONSTANT_TIME=0"
     #endif
-    #if uECC_USE_P256_MONT && !uECC_ASM_MMOD && \
+    #if uECC_USE_P256_MONT && !uECC_ASM_MMOD && !uECC_USE_MCU_WEIER_FUSED && \
         ((uECC_PLATFORM == uECC_avr) || (uECC_PLATFORM == uECC_msp430) || \
          (uECC_PLATFORM == uECC_pic18))
         #warning "uECC_P256_MONTGOMERY=1 without assembly fast reduction (uECC_ASM_MMOD=0) is much larger and slower on this target; use optimization level >= 2"

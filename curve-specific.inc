@@ -311,6 +311,13 @@ static void p256_to_mont(uECC_word_t *dst, const uECC_word_t *src, uECC_Curve cu
 }
 #endif
 
+#if uECC_USE_MCU_WEIER_FUSED && asm_field_mult_secp256r1
+static const uECC_word_t p256_const_one[num_words_secp256r1] uECC_COMB_PROGMEM = { 1 };
+uECC_NOINLINE
+static void p256_from_mont(uECC_word_t *dst, const uECC_word_t *src) {
+    vli_field_mult_secp256r1(dst, src, p256_const_one);
+}
+#else
 uECC_NOINLINE
 static void p256_from_mont(uECC_word_t *dst, const uECC_word_t *src) {
     uECC_word_t product[2 * num_words_secp256r1];
@@ -318,6 +325,7 @@ static void p256_from_mont(uECC_word_t *dst, const uECC_word_t *src) {
     uECC_vli_clear(product + num_words_secp256r1, num_words_secp256r1);
     vli_mmod_fast_secp256r1(dst, product);
 }
+#endif
 
 #define vli_field_to_mont(vli, curve) do { \
     if (uECC_IS_MONT_CURVE(curve)) { \
