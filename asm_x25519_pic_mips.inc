@@ -4895,7 +4895,7 @@ uECC_NOINLINE static void fe25519_sq(uint32_t *r, const uint32_t *a) {
         "addc.l w8, w8, w8 \n\t"
         "25: \n\t"
         /* If k is even (bit 0 == 0): add diag a[(k+8)/2]^2. */
-        "btst.l w2, #0 \n\t"
+        "btst w2, #0 \n\t"
         "bra nz, 26f \n\t"
         "add.l w2, #8, w9 \n\t"
         "sl.l w9, #1, w9 \n\t"        /* ((k+8)/2) * 4 */
@@ -4943,7 +4943,7 @@ uECC_NOINLINE static void fe25519_sq(uint32_t *r, const uint32_t *a) {
         "dtb w13, 5b \n\t"
         "55: \n\t"
         /* If k is even: add diag a[k/2]^2. */
-        "btst.l w2, #0 \n\t"
+        "btst w2, #0 \n\t"
         "bra nz, 56f \n\t"
         "sl.l w2, #1, w9 \n\t"        /* (k/2) * 4 */
         "add.l w1, w9, w9 \n\t"

@@ -23,6 +23,9 @@
         #define uECC_X64_USE_ADX 0
     #endif
 #endif
+#if (uECC_X64_USE_ADX < 0) || (uECC_X64_USE_ADX > 1)
+    #error "uECC_X64_USE_ADX must be 0 or 1"
+#endif
 
 #define uECC_X64_NEED_3 (uECC_SUPPORTS_160 || uECC_SUPPORTS_192 || uECC_ENABLE_VLI_API)
 #define uECC_X64_NEED_4 (uECC_SUPPORTS_224 || uECC_SUPPORTS_256 || uECC_ENABLE_VLI_API || uECC_X25519_USE_SAFEGCD)
@@ -663,12 +666,12 @@ uECC_X64_MULTI_NOINLINE uECC_MAYBE_UNUSED static void vli_modHalf(uECC_word_t *a
         mask = (uECC_word_t)0 - bit;
         pm = p[0] & mask;
         lo = a[0] + pm;
-        carry = (lo < a[0]) ? 1u : 0u;
+        carry = (uECC_word_t)(lo < a[0]);
         for (i = 1; i < num_words; ++i) {
             uECC_word_t s1 = a[i] + carry;
-            uECC_word_t c1 = (s1 < a[i]) ? 1u : 0u;
+            uECC_word_t c1 = (uECC_word_t)(s1 < a[i]);
             uECC_word_t w = s1 + (p[i] & mask);
-            carry = c1 + ((w < s1) ? 1u : 0u);
+            carry = c1 + (uECC_word_t)(w < s1);
             a[i - 1] = (lo >> 1) | (w << 63);
             lo = w;
         }
@@ -2376,7 +2379,7 @@ static void x64_mont_redc_6_adx(uint64_t *result,
 
 /* Fused 6-word CIOS Montgomery multiply (BMI2+ADX, 13 GPRs, safe even at -O0):
    preloads a[1..5] into xmm6..xmm10 so 'a' pointer is freed before step 1. */
-uECC_MAYBE_UNUSED uECC_X64_TARGET_ADX
+uECC_CT_NOINLINE uECC_MAYBE_UNUSED uECC_X64_TARGET_ADX
 static void x64_mont_mult_6_adx(uint64_t *result,
                                 const uint64_t *a,
                                 const uint64_t *b,

@@ -58,6 +58,9 @@
         #define uECC_ARM_USE_UMAAL 0
     #endif
 #endif
+#if (uECC_ARM_USE_UMAAL < 0) || (uECC_ARM_USE_UMAAL > 1)
+    #error "uECC_ARM_USE_UMAAL must be 0 or 1"
+#endif
 
 #ifndef uECC_WORD_SIZE
     #if uECC_PLATFORM == uECC_avr || uECC_PLATFORM == uECC_pic18
@@ -127,6 +130,9 @@
     #else
         #define SUPPORTS_INT128 0
     #endif
+#endif
+#if (SUPPORTS_INT128 < 0) || (SUPPORTS_INT128 > 1)
+    #error "SUPPORTS_INT128 must be 0 or 1"
 #endif
 
 typedef int8_t wordcount_t;

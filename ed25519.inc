@@ -133,7 +133,7 @@ uECC_NOINLINE static void sc25519_mult256(uECC_word_t *out,
 /* Constant-time conditional add of L to out[0..uECC_X25519_WORDS-1] if cond != 0,
    using dead scratch[0..uECC_X25519_WORDS-1] to hold (L & mask). */
 static void sc25519_cadd_L(uECC_word_t *out, uECC_word_t *scratch, uECC_word_t cond) {
-    uECC_word_t mask = (uECC_word_t)0 - cond;
+    uECC_word_t mask = FE25519_BIT_MASK(cond);
     unsigned i;
     uECC_BARRIER_G(mask);
     for (i = 0; i < uECC_X25519_WORDS; ++i) {
@@ -233,10 +233,10 @@ static void sc25519_reduce512(uECC_word_t *out,
         P1[i] = 0;
     }
     for (i = 0; i <= (unsigned)W; ++i) {
-        uECC_word_t ai = (i < (unsigned)W)
-            ? (uECC_word_t)((T[(unsigned)W + i - 1u] >> (uECC_WORD_BITS - 4)) |
-                            (T[(unsigned)W + i] << 4))
-            : (uECC_word_t)(T[2u * (unsigned)W - 1u] >> (uECC_WORD_BITS - 4));
+        uECC_word_t ai = (uECC_word_t)((i < (unsigned)W)
+            ? ((T[(unsigned)W + i - 1u] >> (uECC_WORD_BITS - 4)) |
+               (T[(unsigned)W + i] << 4))
+            : (T[2u * (unsigned)W - 1u] >> (uECC_WORD_BITS - 4)));
         uECC_word_t carry = 0;
         for (j = 0; j < (unsigned)HW; ++j) {
 #if (uECC_WORD_SIZE == 8) && !SUPPORTS_INT128
@@ -390,9 +390,8 @@ static void sc25519_reduce256(uECC_word_t *a) {
         }
         Lc[uECC_X25519_WORDS / 2] = 0;
         for (b = 0; b < 4u; ++b) {
-            uECC_word_t bmask = (uECC_word_t)0 - (uECC_word_t)((h >> b) & 1u);
+            uECC_word_t bmask = FE25519_BIT_MASK((h >> b) & 1u);
             uECC_word_t c = 0;
-            uECC_BARRIER_G(bmask);
             for (i = 0; i <= (unsigned)(uECC_X25519_WORDS / 2); ++i) {
                 uint32_t sum = (uint32_t)hc[i] + (uint32_t)(Lc[i] & bmask) + (uint32_t)c;
                 hc[i] = (uECC_word_t)sum;
@@ -424,8 +423,7 @@ static void sc25519_reduce256(uECC_word_t *a) {
 #endif
 
     borrow = uECC_vli_sub(a, a, hc, uECC_X25519_WORDS);
-    mask = (uECC_word_t)0 - borrow;
-    uECC_BARRIER_G(mask);
+    mask = FE25519_BIT_MASK(borrow);
     for (i = 0; i < uECC_X25519_WORDS; ++i) {
         hc[i] = uECC_COMB_READ_WORD(ed25519_L + i) & mask;
     }
@@ -465,8 +463,7 @@ uECC_NOINLINE static void sc25519_reduce508(uECC_word_t *out,
 
     for (step = 0; step < 2u; ++step) {
         uECC_word_t borrow = uECC_vli_sub(Q, out, L_ram, uECC_X25519_WORDS);
-        uECC_word_t mask = (uECC_word_t)0 - borrow;
-        uECC_BARRIER_G(mask);
+        uECC_word_t mask = FE25519_BIT_MASK(borrow);
         for (i = 0; i < uECC_X25519_WORDS; ++i) {
             out[i] = (uECC_word_t)((out[i] & mask) | (Q[i] & (uECC_word_t)~mask));
         }
@@ -893,8 +890,8 @@ uECC_NOINLINE static void ed25519_scalarmult_base_bin(uECC_word_t *X,
     uECC_vli_clear(T, uECC_X25519_WORDS);
 
     for (i = 254; i >= 0; --i) {
-        uECC_word_t neg = (uECC_word_t)(((m[i >> 3] >> (i & 7)) & 1u) ^ 1u);
-        uECC_word_t nmask = (uECC_word_t)0 - neg;
+        uECC_word_t neg = (uECC_word_t)((((unsigned)m[i >> 3] >> (i & 7)) & 1u) ^ 1u);
+        uECC_word_t nmask = FE25519_BIT_MASK(neg);
         if (i < 254) {
             ed25519_ge_dbl(X, Y, Z, T, t0, t1, t2, 1);
         }
@@ -913,7 +910,7 @@ uECC_NOINLINE static void ed25519_scalarmult_base_bin(uECC_word_t *X,
 
     /* Adjust [scalar + is_even]B -> [scalar]B by adding (-B if is_even else O). */
     {
-        uECC_word_t mask = (uECC_word_t)0 - is_even;
+        uECC_word_t mask = FE25519_BIT_MASK(is_even);
         /* Form -B = (ym, yp, -d2xy) in B_niels. */
         fe25519_cswap(B_niels, B_niels + uECC_X25519_WORDS, 1u);
         fe25519_neg(B_niels + 2u * uECC_X25519_WORDS, B_niels + 2u * uECC_X25519_WORDS);
@@ -957,7 +954,7 @@ static int8_t ed25519_wmof_next(const uint8_t k[32], int *pos, uint8_t w) {
 }
 #else
 static uint8_t ed25519_wmof_byte(const uint8_t k[32], int idx) {
-    return (idx >= 0 && idx < 32) ? k[idx] : 0u;
+    return (uint8_t)((idx >= 0 && idx < 32) ? k[idx] : 0u);
 }
 
 static int8_t ed25519_wmof_next(const uint8_t k[32], int *pos, uint8_t w) {
@@ -1045,7 +1042,7 @@ static uint8_t ed25519_comb_mbit(const uint8_t s[32], int pos) {
         return 0u;
     }
     ++pos;
-    return (uint8_t)((s[pos >> 3] >> (pos & 7)) & 1u);
+    return (uint8_t)(((unsigned)s[pos >> 3] >> (pos & 7)) & 1u);
 }
 #endif
 
@@ -1204,7 +1201,7 @@ static void ed25519_double_scalarmult_vartime(uECC_word_t *X,
                         neg = (uint8_t)(ed25519_comb_mbit(s, top_pos) ^ 1u);
                         for (r = 0; r < uECC_X25519_COMB_TEETH - 1; ++r) {
                             int p = col + r * uECC_X25519_COMB_D + 1;
-                            uint8_t bit = (uint8_t)((s[p >> 3] >> (p & 7)) & 1u);
+                            uint8_t bit = (uint8_t)(((unsigned)s[p >> 3] >> (p & 7)) & 1u);
                             idx |= (uint8_t)((bit ^ neg) << r);
                             uECC_LOOP_BARRIER(r);
                         }
@@ -1399,7 +1396,7 @@ static unsigned ed25519_lat_bl32(uint32_t x) {
 /* Signed bit-length upper bound in [bl(|x|), bl(|x|) + 1] (0 iff x == 0). */
 static unsigned ed25519_lat_sbitlen(const uECC_word_t *x) {
     uECC_word_t neg = (uECC_word_t)(x[uECC_ED25519_LAT_WORDS - 1] >> (uECC_WORD_BITS - 1));
-    uECC_word_t mask = (uECC_word_t)0 - neg;
+    uECC_word_t mask = (uECC_word_t)((uECC_word_t)0 - neg);
     int i;
     for (i = uECC_ED25519_LAT_WORDS - 1; i >= 0; --i) {
         uECC_word_t w = (uECC_word_t)(x[i] ^ mask);
@@ -1417,8 +1414,8 @@ static unsigned ed25519_lat_sbitlen(const uECC_word_t *x) {
 static int16_t ed25519_lat_top14(const uECC_word_t *x, unsigned sh) {
     unsigned ws = sh / (unsigned)uECC_WORD_BITS;
     unsigned bs = sh % (unsigned)uECC_WORD_BITS;
-    uECC_word_t fill = (uECC_word_t)0 -
-        (uECC_word_t)(x[uECC_ED25519_LAT_WORDS - 1] >> (uECC_WORD_BITS - 1));
+    uECC_word_t fill = (uECC_word_t)((uECC_word_t)0 -
+        (uECC_word_t)(x[uECC_ED25519_LAT_WORDS - 1] >> (uECC_WORD_BITS - 1)));
     uint16_t r;
 #if (uECC_WORD_SIZE == 8) || (uECC_WORD_SIZE == 4)
     uECC_word_t lo = (ws < (unsigned)uECC_ED25519_LAT_WORDS) ? x[ws] : fill;
@@ -2364,7 +2361,7 @@ static void ed25519_halfsize_scalarmult_vartime(uECC_word_t *X,
                         neg = (uint8_t)(ed25519_comb_mbit(w, top_pos) ^ 1u);
                         for (r = 0; r < uECC_X25519_COMB_TEETH - 1; ++r) {
                             int p = col + r * uECC_X25519_COMB_D + 1;
-                            uint8_t bit = (uint8_t)((w[p >> 3] >> (p & 7)) & 1u);
+                            uint8_t bit = (uint8_t)(((unsigned)w[p >> 3] >> (p & 7)) & 1u);
                             idx |= (uint8_t)((bit ^ neg) << r);
                             uECC_LOOP_BARRIER(r);
                         }

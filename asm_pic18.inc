@@ -642,7 +642,7 @@ uECC_VLI_API void uECC_vli_modSub(uECC_word_t *result,
     #include "asm_pic18_mmod.inc"
 #endif
 
-#if (uECC_SAFEGCD == 2)
+#if uECC_NEED_MODINV && (uECC_SAFEGCD == 2)
     #include "asm_pic18_safegcd.inc"
 #endif
 

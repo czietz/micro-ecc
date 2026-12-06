@@ -208,7 +208,7 @@ uECC_NOINLINE static void sha512_rotr_xor(sha512_cell_t acc[SHA512_CELLS],
         } else {
             uint8_t by1 = (uint8_t)((by + 1u) & 7u);
             for (i = 0; i < 8u; ++i) {
-                tmp[i] = in[(i + by1) & 7u];
+                tmp[i] = in[((unsigned)i + (unsigned)by1) & 7u];
             }
             while (lsh--) {
                 uint8_t c = (uint8_t)(tmp[7] >> 7);
@@ -221,7 +221,7 @@ uECC_NOINLINE static void sha512_rotr_xor(sha512_cell_t acc[SHA512_CELLS],
         }
     } else {
         for (i = 0; i < 8u; ++i) {
-            tmp[i] = in[(i + by) & 7u];
+            tmp[i] = in[((unsigned)i + (unsigned)by) & 7u];
         }
         while (bi--) {
             uint8_t c = (uint8_t)(tmp[0] << 7);

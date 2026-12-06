@@ -852,9 +852,8 @@ static void avr_vli_modAdd_fallback(uECC_word_t *result,
     uECC_word_t tmp[uECC_MAX_WORDS];
     uECC_word_t carry = uECC_vli_add(result, left, right, num_words);
     uECC_word_t borrow = uECC_vli_sub(tmp, result, mod, num_words);
-    uECC_word_t mask = (uECC_word_t)0 - (uECC_word_t)(carry | (borrow ^ 1u));
+    uECC_word_t mask = ct_bit_mask((uECC_word_t)(carry | (borrow ^ 1u)));
     wordcount_t i;
-    uECC_BARRIER_R(mask);
     for (i = 0; i < num_words; ++i) {
         result[i] ^= (result[i] ^ tmp[i]) & mask;
     }
@@ -868,10 +867,9 @@ static void avr_vli_modSub_fallback(uECC_word_t *result,
                                     wordcount_t num_words) {
     uECC_word_t tmp[uECC_MAX_WORDS];
     uECC_word_t borrow = uECC_vli_sub(result, left, right, num_words);
-    uECC_word_t mask = (uECC_word_t)0 - borrow;
+    uECC_word_t mask = ct_bit_mask(borrow);
     wordcount_t i;
     uECC_vli_add(tmp, result, mod, num_words);
-    uECC_BARRIER_R(mask);
     for (i = 0; i < num_words; ++i) {
         result[i] ^= (result[i] ^ tmp[i]) & mask;
     }
@@ -1910,7 +1908,7 @@ uECC_VLI_API void uECC_vli_square(
 #endif /* uECC_SQUARE_FUNC && (!defined(asm_square) || uECC_ENABLE_VLI_API) */
 
 
-#if (uECC_SAFEGCD == 2) && defined(__AVR_HAVE_MUL__) && defined(__AVR_HAVE_MOVW__)
+#if uECC_NEED_MODINV && (uECC_SAFEGCD == 2) && defined(__AVR_HAVE_MUL__) && defined(__AVR_HAVE_MOVW__)
 #include "asm_avr_safegcd.inc"
 #endif /* (uECC_SAFEGCD == 2) && __AVR_HAVE_MUL__ && __AVR_HAVE_MOVW__ */
 
@@ -2183,8 +2181,7 @@ static void uECC_vli_mont_redc(uECC_word_t *result,
 #endif
 
     borrow = uECC_vli_sub(tmp, product + num_words, mod, num_words);
-    mask = (uECC_word_t)0 - (uECC_word_t)(borrow & (top_carry ^ 1u));
-    uECC_BARRIER_R(mask);
+    mask = ct_bit_mask((uECC_word_t)(borrow & (top_carry ^ 1u)));
     for (i = 0; i < num_words; ++i) {
         result[i] = (uECC_word_t)((product[num_words + i] & mask) |
                                   (tmp[i] & (uECC_word_t)~mask));

@@ -881,13 +881,13 @@ static void vli_modHalf(uECC_word_t *a,
     uECC_word_t mask, carry;
     unsigned i, nw_u = (unsigned)num_words;
     uECC_BARRIER_R(bit);
-    mask = (uECC_word_t)0 - bit;
+    mask = (uECC_word_t)((uECC_word_t)0 - bit);
     for (i = 0; i < nw_u; ++i) {
         scratch[i] = p[i] & mask;
     }
     carry = uECC_vli_add(a, a, scratch, num_words);
     uECC_vli_rshift1(a, num_words);
-    a[num_words - 1] |= carry << (uECC_WORD_BITS - 1);
+    a[num_words - 1] |= (uECC_word_t)(carry << (uECC_WORD_BITS - 1));
 }
 #endif /* !asm_modHalf */
 #endif
@@ -1639,7 +1639,7 @@ static void mod_sqrt_default(uECC_word_t *a, uECC_Curve curve) {
     uECC_vli_clear(p1, num_words);
     p1[0] = 1;
     uECC_vli_add(p1, curve->p, p1, num_words); /* p1 = curve->p + 1 */
-    for (i = uECC_vli_numBits(p1, num_words) - 1; i > 1; --i) {
+    for (i = (bitcount_t)(uECC_vli_numBits(p1, num_words) - 1); i > 1; --i) {
         vli_field_square(l_result, l_result, curve);
         if (uECC_vli_testBit(p1, i)) {
             vli_field_mult(l_result, l_result, a, curve);
@@ -1709,7 +1709,7 @@ static int16_t vli_mmod_columns8(uint8_t *result,
                                  wordcount_t num_bytes) {
     int16_t carry = 0;
     wordcount_t w;
-    for (w = 0; w < num_bytes; w += 4) {
+    for (w = 0; w < num_bytes; w = (wordcount_t)(w + 4)) {
         int16_t a0 = product[w] + carry;
         int16_t a1 = product[w + 1];
         int16_t a2 = product[w + 2];
@@ -1819,7 +1819,7 @@ static int32_t vli_mmod_columns16(uint16_t *result,
                                   wordcount_t num_words) {
     int32_t carry = 0;
     wordcount_t w;
-    for (w = 0; w < num_words; w += 2) {
+    for (w = 0; w < num_words; w = (wordcount_t)(w + 2)) {
         int32_t a0 = product[w] + carry;
         int32_t a1 = product[w + 1];
         uint8_t e;
@@ -2872,8 +2872,7 @@ uECC_NOINLINE static void mod_sqrt_secp224r1(uECC_word_t *a, uECC_Curve curve) {
             }
 #endif
             nonzero = ct_is_nonzero_bit(diff);
-            mask = (uECC_word_t)0 - nonzero;
-            uECC_BARRIER_R(mask);
+            mask = ct_bit_mask(nonzero);
 
             mod_sqrt_secp224r1_cmul(t_blk, g_blk, tmp, mask);
             mod_sqrt_secp224r1_cmul(a, c_cur, tmp, mask);
@@ -3431,8 +3430,7 @@ static void vli_mmod_fast_secp256r1_mont32(uint32_t *result, const uint32_t *t) 
     s += (int64_t)r7 - 0xFFFFFFFFll; d7 = (uint32_t)s; s >>= 32;
 
     borrow = (uint32_t)(s & 1);
-    mask = 0u - (top | (borrow ^ 1u));
-    uECC_BARRIER_G(mask);
+    { uint32_t c_ = top | (borrow ^ 1u); uECC_BARRIER_R(c_); mask = 0u - c_; }
     result[0] = r0 ^ ((r0 ^ d0) & mask);
     result[1] = r1 ^ ((r1 ^ d1) & mask);
     result[2] = r2 ^ ((r2 ^ d2) & mask);

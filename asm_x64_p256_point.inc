@@ -903,11 +903,6 @@ static void x64_p256_ct_finish_madd(x64_p256_ws *ws,
                                                            uint64_t z0_mask) {
     uint64_t sx[4], sy[4], sz[4];
     unsigned i;
-#if !uECC_CONSTANT_TIME
-    if (!(dbl_mask | z0_mask)) {
-        return;
-    }
-#endif
     for (i = 0; i < 4; ++i) {
         sx[i] = ws->X[i];
         sy[i] = ws->Y[i];

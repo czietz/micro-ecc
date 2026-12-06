@@ -86,7 +86,7 @@ int32_t uECC_mips_mac(int32_t acc, int32_t a, int32_t b) {
 #endif /* uECC_CONSTANT_TIME */
 
 /* The safegcd inversion with 30-bit limbs uses assembly matrix updates. */
-#if (uECC_SAFEGCD == 1)
+#if uECC_NEED_MODINV && (uECC_SAFEGCD == 1)
 #include "asm_mips_safegcd.inc"
 #endif
 

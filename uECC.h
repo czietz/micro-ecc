@@ -40,8 +40,17 @@ Possible values for uECC_PLATFORM are defined below: */
 
  * 32-bit and 64-bit RISC-V with the M extension (RV32IM(C)/RV32IMAC, 32 registers, and
    RV64IM(C)/RV64IMAC) with a GNU-compatible compiler use uECC_riscv32 (uECC_WORD_SIZE == 4)
-   and uECC_riscv64 (uECC_WORD_SIZE == 8) with inline assembly (RV32E and M-less RV32I/RV64I
-   cores fall back to portable C). */
+   and uECC_riscv64 (uECC_WORD_SIZE == 8) with inline assembly, automatically leveraging
+   Zba/Zbb bitmanip and RVV vector extensions when enabled (RV32E and M-less RV32I/RV64I
+   cores fall back to portable C).
+
+ * ARM64 (AArch64) with a GNU-compatible compiler uses uECC_arm64 (uECC_WORD_SIZE == 8)
+   with native 64-bit inline assembly, 62-bit SafeGCD, SHA-256/512 asm (L3+), and
+   desktop fixed-base tables (L6).
+
+ * x86-64 with a GNU-compatible compiler uses uECC_x86_64 (uECC_WORD_SIZE == 8) with
+   inline assembly (baseline mulq/adcq, BMI2+ADX, AVX-512 IFMA, AVX2/SHA-NI) and
+   automatic runtime CPUID dispatch at L4+ (uECC_X64_RUNTIME_DISPATCH). */
 
 /* If desired, you can define uECC_WORD_SIZE as appropriate for your platform (1, 2, 4, or 8
 bytes). If uECC_WORD_SIZE is not explicitly defined then it will be automatically set based on
@@ -57,13 +66,15 @@ native width (see types.h). */
     #define uECC_OPTIMIZATION_LEVEL 2
 #endif
 
-/* uECC_CONSTANT_TIME - If enabled (defined as nonzero), all operations on secret data
-   (uECC_shared_secret, uECC_make_key, uECC_compute_public_key, and the secret inputs of
-   uECC_sign* — including deterministic, recoverable, and SHA wrappers — plus uECC_x25519*
-   and uECC_ed25519*_sign / key derivation) execute in constant time on supported architectures
-   (x86-64, ARM64, ARM, AVR, MSP430, PIC18, PIC24/dsPIC, dsPIC33A, MIPS32, RISC-V RV32IM/RV64IM),
-   without requiring an RNG for blinding. Requires uECC_OPTIMIZATION_LEVEL >= 1 (level 0 with
-   uECC_CONSTANT_TIME=1 emits a compile-time #error).
+/* uECC_CONSTANT_TIME - Must be 0 or 1 (other values emit a compile-time #error). When 1,
+   all operations on secret data (uECC_shared_secret, uECC_make_key, uECC_compute_public_key,
+   the secret inputs of uECC_sign* — including deterministic, recoverable, and SHA wrappers —
+   the scalar of uECC_point_mult, plus uECC_x25519* and uECC_ed25519*_sign / key derivation)
+   execute in constant time on supported architectures (x86-64, ARM64, ARM, AVR, MSP430,
+   PIC18, PIC24/dsPIC, dsPIC33A, MIPS32, RISC-V RV32IM/RV64IM), without requiring an RNG for
+   blinding. Note that uECC_point_mult() treats its input point as public (only scalar is
+   secret, matching uECC_shared_secret()). Requires uECC_OPTIMIZATION_LEVEL >= 1 (level 0
+   with uECC_CONSTANT_TIME=1 emits a compile-time #error).
    Hardware multiplier caveat: uECC_CONSTANT_TIME=1 assumes fixed-latency multiply instructions
    on the target core (true on Cortex-M0/M0+/M4/M7/M33, AVR, MSP430, PIC18, PIC24/dsPIC,
    dsPIC33A, MIPS32 fixed-latency or PIC32 fast-MDU cores with uECC's M4K padding, x86-64, and

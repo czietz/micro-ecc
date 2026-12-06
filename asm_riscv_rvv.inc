@@ -59,7 +59,7 @@ static void ct_select_comb_point(uECC_word_t *out,
                                  uint8_t neg,
                                  uECC_Curve curve) {
     uECC_word_t ny[uECC_MAX_WORDS];
-    uECC_word_t nmask = (uECC_word_t)0 - (uECC_word_t)neg;
+    uECC_word_t nmask = ct_bit_mask((uECC_word_t)neg);
     wordcount_t nw = uECC_CURVE_NUM_WORDS(curve);
     unsigned nw_u = (unsigned)nw;
     unsigned n2 = 2u * nw_u;
@@ -504,17 +504,16 @@ static void fe25519_comb_select(uECC_word_t *niels_out,
     /* Constant-time negate d2xy = niels_out[2*NW..3*NW-1] -> (2^256 - 38) - d2xy when neg == 1 */
     {
         uECC_word_t *d = niels_out + 2u * uECC_X25519_WORDS;
-        uECC_word_t mask = (uECC_word_t)0 - (uECC_word_t)neg;
+        uECC_word_t mask = ct_bit_mask((uECC_word_t)neg);
         uECC_word_t borrow = 0u;
         unsigned i;
-        uECC_BARRIER_G(mask);
         for (i = 0u; i < (unsigned)uECC_X25519_WORDS; ++i) {
             uECC_word_t top = (i == 0u) ? (uECC_word_t)(~(uECC_word_t)37u) : (uECC_word_t)(~(uECC_word_t)0u);
             uECC_word_t di = d[i];
             uECC_word_t sub1 = top - di;
-            uECC_word_t b1 = (sub1 > top) ? 1u : 0u;
+            uECC_word_t b1 = uECC_WORD_LT(top, sub1);
             uECC_word_t sub2 = sub1 - borrow;
-            uECC_word_t b2 = (sub2 > sub1) ? 1u : 0u;
+            uECC_word_t b2 = uECC_WORD_LT(sub1, sub2);
             borrow = b1 | b2;
             d[i] = di ^ ((di ^ sub2) & mask);
         }
@@ -1116,9 +1115,10 @@ static void rvv_fe4_carry(rvv_fe4 *a) {
 
 /* Constant-time swap of lane pairs (0,1) <-> (2,3) in S when swap == 1. */
 uECC_MAYBE_UNUSED static void rvv_fe4_cswap_pairs(rvv_fe4 *S, uint32_t swap) {
-    uint32_t mask = (uint32_t)0 - swap;
+    uint32_t mask;
     unsigned k;
-    uECC_BARRIER_G(mask);
+    uECC_BARRIER_R(swap);
+    mask = (uint32_t)0 - swap;
     for (k = 0u; k < 10u; ++k) {
         uint32_t d0 = (S->limb[k][0] ^ S->limb[k][2]) & mask;
         uint32_t d1 = (S->limb[k][1] ^ S->limb[k][3]) & mask;
@@ -1475,8 +1475,7 @@ uECC_NOINLINE static void rvv_ed25519_scalarmult_base_comb(uECC_word_t *X_out,
 #if !uECC_C25519_COMB_ODD
 #if uECC_SUPPORTS_ed25519
     {
-        uECC_word_t mask = (uECC_word_t)0 - is_even;
-        uECC_BARRIER_G(mask);
+        uECC_word_t mask = ct_bit_mask(is_even);
         for (u = 0u; u < (unsigned)3 * (unsigned)uECC_X25519_WORDS; ++u) {
             uECC_word_t id_w = (u == 0u || u == (unsigned)uECC_X25519_WORDS) ? (uECC_word_t)1u : (uECC_word_t)0u;
             niels_raw[u] = (neg_B[u] & mask) | (id_w & (uECC_word_t)~mask);
@@ -1543,8 +1542,10 @@ uECC_NOINLINE static void rvv_ed25519_scalarmult_base_bin(uECC_word_t *X_out,
     }
 
     for (i = 255; i >= 0; --i) {
-        uint32_t sign = (uint32_t)(((m[i >> 3] >> (i & 7)) & 1u) ^ 1u);
-        uint32_t mask = (uint32_t)0 - sign;
+        uint32_t sign = (uint32_t)((((unsigned)m[i >> 3] >> (i & 7)) & 1u) ^ 1u);
+        uint32_t mask;
+        uECC_BARRIER_R(sign);
+        mask = (uint32_t)0 - sign;
         if (i < 255) {
             rvv_ed4_dbl(&P);
         }
@@ -1559,8 +1560,10 @@ uECC_NOINLINE static void rvv_ed25519_scalarmult_base_bin(uECC_word_t *X_out,
     }
 
     {
-        uint32_t mask = (uint32_t)0 - is_even;
-        uECC_BARRIER_G(mask);
+        uint32_t ev_ = is_even;
+        uint32_t mask;
+        uECC_BARRIER_R(ev_);
+        mask = (uint32_t)0 - ev_;
         for (k = 0u; k < 10u; ++k) {
             uint32_t id_w = (k == 0u) ? 1u : 0u;
             C.limb[k][0] = (Bneg.limb[k][0] & mask) | (id_w & ~mask);

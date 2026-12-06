@@ -651,12 +651,12 @@ static void vli_modHalf(uECC_word_t *a,
         mask = (uECC_word_t)0 - bit;
         pm = p[0] & mask;
         lo = a[0] + pm;
-        carry = (lo < a[0]) ? 1u : 0u;
+        carry = (uECC_word_t)(lo < a[0]);
         for (i = 1; i < num_words; ++i) {
             uECC_word_t s1 = a[i] + carry;
-            uECC_word_t c1 = (s1 < a[i]) ? 1u : 0u;
+            uECC_word_t c1 = (uECC_word_t)(s1 < a[i]);
             uECC_word_t w = s1 + (p[i] & mask);
-            carry = c1 + ((w < s1) ? 1u : 0u);
+            carry = c1 + (uECC_word_t)(w < s1);
             a[i - 1] = (lo >> 1) | (w << 63);
             lo = w;
         }

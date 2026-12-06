@@ -1959,8 +1959,8 @@ uECC_VLI_API void uECC_vli_square(
 #endif /* uECC_SQUARE_FUNC */
 
 /* Assembly kernels for the safegcd inversion (Thumb-2 / ARM s30, and Thumb-1 s14 when uECC_USE_EMBEDDED_INV_OPT). */
-#if ((uECC_SAFEGCD == 1) && (uECC_PLATFORM != uECC_arm_thumb)) || \
-    ((uECC_SAFEGCD == 2) && (uECC_PLATFORM == uECC_arm_thumb) && uECC_USE_EMBEDDED_INV_OPT)
+#if uECC_NEED_MODINV && (((uECC_SAFEGCD == 1) && (uECC_PLATFORM != uECC_arm_thumb)) || \
+    ((uECC_SAFEGCD == 2) && (uECC_PLATFORM == uECC_arm_thumb) && uECC_USE_EMBEDDED_INV_OPT))
 #include "asm_arm_safegcd.inc"
 #endif
 

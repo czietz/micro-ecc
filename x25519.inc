@@ -336,7 +336,7 @@ uECC_MAYBE_UNUSED static void fe25519_cswap(uECC_word_t *a, uECC_word_t *b, uECC
 uECC_NOINLINE
 #endif
 uECC_MAYBE_UNUSED static void fe25519_cswap(uECC_word_t *a, uECC_word_t *b, uECC_word_t swap) {
-    uECC_word_t mask = (uECC_word_t)0 - swap;
+    uECC_word_t mask = FE25519_BIT_MASK(swap);
     wordcount_t i;
     uECC_BARRIER_G(mask);
     for (i = 0; i < uECC_X25519_WORDS; ++i) {
@@ -1957,7 +1957,10 @@ uECC_NOINLINE static void fe25519_inv(uECC_word_t *out, const uECC_word_t *z) {
 
 #if uECC_X25519_PTR_SWAP
 uECC_INLINE void fe25519_ptr_cswap(uECC_word_t **a, uECC_word_t **b, uECC_word_t swap) {
-    uintptr_t mask = (uintptr_t)-(intptr_t)swap;
+    uintptr_t sw = (uintptr_t)swap;
+    uintptr_t mask;
+    uECC_BARRIER_R(sw);
+    mask = (uintptr_t)0 - sw;
     uintptr_t pa = (uintptr_t)(*a);
     uintptr_t pb = (uintptr_t)(*b);
     uintptr_t diff;
@@ -2135,7 +2138,7 @@ uECC_NOINLINE static void x25519_scalarmult(uint8_t out[32],
     swap = 0u;
     for (t = 254; t >= 0; --t) {
 #endif
-        uECC_word_t kt = (uECC_word_t)((k[t >> 3] >> (t & 7)) & 1u);
+        uECC_word_t kt = (uECC_word_t)(((unsigned)k[t >> 3] >> (t & 7)) & 1u);
         swap ^= kt;
 #if uECC_X25519_PTR_SWAP
         fe25519_ptr_cswap(&pxz0, &pxz1, swap);
@@ -2286,7 +2289,7 @@ uECC_MAYBE_UNUSED uECC_NOINLINE static void fe25519_comb_select(uECC_word_t *nie
                                               uint8_t idx,
                                               uint8_t neg) {
     uECC_word_t masks[uECC_X25519_COMB_PTS];
-    uECC_word_t nmask = (uECC_word_t)0 - (uECC_word_t)neg;
+    uECC_word_t nmask = FE25519_BIT_MASK(neg);
     unsigned stride = 3u * uECC_X25519_WORDS;
     unsigned j;
     uint8_t m;
@@ -2498,7 +2501,7 @@ static uint8_t c25519_read_Lc_byte(unsigned idx) {
    m = (k_odd >> 1) | 2^(wd - 1) in one streaming pass with zero stack buffer. */
 static void c25519_comb_encode_odd(uint8_t m[33], const uint8_t scalar[32]) {
 #if uECC_SUPPORTS_ed25519
-    uECC_word_t mask = (uECC_word_t)0 - (uECC_word_t)((scalar[0] & 1u) ^ 1u);
+    uECC_word_t mask = FE25519_BIT_MASK((scalar[0] & 1u) ^ 1u);
 #else
     uECC_word_t mask = (uECC_word_t)0xFFu;
 #endif
@@ -2513,9 +2516,9 @@ static void c25519_comb_encode_odd(uint8_t m[33], const uint8_t scalar[32]) {
     carry = sum >> 8;
     uint8_t prev = (uint8_t)sum;
     for (u = 1u; u < 32u; ++u) {
-        uint8_t lb = (u < 16u) ? (uint8_t)(c25519_read_Lc_byte(u) & mask8)
-                               : ((u == 31u) ? (uint8_t)(0x10u & mask8) : 0u);
-        uint8_t sb = (u == 31u) ? (uint8_t)(scalar[31] & 0x7Fu) : scalar[u];
+        uint8_t lb = (uint8_t)((u < 16u) ? (unsigned)(c25519_read_Lc_byte(u) & mask8)
+                                         : ((u == 31u) ? (0x10u & (unsigned)mask8) : 0u));
+        uint8_t sb = (uint8_t)((u == 31u) ? (scalar[31] & 0x7Fu) : scalar[u]);
         uint8_t cur;
         sum = (unsigned)sb + (unsigned)lb + carry;
         carry = sum >> 8;
@@ -2588,14 +2591,14 @@ static void ed25519_scalarmult_base_comb(uECC_word_t *X,
         for (t = 0; t < uECC_X25519_COMB_TABLES; ++t) {
             int col = j + t * b;
             int top_pos = col + (uECC_X25519_COMB_TEETH - 1) * uECC_X25519_COMB_D;
-            uint8_t neg = (uint8_t)(((m[top_pos >> 3] >> (top_pos & 7)) & 1u) ^ 1u);
+            uint8_t neg = (uint8_t)((((unsigned)m[top_pos >> 3] >> (top_pos & 7)) & 1u) ^ 1u);
             uint8_t idx = 0;
             const uECC_word_t *tbl = x25519_comb_table +
                 (unsigned)t * (unsigned)uECC_X25519_COMB_PTS * (unsigned)3 * uECC_X25519_WORDS;
 
             for (i = 0; i < uECC_X25519_COMB_TEETH - 1; ++i) {
                 int pos = col + i * uECC_X25519_COMB_D;
-                uint8_t bit = (uint8_t)((m[pos >> 3] >> (pos & 7)) & 1u);
+                uint8_t bit = (uint8_t)(((unsigned)m[pos >> 3] >> (pos & 7)) & 1u);
                 idx |= (uint8_t)((bit ^ neg) << i);
             }
             fe25519_comb_select(niels, t0, tbl, idx, neg);
@@ -2688,7 +2691,7 @@ static void ed25519_scalarmult_base_comb(uECC_word_t *X,
         for (t = 0; t < uECC_X25519_COMB_TABLES; ++t) {
             int col = j + t * b;
             int top_pos = col + (uECC_X25519_COMB_TEETH - 1) * uECC_X25519_COMB_D;
-            uint8_t neg = (uint8_t)(((m[top_pos >> 3] >> (top_pos & 7)) & 1u) ^ 1u);
+            uint8_t neg = (uint8_t)((((unsigned)m[top_pos >> 3] >> (top_pos & 7)) & 1u) ^ 1u);
             uint8_t idx = 0;
             const uECC_word_t *tbl = x25519_comb_table +
                 (unsigned)t * (unsigned)uECC_X25519_COMB_PTS * (unsigned)3 * uECC_X25519_WORDS;
@@ -2696,7 +2699,7 @@ static void ed25519_scalarmult_base_comb(uECC_word_t *X,
 
             for (i = 0; i < uECC_X25519_COMB_TEETH - 1; ++i) {
                 int pos = col + i * uECC_X25519_COMB_D;
-                uint8_t bit = (uint8_t)((m[pos >> 3] >> (pos & 7)) & 1u);
+                uint8_t bit = (uint8_t)(((unsigned)m[pos >> 3] >> (pos & 7)) & 1u);
                 idx |= (uint8_t)((bit ^ neg) << i);
             }
             fe25519_comb_select(niels, t0, tbl, idx, neg);
@@ -2708,7 +2711,7 @@ static void ed25519_scalarmult_base_comb(uECC_word_t *X,
        enabled, or unconditionally adding -B for X25519-only builds (clamped scalars are even). */
 #if uECC_SUPPORTS_ed25519
     {
-        uECC_word_t mask = (uECC_word_t)0 - is_even;
+        uECC_word_t mask = FE25519_BIT_MASK(is_even);
         uECC_BARRIER_G(mask);
         for (u = 0; u < (unsigned)3 * uECC_X25519_WORDS; ++u) {
             uECC_word_t id_w = (u == 0 || u == (unsigned)uECC_X25519_WORDS) ? (uECC_word_t)1u : (uECC_word_t)0u;

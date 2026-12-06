@@ -562,7 +562,7 @@ int main(void) {{
 """
 
     if arch in ("x64", "x64_adx"):
-        wm = wm_code(8192, upward=False)
+        wm = wm_code(24576, upward=False)
         warm_lines = []
         wm_lines = []
         run_lines = []

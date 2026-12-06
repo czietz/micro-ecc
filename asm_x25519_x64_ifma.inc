@@ -20,6 +20,12 @@
 
 typedef uint64_t x64_u64x4 __attribute__((vector_size(32), aligned(32)));
 
+uECC_X64_TARGET_IFMA
+uECC_INLINE x64_u64x4 x64_ifma_vec4(uint64_t v0, uint64_t v1, uint64_t v2, uint64_t v3) {
+    x64_u64x4 v = { v0, v1, v2, v3 };
+    return v;
+}
+
 #define X64_IFMA_M51 0x0007FFFFFFFFFFFFull
 #define X64_IFMA_2P0 0x000FFFFFFFFFFFDAull /* 2^52 - 38 */
 #define X64_IFMA_2P1 0x000FFFFFFFFFFFFEull /* 2^52 - 2 */
@@ -390,8 +396,8 @@ static void x64_x25519_ladder_ifma(uint64_t x2_out[4],
     {
         x64_u64x4 a[5], b[5], r[5];
         for (i = 0; i < 5; ++i) {
-            a[i] = (x64_u64x4){ x1_51[i], 0, 0, 0 };
-            b[i] = (x64_u64x4){ z3_51[i], 0, 0, 0 };
+            a[i] = x64_ifma_vec4(x1_51[i], 0, 0, 0);
+            b[i] = x64_ifma_vec4(z3_51[i], 0, 0, 0);
         }
         x64_ifma_mul4(r, a, b);
         for (i = 0; i < 5; ++i) {
@@ -405,8 +411,8 @@ static void x64_x25519_ladder_ifma(uint64_t x2_out[4],
     {
         x64_u64x4 p_vec[5], d_vec[5];
         for (i = 0; i < 5; ++i) {
-            p_vec[i] = (x64_u64x4){ x3_51[i], z3_51[i], x3_51[i], z3_51[i] };
-            X1[i] = (x64_u64x4){ x1_51[i], x1_51[i], x1_51[i], x1_51[i] };
+            p_vec[i] = x64_ifma_vec4(x3_51[i], z3_51[i], x3_51[i], z3_51[i]);
+            X1[i] = x64_ifma_vec4(x1_51[i], x1_51[i], x1_51[i], x1_51[i]);
         }
         x64_ifma_x25519_dbl(d_vec, p_vec);
         for (i = 0; i < 5; ++i) {
@@ -506,8 +512,8 @@ static void x64_x25519_ladder_ifma(uint64_t x2_out[4],
 #else
     /* Pack S = (x2=z3, z2=0, x3=x1*z3, z3=z3) and broadcast X1 = (x1, x1, x1, x1). */
     for (i = 0; i < 5; ++i) {
-        S[i] = (x64_u64x4){ z3_51[i], 0ull, x3_51[i], z3_51[i] };
-        X1[i] = (x64_u64x4){ x1_51[i], x1_51[i], x1_51[i], x1_51[i] };
+        S[i] = x64_ifma_vec4(z3_51[i], 0ull, x3_51[i], z3_51[i]);
+        X1[i] = x64_ifma_vec4(x1_51[i], x1_51[i], x1_51[i], x1_51[i]);
     }
 
     for (t = 254; t >= 0; --t) {
@@ -705,9 +711,9 @@ uECC_INLINE void x64_ifma_load_niels(x64_u64x4 C[5], const uint64_t niels[12]) {
     x64_ifma_fe_to_51(yp, niels);
     x64_ifma_fe_to_51(ym, niels + 4);
     x64_ifma_fe_to_51(d2, niels + 8);
-    C[0] = (x64_u64x4){ yp[0], ym[0], d2[0], 2ull };
+    C[0] = x64_ifma_vec4(yp[0], ym[0], d2[0], 2ull);
     for (i = 1; i < 5; ++i) {
-        C[i] = (x64_u64x4){ yp[i], ym[i], d2[i], 0ull };
+        C[i] = x64_ifma_vec4(yp[i], ym[i], d2[i], 0ull);
     }
 }
 
@@ -794,7 +800,7 @@ static void x64_ed25519_scalarmult_base_comb_ifma(uint64_t X_out[4],
     /* Identity (0 : Z : Z : 0) in 5x51 IFMA lanes. */
     x64_ifma_fe_to_51(z_51, Z_init);
     for (i = 0; i < 5; ++i) {
-        P[i] = (x64_u64x4){ 0ull, z_51[i], z_51[i], 0ull };
+        P[i] = x64_ifma_vec4(0ull, z_51[i], z_51[i], 0ull);
     }
 
     for (j = b - 1; j >= 0; --j) {
@@ -965,7 +971,7 @@ static void x64_ed25519_double_scalarmult_ifma(uint64_t Rx_out[4],
     unsigned n_a = 1u << (wA - 2u);
 
     for (j = 0; j < 5; ++j) {
-        d2_v[j] = (x64_u64x4){ d2_51[j], d2_51[j], d2_51[j], d2_51[j] };
+        d2_v[j] = x64_ifma_vec4(d2_51[j], d2_51[j], d2_51[j], d2_51[j]);
     }
 
     /* Negate A -> -A = (-Ax, Ay, 1, -At) in 5x51, then build cached odd multiples of -A. */
@@ -975,7 +981,7 @@ static void x64_ed25519_double_scalarmult_ifma(uint64_t Rx_out[4],
     {
         const uint64_t p2[5] = { X64_IFMA_2P0, X64_IFMA_2P1, X64_IFMA_2P1, X64_IFMA_2P1, X64_IFMA_2P1 };
         for (j = 0; j < 5; ++j) {
-            cur[j] = (x64_u64x4){ p2[j] - ax51[j], ay51[j], (j == 0) ? 1ull : 0ull, p2[j] - at51[j] };
+            cur[j] = x64_ifma_vec4(p2[j] - ax51[j], ay51[j], (j == 0) ? 1ull : 0ull, p2[j] - at51[j]);
         }
         x64_ifma_carry_par(cur);
     }
@@ -993,9 +999,9 @@ static void x64_ed25519_double_scalarmult_ifma(uint64_t Rx_out[4],
     }
 
     /* Identity (0 : 1 : 1 : 0). */
-    P[0] = (x64_u64x4){ 0ull, 1ull, 1ull, 0ull };
+    P[0] = x64_ifma_vec4(0ull, 1ull, 1ull, 0ull);
     for (j = 1; j < 5; ++j) {
-        P[j] = (x64_u64x4){ 0ull, 0ull, 0ull, 0ull };
+        P[j] = x64_ifma_vec4(0ull, 0ull, 0ull, 0ull);
     }
 
 #if uECC_ED25519_VERIFY_COMB_REUSE && !uECC_X64_DESKTOP_TABLES

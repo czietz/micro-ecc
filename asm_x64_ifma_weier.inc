@@ -426,11 +426,14 @@ void iw_ct_sel_96b(uint64_t out[12], const uint64_t *tbl, uint32_t count, uint32
         "vpxorq       %%ymm4, %%ymm4, %%ymm4\n\t"
         "vpbroadcastq %[one], %%ymm5\n\t"
         "1:\n\t"
+        "vmovdqu64    0(%[p]),  %%ymm6\n\t"
+        "vmovdqu64    32(%[p]), %%ymm7\n\t"
+        "vmovdqu64    64(%[p]), %%ymm8\n\t"
         "vpcmpeqq     %%ymm3, %%ymm4, %%k1\n\t"
         "vpaddq       %%ymm5, %%ymm4, %%ymm4\n\t"
-        "vmovdqu64    0(%[p]),  %%ymm0%{%%k1%}\n\t"
-        "vmovdqu64    32(%[p]), %%ymm1%{%%k1%}\n\t"
-        "vmovdqu64    64(%[p]), %%ymm2%{%%k1%}\n\t"
+        "vmovdqa64    %%ymm6, %%ymm0%{%%k1%}\n\t"
+        "vmovdqa64    %%ymm7, %%ymm1%{%%k1%}\n\t"
+        "vmovdqa64    %%ymm8, %%ymm2%{%%k1%}\n\t"
         "addq         $96, %[p]\n\t"
         "decl         %[n]\n\t"
         "jnz          1b\n\t"
@@ -439,7 +442,8 @@ void iw_ct_sel_96b(uint64_t out[12], const uint64_t *tbl, uint32_t count, uint32
         "vmovdqu64    %%ymm2, 64(%[out])\n\t"
         : [p] "+&r"(p), [n] "+&r"(n)
         : [tgt] "m"(target), [one] "m"(one), [out] "r"(out)
-        : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "k1", "cc", "memory"
+        : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5",
+          "ymm6", "ymm7", "ymm8", "k1", "cc", "memory"
     );
 #endif
 }
@@ -496,16 +500,17 @@ void iw_ct_sel_64b(uint64_t out[8], const uint64_t *tbl, uint32_t count, uint32_
         "vpxorq       %%zmm2, %%zmm2, %%zmm2\n\t"
         "vpbroadcastq %[one], %%zmm3\n\t"
         "1:\n\t"
+        "vmovdqu64    0(%[p]), %%zmm4\n\t"
         "vpcmpeqq     %%zmm1, %%zmm2, %%k1\n\t"
         "vpaddq       %%zmm3, %%zmm2, %%zmm2\n\t"
-        "vmovdqu64    0(%[p]), %%zmm0%{%%k1%}\n\t"
+        "vmovdqa64    %%zmm4, %%zmm0%{%%k1%}\n\t"
         "addq         $64, %[p]\n\t"
         "decl         %[n]\n\t"
         "jnz          1b\n\t"
         "vmovdqu64    %%zmm0, 0(%[out])\n\t"
         : [p] "+&r"(p), [n] "+&r"(n)
         : [tgt] "m"(target), [one] "m"(one), [out] "r"(out)
-        : "zmm0", "zmm1", "zmm2", "zmm3", "k1", "cc", "memory"
+        : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "k1", "cc", "memory"
     );
 #endif
 }
@@ -525,12 +530,16 @@ void iw_ct_sel_128b_ymm(uint64_t out[16], const uint64_t *tbl, uint32_t count, u
         "vpxorq       %%ymm5, %%ymm5, %%ymm5\n\t"
         "vpbroadcastq %[one], %%ymm6\n\t"
         "1:\n\t"
+        "vmovdqu64    0(%[p]),  %%ymm7\n\t"
+        "vmovdqu64    32(%[p]), %%ymm8\n\t"
+        "vmovdqu64    64(%[p]), %%ymm9\n\t"
+        "vmovdqu64    96(%[p]), %%ymm10\n\t"
         "vpcmpeqq     %%ymm4, %%ymm5, %%k1\n\t"
         "vpaddq       %%ymm6, %%ymm5, %%ymm5\n\t"
-        "vmovdqu64    0(%[p]),  %%ymm0%{%%k1%}\n\t"
-        "vmovdqu64    32(%[p]), %%ymm1%{%%k1%}\n\t"
-        "vmovdqu64    64(%[p]), %%ymm2%{%%k1%}\n\t"
-        "vmovdqu64    96(%[p]), %%ymm3%{%%k1%}\n\t"
+        "vmovdqa64    %%ymm7,  %%ymm0%{%%k1%}\n\t"
+        "vmovdqa64    %%ymm8,  %%ymm1%{%%k1%}\n\t"
+        "vmovdqa64    %%ymm9,  %%ymm2%{%%k1%}\n\t"
+        "vmovdqa64    %%ymm10, %%ymm3%{%%k1%}\n\t"
         "addq         $128, %[p]\n\t"
         "decl         %[n]\n\t"
         "jnz          1b\n\t"
@@ -540,7 +549,8 @@ void iw_ct_sel_128b_ymm(uint64_t out[16], const uint64_t *tbl, uint32_t count, u
         "vmovdqu64    %%ymm3, 96(%[out])\n\t"
         : [p] "+&r"(p), [n] "+&r"(n)
         : [tgt] "m"(target), [one] "m"(one), [out] "r"(out)
-        : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "k1", "cc", "memory"
+        : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6",
+          "ymm7", "ymm8", "ymm9", "ymm10", "k1", "cc", "memory"
     );
 }
 
@@ -557,10 +567,12 @@ void iw_ct_sel_64b_ymm(uint64_t out[8], const uint64_t *tbl, uint32_t count, uin
         "vpxorq       %%ymm3, %%ymm3, %%ymm3\n\t"
         "vpbroadcastq %[one], %%ymm4\n\t"
         "1:\n\t"
+        "vmovdqu64    0(%[p]),  %%ymm5\n\t"
+        "vmovdqu64    32(%[p]), %%ymm6\n\t"
         "vpcmpeqq     %%ymm2, %%ymm3, %%k1\n\t"
         "vpaddq       %%ymm4, %%ymm3, %%ymm3\n\t"
-        "vmovdqu64    0(%[p]),  %%ymm0%{%%k1%}\n\t"
-        "vmovdqu64    32(%[p]), %%ymm1%{%%k1%}\n\t"
+        "vmovdqa64    %%ymm5, %%ymm0%{%%k1%}\n\t"
+        "vmovdqa64    %%ymm6, %%ymm1%{%%k1%}\n\t"
         "addq         $64, %[p]\n\t"
         "decl         %[n]\n\t"
         "jnz          1b\n\t"
@@ -568,7 +580,8 @@ void iw_ct_sel_64b_ymm(uint64_t out[8], const uint64_t *tbl, uint32_t count, uin
         "vmovdqu64    %%ymm1, 32(%[out])\n\t"
         : [p] "+&r"(p), [n] "+&r"(n)
         : [tgt] "m"(target), [one] "m"(one), [out] "r"(out)
-        : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "k1", "cc", "memory"
+        : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6",
+          "k1", "cc", "memory"
     );
 }
 
@@ -1667,7 +1680,7 @@ static void iw_##C##_finalize_affine(uECC_word_t *result, \
     IW_BLEND4_ARR(rhs, 0x2u, z2, z3, NL); \
     iw_mul_##C##_4(res, lhs, rhs); \
     { \
-        uint64_t em = (uint64_t)0 - even; \
+        uint64_t ev_b = even; uint64_t em; uECC_BARRIER_R(ev_b); em = (uint64_t)0 - ev_b; \
         iw_u64x4 nm = { 0ull, em, 0ull, 0ull }; \
         neg_m = nm; \
     } \
@@ -1873,13 +1886,13 @@ static void x64_ifma_mult_G_desktop_##C(uECC_word_t *result, \
     const unsigned n_rounds = ((DTBL_W) + 7u) / 8u; \
     k_odd[0] = 0ull; \
     borrow = uECC_vli_sub(k_odd, scalar, curve->n, NW); \
+    uECC_BARRIER_R(borrow); \
     bmask = (uint64_t)0 - borrow; \
-    uECC_BARRIER_G(bmask); \
     for (k = 0; k < NW; ++k) { k_red[k] = (k_odd[k] & ~bmask) | (scalar[k] & bmask); } \
     even = (k_red[0] & 1ull) ^ 1ull; \
+    uECC_BARRIER_R(even); \
     emask = (uint64_t)0 - even; \
     uECC_vli_sub(k_odd, curve->n, k_red, NW); \
-    uECC_BARRIER_G(emask); \
     for (k = 0; k < NW; ++k) { k_odd[k] = (k_red[k] & ~emask) | (k_odd[k] & emask); } \
     for (r = 0u; r < n_rounds; ++r) { \
         uint32_t lane_mask = 0u; \
@@ -1904,7 +1917,7 @@ static void x64_ifma_mult_G_desktop_##C(uECC_word_t *result, \
                 U64_TO_52(px52, p_buf); \
                 U64_TO_52(py52, p_buf + NW); \
                 for (k = 0; k < NL; ++k) { Qx8[k].u[l] = px52[k]; Qy8[k].u[l] = py52[k]; } \
-                neg_u.u[l] = (uint64_t)0 - (uint64_t)neg; \
+                { uint64_t ng_ = (uint64_t)neg; uECC_BARRIER_R(ng_); neg_u.u[l] = (uint64_t)0 - ng_; } \
                 lane_mask |= (1u << l); \
             } else { \
                 for (k = 0; k < NL; ++k) { Qx8[k].u[l] = 0ull; Qy8[k].u[l] = 0ull; } \
@@ -1965,13 +1978,13 @@ static void x64_ifma_mult_windowed_##C(uECC_word_t *result, \
     unsigned w_idx, k; \
     k_odd[0] = 0ull; \
     borrow = uECC_vli_sub(k_odd, scalar, curve->n, NW); \
+    uECC_BARRIER_R(borrow); \
     bmask = (uint64_t)0 - borrow; \
-    uECC_BARRIER_G(bmask); \
     for (k = 0; k < NW; ++k) { k_red[k] = (k_odd[k] & ~bmask) | (scalar[k] & bmask); } \
     even = (k_red[0] & 1ull) ^ 1ull; \
+    uECC_BARRIER_R(even); \
     emask = (uint64_t)0 - even; \
     uECC_vli_sub(k_odd, curve->n, k_red, NW); \
-    uECC_BARRIER_G(emask); \
     for (k = 0; k < NW; ++k) { k_odd[k] = (k_red[k] & ~emask) | (k_odd[k] & emask); } \
     U64_TO_52(px52, point); \
     U64_TO_52(py52, point + NW); \
@@ -2004,7 +2017,8 @@ static void x64_ifma_mult_windowed_##C(uECC_word_t *result, \
         IW_PACK_L0_4(Qy, p_sel + NL, NL); \
         IW_PERM4_ARR(Qx, Qx, 0x00, NL); \
         IW_PERM4_ARR(Qy, Qy, 0x00, NL); \
-        iw_fe##NL##_cneg_4(Qy, Qy, iw_set1_4((uint64_t)0 - (uint64_t)neg), iw_p_##C); \
+        { uint64_t ng_ = (uint64_t)neg; uECC_BARRIER_R(ng_); \
+          iw_fe##NL##_cneg_4(Qy, Qy, iw_set1_4((uint64_t)0 - ng_), iw_p_##C); } \
         if (j == n_win - 1u) { \
             if (initial_Z) { \
                 uint64_t z52[NL]; \
@@ -2078,17 +2092,17 @@ static void x64_ifma_mult_comb_G_##C(uECC_word_t *result, \
     const uint64_t *last_tbl = (const uint64_t *)curve->comb_G + (unsigned)(uECC_COMB_TABLES - 1) * tbl_words; \
     uint8_t idx, neg; \
     int have_d = 0; \
-    bitcount_t i; \
+    bitcount_t bi; \
     unsigned k; \
     k_odd[0] = 0ull; \
     borrow = uECC_vli_sub(k_odd, scalar, curve->n, NW); \
+    uECC_BARRIER_R(borrow); \
     bmask = (uint64_t)0 - borrow; \
-    uECC_BARRIER_G(bmask); \
     for (k = 0; k < NW; ++k) { k_red[k] = (k_odd[k] & ~bmask) | (scalar[k] & bmask); } \
     even = (k_red[0] & 1ull) ^ 1ull; \
+    uECC_BARRIER_R(even); \
     emask = (uint64_t)0 - even; \
     uECC_vli_sub(k_odd, curve->n, k_red, NW); \
-    uECC_BARRIER_G(emask); \
     for (k = 0; k < NW; ++k) { k_odd[k] = (k_red[k] & ~emask) | (k_odd[k] & emask); } \
     for (k = NW; k < uECC_MAX_WORDS + 2u; ++k) { k_odd[k] = 0ull; } \
     IW_LOAD_CONST4(Fin, (TBL_IS_SM) ? iw_Ffrom_sm_##C : iw_R2_##C, NL); \
@@ -2099,7 +2113,8 @@ static void x64_ifma_mult_comb_G_##C(uECC_word_t *result, \
     iw_mul_##C##_4(tmp, lhs, Fin); \
     IW_PERM4_ARR(Qx, tmp, 0x00, NL); \
     IW_PERM4_ARR(Qy, tmp, 0x55, NL); \
-    iw_fe##NL##_cneg_4(Qy, Qy, iw_set1_4((uint64_t)0 - (uint64_t)neg), iw_p_##C); \
+    { uint64_t ng_ = (uint64_t)neg; uECC_BARRIER_R(ng_); \
+      iw_fe##NL##_cneg_4(Qy, Qy, iw_set1_4((uint64_t)0 - ng_), iw_p_##C); } \
     if (initial_Z) { \
         uint64_t z52[NL]; \
         iw_u64x4 zv[NL], R2v[NL], z2[NL], z3[NL], rhs[NL]; \
@@ -2123,10 +2138,10 @@ static void x64_ifma_mult_comb_G_##C(uECC_word_t *result, \
         IW_BLEND4_ARR(S, 0x4u, S, tmp, NL); \
         have_d = 0; \
     } \
-    for (i = (bitcount_t)(cols - 1); i >= 0; --i) { \
+    for (bi = (bitcount_t)(cols - 1); bi >= 0; --bi) { \
         const uint64_t *tbl = last_tbl; \
-        bitcount_t col = (bitcount_t)(d - cols + i); \
-        if (i < (bitcount_t)(cols - 1)) { \
+        bitcount_t col = (bitcount_t)(d - cols + bi); \
+        if (bi < (bitcount_t)(cols - 1)) { \
             iw_##C##_dbln4(S, 1, have_d); \
             have_d = (IS_A3); \
         } else { \
@@ -2142,10 +2157,11 @@ static void x64_ifma_mult_comb_G_##C(uECC_word_t *result, \
             iw_mul_##C##_4(tmp, lhs, Fin); \
             IW_PERM4_ARR(Qx, tmp, 0x00, NL); \
             IW_PERM4_ARR(Qy, tmp, 0x55, NL); \
-            iw_fe##NL##_cneg_4(Qy, Qy, iw_set1_4((uint64_t)0 - (uint64_t)neg), iw_p_##C); \
+            { uint64_t ng_ = (uint64_t)neg; uECC_BARRIER_R(ng_); \
+              iw_fe##NL##_cneg_4(Qy, Qy, iw_set1_4((uint64_t)0 - ng_), iw_p_##C); } \
             eqm = iw_##C##_madd4(S, Qx, Qy, have_d); \
             have_d = (IS_A3); \
-            if (i == 0) { \
+            if (bi == 0) { \
                 iw_u64x4 Sd[NL], em; \
                 IW_BLEND4_ARR(Sd, 0x2u, Qx, Qy, NL); \
                 IW_LOAD_CONST4(tmp, iw_R_##C, NL); \
@@ -2342,9 +2358,9 @@ static void x64_ifma_mult_comb_G_##C(uECC_word_t *result, \
         } else { \
             bitcount_t qpos = (NBITS); \
             int8_t qd = wmof_next(u2, &qpos, uECC_VERIFY_Q_WINDOW, NW); \
-            bitcount_t i = qpos; \
+            bitcount_t bi = qpos; \
             int p2_zero = 1, nd2 = 0, hd2 = 0; \
-            while (i >= 0) { \
+            while (bi >= 0) { \
                 int neg = (qd < 0); \
                 unsigned idx = (unsigned)((neg ? -qd : qd) >> 1); \
                 const uint64_t *pt = tabQ + (size_t)idx * (FE_STRIDE); \
@@ -2355,11 +2371,11 @@ static void x64_ifma_mult_comb_G_##C(uECC_word_t *result, \
                 --qpos; \
                 qd = wmof_next(u2, &qpos, uECC_VERIFY_Q_WINDOW, NW); \
                 if (qpos < 0) { \
-                    if (!p2_zero && i > 0) { iw_##C##_dbln4(S, (int)i, hd2); } \
+                    if (!p2_zero && bi > 0) { iw_##C##_dbln4(S, (int)bi, hd2); } \
                     break; \
                 } \
-                nd2 = (int)(i - qpos); \
-                i = qpos; \
+                nd2 = (int)(bi - qpos); \
+                bi = qpos; \
             } \
             if (p2_zero) { \
                 IW_UNROLL(NL, P2x[i] = iw_set1_4(0ull); P2y[i] = iw_set1_4(0ull); P2z[i] = iw_set1_4(0ull);); \
@@ -2505,21 +2521,21 @@ static int x64_ifma_verify_##C(uECC_word_t *rx, uECC_RY_PARAM uECC_word_t *z, \
         bitcount_t rpos = uECC_vli_numBits(v0, (NW)); \
         int8_t qd = wmof_next(v1, &qpos, 4, (NW)); \
         int8_t rd = wmof_next(v0, &rpos, 4, (NW)); \
-        bitcount_t i = smax(w_nz ? (bitcount_t)(cols - 1) : (bitcount_t)-1, smax(qpos, rpos)); \
+        bitcount_t bi = smax(w_nz ? (bitcount_t)(cols - 1) : (bitcount_t)-1, smax(qpos, rpos)); \
         int nd = 0, hd = 0; \
-        while (i >= 0) { \
-            bitcount_t gnext = w_nz ? ((i < cols) ? i : (bitcount_t)(cols - 1)) : (bitcount_t)-1; \
+        while (bi >= 0) { \
+            bitcount_t gnext = w_nz ? ((bi < cols) ? bi : (bitcount_t)(cols - 1)) : (bitcount_t)-1; \
             bitcount_t next = smax(gnext, smax(qpos, rpos)); \
             if (next < 0) { \
-                if (!z_zero) { iw_##C##_dbln4(S, (int)(i + 1), hd); } \
+                if (!z_zero) { iw_##C##_dbln4(S, (int)(bi + 1), hd); } \
                 break; \
             } \
-            nd += (int)(i - next + 1); \
-            i = next; \
-            if (w_nz && i < cols) { \
+            nd += (int)(bi - next + 1); \
+            bi = next; \
+            if (w_nz && bi < cols) { \
                 const uint64_t *tbl = (const uint64_t *)curve->comb_G; \
                 bitcount_t col; \
-                for (col = i; col < d; col = (bitcount_t)(col + cols), tbl += tbl_words) { \
+                for (col = bi; col < d; col = (bitcount_t)(col + cols), tbl += tbl_words) { \
                     uint8_t dig = verify_comb_digit(w, col, d, (NW)); \
                     int neg = ((dig & 0x80u) != 0) ^ w_even; \
                     const uint64_t *pt = tbl + (size_t)(dig & 0x7fu) * (2u * (NW)); \
@@ -2534,7 +2550,7 @@ static int x64_ifma_verify_##C(uECC_word_t *rx, uECC_RY_PARAM uECC_word_t *z, \
                     IW_VERIFY_ADD_PUB(C, NL, IS_A3, S, &z_zero, &nd, &hd, Qxv, Qyv); \
                 } \
             } \
-            if (i == qpos) { \
+            if (bi == qpos) { \
                 int neg = (qd < 0); \
                 unsigned idx = (unsigned)((neg ? -qd : qd) >> 1); \
                 const uint64_t *pt = tabQ + (size_t)idx * (FE_STRIDE); \
@@ -2545,7 +2561,7 @@ static int x64_ifma_verify_##C(uECC_word_t *rx, uECC_RY_PARAM uECC_word_t *z, \
                 --qpos; \
                 qd = wmof_next(v1, &qpos, 4, (NW)); \
             } \
-            if (i == rpos) { \
+            if (bi == rpos) { \
                 int neg = (rd < 0); \
                 unsigned idx = (unsigned)((neg ? -rd : rd) >> 1); \
                 const uint64_t *pt = tabR + (size_t)idx * (FE_STRIDE); \
@@ -2556,7 +2572,7 @@ static int x64_ifma_verify_##C(uECC_word_t *rx, uECC_RY_PARAM uECC_word_t *z, \
                 --rpos; \
                 rd = wmof_next(v0, &rpos, 4, (NW)); \
             } \
-            --i; \
+            --bi; \
         } \
     }
 #endif

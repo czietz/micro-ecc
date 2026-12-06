@@ -240,8 +240,9 @@ void uECC_point_add(uECC_word_t *result,
    The edge-case scalars 1, n - 2, and n - 1 (where n is the curve order) are not supported
    when uECC_MULT_WINDOW is 0 (the Co-Z Montgomery ladder path) and will produce an all-zero
    result. When uECC_CONSTANT_TIME is 0, an RNG must be set via uECC_set_rng() for random Z
-   blinding (otherwise produces an all-zero result); when uECC_CONSTANT_TIME is nonzero, an RNG
-   is optional and still used for Z blinding if set.
+   blinding (otherwise produces an all-zero result); when uECC_CONSTANT_TIME is 1, an RNG
+   is optional and still used for Z blinding if set. Note that point is treated as public
+   (only scalar is treated as secret, matching uECC_shared_secret()).
    result must not overlap point or scalar. */
 void uECC_point_mult(uECC_word_t *result,
                      const uECC_word_t *point,

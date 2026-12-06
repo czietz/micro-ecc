@@ -19,7 +19,7 @@
    Constant-time linear table scanners (unconditional loads, register-only blend)
    ============================================================================ */
 
-#if uECC_HAS_WEIERSTRASS && uECC_FIXED_BASE_COMB && (uECC_MULT_WINDOW || uECC_COMB_BRANCHLESS)
+#if uECC_WEIER_DESKTOP_ACTIVE
 
 /* ---- 64-byte affine points (4-word curves: secp224r1, secp256r1, secp256k1, bp256) ---- */
 

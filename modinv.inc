@@ -521,10 +521,13 @@ static int32_t s30_loop_ct(int32_t *de, int32_t *fg, uint32_t inv, unsigned bits
             break;
         }
         while (len_fg > 2 && rem <= thresh) {
-            uint32_t sf = (uint32_t)0 - ((uint32_t)f[len_fg - 1] >> 31);
-            uint32_t sg = (uint32_t)0 - ((uint32_t)g[len_fg - 1] >> 31);
-            uECC_BARRIER_R(sf);
-            uECC_BARRIER_R(sg);
+            uint32_t sfb = (uint32_t)f[len_fg - 1] >> 31;
+            uint32_t sgb = (uint32_t)g[len_fg - 1] >> 31;
+            uint32_t sf, sg;
+            uECC_BARRIER_R(sfb);
+            uECC_BARRIER_R(sgb);
+            sf = (uint32_t)0 - sfb;
+            sg = (uint32_t)0 - sgb;
             --len_fg;
             f[len_fg - 1] = (int32_t)((uint32_t)f[len_fg - 1] | (sf << 30));
             g[len_fg - 1] = (int32_t)((uint32_t)g[len_fg - 1] | (sg << 30));
@@ -1226,10 +1229,12 @@ static s14_t s14_loop_ct(s14_t *de, s14_t *fg, uint16_t inv, wordcount_t len, un
 #if S14_USE_WUILLE
         while (len_fg > 1 && rem <= thresh) {
             --len_fg;
-            f[len_fg - 1] = (s14_t)((s14_ut)f[len_fg - 1] |
-                (s14_ut)(((unsigned)0u - (unsigned)((s14_ut)f[len_fg] >> S14_SIGN_SHIFT)) << 14));
-            g[len_fg - 1] = (s14_t)((s14_ut)g[len_fg - 1] |
-                (s14_ut)(((unsigned)0u - (unsigned)((s14_ut)g[len_fg] >> S14_SIGN_SHIFT)) << 14));
+            s14_ut sf = (s14_ut)((s14_ut)f[len_fg] >> S14_SIGN_SHIFT);
+            s14_ut sg = (s14_ut)((s14_ut)g[len_fg] >> S14_SIGN_SHIFT);
+            uECC_BARRIER_R(sf);
+            uECC_BARRIER_R(sg);
+            f[len_fg - 1] = (s14_t)((s14_ut)f[len_fg - 1] | (s14_ut)(((s14_ut)0u - sf) << 14));
+            g[len_fg - 1] = (s14_t)((s14_ut)g[len_fg - 1] | (s14_ut)(((s14_ut)0u - sg) << 14));
             thresh -= 18;
         }
 #else

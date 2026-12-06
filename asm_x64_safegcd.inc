@@ -1227,7 +1227,7 @@ static void s62_modinv_impl(uECC_word_t *result,
 #else
 #define vli_modInv_scaled(result, input, e_init, mod, num_words)     s62_modinv_impl((result), (input), (e_init), (mod), (num_words))
 #define vli_modInv_pub_scaled vli_modInv_scaled
-uECC_VLI_API void uECC_vli_modInv(uECC_word_t *result,
+uECC_VLI_MAYBE_UNUSED uECC_VLI_API void uECC_vli_modInv(uECC_word_t *result,
                                   const uECC_word_t *input,
                                   const uECC_word_t *mod,
                                   wordcount_t num_words) {
@@ -1291,7 +1291,7 @@ static void s62_modinv(uECC_word_t *result,
 #define vli_modInv_ct(result, input, mod, num_words) s62_modinv(result, input, mod, num_words, 0)
 #define vli_modInv_vt(result, input, mod, num_words) s62_modinv(result, input, mod, num_words, 1)
 #else
-uECC_VLI_API void uECC_vli_modInv(uECC_word_t *result,
+uECC_VLI_MAYBE_UNUSED uECC_VLI_API void uECC_vli_modInv(uECC_word_t *result,
                                   const uECC_word_t *input,
                                   const uECC_word_t *mod,
                                   wordcount_t num_words) {

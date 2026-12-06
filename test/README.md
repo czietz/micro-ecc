@@ -44,7 +44,7 @@ Checks:
 * Individual curve builds and multi-curve subsets.
 * Feature toggles (`uECC_CONSTANT_TIME=1`, `uECC_CACHE_SAFE=0/1`, `uECC_SUPPORT_COMPRESSED_POINT=0`, `uECC_SUPPORTS_ECDSA=0`, `uECC_SUPPORT_RECOVER_PUBKEY=1`, `uECC_SUPPORT_NORMALIZE_SIGNATURE=1`, `uECC_ENABLE_VLI_API=1`, `uECC_SUPPORTS_x25519=1`, `uECC_SUPPORTS_ed25519=1`, `uECC_SUPPORTS_SHA256=1`, `uECC_SUPPORTS_SHA512=1`, `uECC_SECP256K1_GLV=1`, `uECC_SECP256K1_GLV_ECDH=1`, `uECC_VERIFY_METHOD=0/3`).
 * Manual algorithmic overrides (`uECC_P256_MONTGOMERY`, `uECC_SQUARE_FUNC`, `uECC_SAFEGCD`, `uECC_FIXED_BASE_COMB`, `uECC_MULT_WINDOW`, `uECC_X25519_COMB`, `uECC_SHA_COMPACT`) and platform overrides (`uECC_ARM_USE_UMAAL=0`, `uECC_MSP430_DISABLE_INTERRUPTS=0`, `uECC_PIC18_LOOP2=0`).
-* All expected `#error` (59 explicit cases, 171 total checks including per-target override rejections) and `#warning` (54) preprocessor diagnostics.
+* All expected `#error` (86 explicit cases, 251 total checks including per-target override rejections) and `#warning` (51) preprocessor diagnostics.
 * Static/codegen regression checks: constant-time multiply routing and barrier checks, AVR 384-bit Karatsuba stack safety on non-MUL cores, absence of `eijmp` on >128 KB flash AVR targets, inline-assembly early-clobber (`&`) constraint and Clang `-O2` codegen audits, ARMv4T/v5TE `UMULL` / interworking assembly checks, and multi-optimization Clang (`-O1`, `-O2`, `-O3`, `-Os`, `-Oz`) constant-time codegen checks (AArch64 SafeGCD normalization, ARM Thumb-1 branchless masks/`uECC_WORD_LT`, and ARM/RISC-V Clang builds).
 
 Common flags: `--list`, `--arches a,b,...`, `--quick`, `-j N`.
@@ -66,7 +66,7 @@ Benchmarks the **currently checked-out code** across up to **13 default targets*
 * Code size (`text` bytes, or full-image program space on PIC18/PIC24/dsPIC33A), static RAM (`data + bss`), and per-operation peak stack watermarks (`SE`/`SK`/`SS`/`SV`, except PIC18 which uses XC8's compiled stack reported directly in static data space).
 * Execution speed for **Weierstrass** curves (`ECDH`, `KeyGen`, `Sign`, `Verify`; or `ECDH`/`KeyGen` with `p256_ecdh` / `uECC_SUPPORTS_ECDSA=0`), standalone **X25519** (`ECDH`, `KeyGen`), standalone **Ed25519** (`KeyGen`, `Sign(pk)`, `Verify` on a 32-byte message), and **`secp256k1` L6 GLV delta** (`k256_glv`) — reported in hardware cycles on AVR/MSP430/PIC18/PIC24/dsPIC33A, QEMU `-icount shift=0` instruction count on ARM Cortex-M, `qcount` instruction count on MIPS32 and RISC-V RV32/RV64, and idle-CPU wall-clock microseconds on `x64`/`x64_adx`.
 * Code-size and total-time monotonicity across consecutive optimization levels (`L1..L6`; warns by default, exits non-zero with `--strict-monotonicity`).
-* Ready-to-paste Markdown tables (`--markdown [FILE]`) matching `README.md` (size & speed overview) and `OPTIMIZATION.md` (§4B GLV delta, §5 per-architecture Weierstrass, §6 X25519, and §7 Ed25519), plus offline re-rendering from saved JSON (`--from-json FILE`).
+* Ready-to-paste Markdown tables (`--markdown [FILE]`) matching `README.md` (size & speed overview) and `OPTIMIZATION.md` (§4A GLV delta, §5 per-architecture Weierstrass, §6 X25519, and §7 Ed25519), plus offline re-rendering from saved JSON (`--from-json FILE`).
 
 Supported `--modes`: `p256`, `mc5`, `p256_ecdh`, `secp160r1`, `secp192r1`, `secp224r1`, `secp256r1`, `secp256k1`, `secp384r1`, `brainpoolP256r1`, `brainpoolP384r1`, `x25519`, `ed25519`, `k256_glv`.
 
@@ -78,7 +78,7 @@ Examples:
 # Regenerate OPTIMIZATION.md §6 (X25519) & §7 (Ed25519) tables across all 15 targets (L0-L6)
 ./test/bench.py --include-variants --modes x25519,ed25519 --levels 0,1,2,3,4,5,6 --markdown c25519.md
 
-# Regenerate OPTIMIZATION.md §4B secp256k1 GLV delta table at L6
+# Regenerate OPTIMIZATION.md §4A secp256k1 GLV delta table at L6
 ./test/bench.py --modes k256_glv --markdown
 
 # Re-render Markdown tables from a previously saved --json file without re-running benchmarks

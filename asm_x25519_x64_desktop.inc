@@ -837,7 +837,7 @@ static void x64_ed25519_add_base_desktop_ifma_vt(uint64_t X[4],
    Non-IFMA AVX2 / SSE2 + ADX/base 0-doubling w=6 fixed-base engine
    ============================================================================ */
 
-#if !uECC_X64_STATIC_IFMA
+#if !(asm_x25519_x64_ifma && uECC_X64_STATIC_IFMA)
 
 #if uECC_X64_CAN_AVX2
 uECC_MAYBE_UNUSED uECC_X64_TARGET_AVX2
@@ -1027,7 +1027,7 @@ static void x64_ed25519_scalarmult_base_desktop_base(uECC_word_t *X,
     }
     X64_WIPE(d);
 }
-#endif /* !uECC_X64_STATIC_IFMA */
+#endif /* !(asm_x25519_x64_ifma && uECC_X64_STATIC_IFMA) */
 
 uECC_MAYBE_UNUSED
 static void x64_ed25519_scalarmult_base_desktop(uECC_word_t *X,

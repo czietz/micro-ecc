@@ -982,7 +982,7 @@ uECC_MSP430_LOOPED(square)(uECC_word_t *result,
 
 /* Computes result = left + right, returning carry. Can modify in place. */
 __attribute__((noinline))
-uECC_VLI_API uECC_word_t uECC_vli_add(uECC_word_t *result,
+uECC_VLI_MAYBE_UNUSED uECC_VLI_API uECC_word_t uECC_vli_add(uECC_word_t *result,
                                       const uECC_word_t *left,
                                       const uECC_word_t *right,
                                       wordcount_t num_words) {
@@ -1912,7 +1912,9 @@ uECC_VLI_API void uECC_vli_square(uECC_word_t *result,
         (acc) = (int32_t)(((uint32_t)s_ << 16) | hi_); \
     } while (0)
 
+#if uECC_NEED_MODINV
 #include "asm_msp430_safegcd.inc"
+#endif
 #endif /* (uECC_SAFEGCD == 2) && !defined(S14_MAC) */
 
 #if uECC_FIXED_BASE_COMB && (uECC_COMB_SELECT_FAST >= 2) && \

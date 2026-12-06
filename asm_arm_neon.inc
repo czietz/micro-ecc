@@ -48,7 +48,7 @@
 #ifndef _UECC_ASM_ARM_NEON_SHA512_H_
 #define _UECC_ASM_ARM_NEON_SHA512_H_
 
-#if uECC_USE_ARM_NEON && (uECC_NEED_BUILTIN_SHA512 || uECC_SUPPORTS_ed25519) && \
+#if uECC_USE_ARM_NEON && uECC_NEED_BUILTIN_SHA512 && \
     ((uECC_SHA_COMPACT == 0) || (uECC_SHA_COMPACT == 3)) && \
     !defined(__ARMEB__) && \
     !(defined(__BYTE_ORDER__) && defined(__ORDER_LITTLE_ENDIAN__) && \
@@ -722,7 +722,7 @@ static void ct_select_comb_point(uECC_word_t *out,
                                  uint8_t neg,
                                  uECC_Curve curve) {
     uECC_word_t ny[uECC_MAX_WORDS];
-    uECC_word_t nmask = (uECC_word_t)0 - (uECC_word_t)neg;
+    uECC_word_t nmask = ct_bit_mask((uECC_word_t)neg);
     wordcount_t nw = uECC_CURVE_NUM_WORDS(curve);
     unsigned nw_u = (unsigned)nw;
     unsigned n2 = 2u * nw_u;
@@ -984,9 +984,7 @@ static void ct_select_ram_point(uECC_word_t *ox,
         }
         for (m = 0u; m < (unsigned)n_pts; ++m) {
             uECC_word_t diff = (uECC_word_t)((unsigned)idx ^ (m + 1u));
-            uECC_word_t mask;
-            uECC_BARRIER_R(diff);
-            mask = (uECC_word_t)0 - (uECC_word_t)(diff == 0u);
+            uECC_word_t mask = (uECC_word_t)~ct_bit_mask(ct_is_nonzero_bit(diff));
             for (j = 0u; j < nw_u; ++j) {
                 ox[j] ^= (ox[j] ^ tab_x[m * nw_u + j]) & mask;
                 oy[j] ^= (oy[j] ^ tab_y[m * nw_u + j]) & mask;
@@ -1028,9 +1026,12 @@ static void fe25519_comb_select(uint32_t *niels_out,
     uint32_t *dst = niels_out;
     uint32_t cnt = (uint32_t)uECC_X25519_COMB_PTS;
     uint32_t r_idx = (uint32_t)idx;
-    uint32_t neg_mask = (uint32_t)0 - (uint32_t)neg;
+    uint32_t bn = (uint32_t)neg;
+    uint32_t neg_mask;
     (void)tmp;
 
+    uECC_BARRIER_R(bn);
+    neg_mask = (uint32_t)0 - bn;
     uECC_BARRIER_G(neg_mask);
     __asm__ volatile (
         ".syntax unified \n\t"
@@ -1084,9 +1085,9 @@ static void fe25519_comb_select(uint32_t *niels_out,
             uint32_t top = (i == 0u) ? 0xFFFFFFDAu : 0xFFFFFFFFu;
             uint32_t di = d[i];
             uint32_t sub1 = top - di;
-            uint32_t b1 = (sub1 > top) ? 1u : 0u;
+            uint32_t b1 = (uint32_t)uECC_WORD_LT(top, sub1);
             uint32_t sub2 = sub1 - borrow;
-            uint32_t b2 = (sub2 > sub1) ? 1u : 0u;
+            uint32_t b2 = (uint32_t)uECC_WORD_LT(sub1, sub2);
             borrow = b1 | b2;
             d[i] = di ^ ((di ^ sub2) & neg_mask);
         }
@@ -1191,6 +1192,7 @@ static void neon_fe_from_10(uint32_t out[8], const uint32_t in[10]) {
     q = (t[7] + q) >> 25;
     q = (t[8] + q) >> 26;
     q = (t[9] + q) >> 25;
+    uECC_BARRIER_R(q);
     mask = (uint32_t)0 - q;
     uECC_BARRIER_G(mask);
     t[0] += 19u & mask;
@@ -1663,9 +1665,12 @@ static void neon_fe2_carry(neon_fe2 *a) {
 /* NEON caller-saved (q0..q3, q8..q15) constant-time swap of two neon_fe2 (80 B each). */
 uECC_MAYBE_UNUSED
 static inline void neon_fe2_cswap(neon_fe2 *a, neon_fe2 *b, uint32_t swap) {
-    uint32_t mask = (uint32_t)0 - swap;
+    uint32_t bs = swap;
+    uint32_t mask;
     uint32_t *ap = &a->limb[0][0];
     uint32_t *bp = &b->limb[0][0];
+    uECC_BARRIER_R(bs);
+    mask = (uint32_t)0 - bs;
     uECC_BARRIER_G(mask);
     __asm__ volatile (
         ".syntax unified \n\t"
@@ -2257,7 +2262,11 @@ static void neon_ed2_dbl(neon_ed2_pt *P) {
 uECC_MAYBE_UNUSED
 static void neon_ed2_add(neon_ed2_pt *P, const neon_ed2_cached *C, int neg) {
     neon_fe2 op1, op2, AB, CD;
-    uint32_t nmask = (uint32_t)0 - (uint32_t)(neg != 0);
+    uint32_t bn = (uint32_t)neg;
+    uint32_t nmask;
+    bn = (bn | ((uint32_t)0 - bn)) >> 31;
+    uECC_BARRIER_R(bn);
+    nmask = (uint32_t)0 - bn;
     uECC_BARRIER_G(nmask);
 
     /* op1 = (Y-X, Y+X), op2 = CT-swapped C->YmYp */
@@ -2430,7 +2439,10 @@ static void neon_ed25519_scalarmult_base_comb(uint32_t X_out[8],
 #if !uECC_C25519_COMB_ODD
 #if uECC_SUPPORTS_ed25519
     {
-        uint32_t mask = (uint32_t)0 - is_even;
+        uint32_t be = is_even;
+        uint32_t mask;
+        uECC_BARRIER_R(be);
+        mask = (uint32_t)0 - be;
         uECC_BARRIER_G(mask);
         for (u = 0u; u < (unsigned)(8u * 3); ++u) {
             uint32_t id_w = (u == 0u || u == 8u) ? 1u : 0u;
@@ -2506,7 +2518,10 @@ static void neon_ed25519_scalarmult_base_bin(uint32_t X_out[8],
     }
 
     {
-        uint32_t mask = (uint32_t)0 - is_even;
+        uint32_t be = is_even;
+        uint32_t mask;
+        uECC_BARRIER_R(be);
+        mask = (uint32_t)0 - be;
         uECC_BARRIER_G(mask);
         for (u = 0u; u < 10u; ++u) {
             uint32_t one = (u == 0u) ? 1u : 0u;
@@ -2580,7 +2595,7 @@ static void neon_ed25519_double_scalarmult(
     const uint8_t s[32], const uint8_t k_sc[32],
     const uint32_t Ax[8], const uint32_t Ay[8], const uint32_t At[8],
     const uint32_t *B_odd_tbl, uint8_t wB, uint8_t wA,
-    int8_t (*wmof_next)(const uint8_t *, int *, uint8_t)) {
+    int8_t (*wmof_next_fn)(const uint8_t *, int *, uint8_t)) {
     neon_ed2_pt P, P2;
     neon_ed2_cached tabA[1u << (uECC_ED25519_VERIFY_WA - 2)], C2, N;
     uint32_t d2_10[10], x10[10], y10[10], t10[10], out10[10];
@@ -2617,7 +2632,7 @@ static void neon_ed25519_double_scalarmult(
         P.XY.limb[u][0] = 0u; P.XY.limb[u][1] = (u == 0u) ? 1u : 0u;
         P.ZT.limb[u][0] = (u == 0u) ? 1u : 0u; P.ZT.limb[u][1] = 0u;
     }
-    adig = wmof_next(k_sc, &apos, wA);
+    adig = wmof_next_fn(k_sc, &apos, wA);
 
 #if uECC_ED25519_VERIFY_COMB_REUSE && uECC_X25519_COMB
     {
@@ -2649,7 +2664,7 @@ static void neon_ed25519_double_scalarmult(
                 unsigned mag = (unsigned)(neg ? -adig : adig);
                 neon_ed2_add(&P, &tabA[mag >> 1], neg);
                 --apos;
-                adig = wmof_next(k_sc, &apos, wA);
+                adig = wmof_next_fn(k_sc, &apos, wA);
             }
             if (i > 0) neon_ed2_dbl(&P);
         }
@@ -2661,7 +2676,7 @@ static void neon_ed25519_double_scalarmult(
 #else
     {
         int bpos = 256;
-        int8_t bdig = wmof_next(s, &bpos, wB);
+        int8_t bdig = wmof_next_fn(s, &bpos, wB);
         i = (bpos > apos) ? bpos : apos;
         for (; i >= 0; --i) {
             if (i == bpos) {
@@ -2670,14 +2685,14 @@ static void neon_ed25519_double_scalarmult(
                 neon_ed2_pack_niels(&N, B_odd_tbl + (mag >> 1) * 24u);
                 neon_ed2_add(&P, &N, neg);
                 --bpos;
-                bdig = wmof_next(s, &bpos, wB);
+                bdig = wmof_next_fn(s, &bpos, wB);
             }
             if (i == apos) {
                 int neg = (adig < 0);
                 unsigned mag = (unsigned)(neg ? -adig : adig);
                 neon_ed2_add(&P, &tabA[mag >> 1], neg);
                 --apos;
-                adig = wmof_next(k_sc, &apos, wA);
+                adig = wmof_next_fn(k_sc, &apos, wA);
             }
             if (i > 0) neon_ed2_dbl(&P);
         }
@@ -2711,7 +2726,7 @@ static void neon_ed25519_halfsize_scalarmult(
     const uint32_t Rx[8], const uint32_t Ry[8], const uint32_t Rt[8],
     const uint32_t *B_odd_tbl, const uint32_t *B128_tbl,
     uint8_t wB, uint8_t wHalf,
-    int8_t (*wmof_next)(const uint8_t *, int *, uint8_t)) {
+    int8_t (*wmof_next_fn)(const uint8_t *, int *, uint8_t)) {
     neon_ed2_pt P, P2;
     neon_ed2_cached tabR[1u << (((uECC_ED25519_VERIFY_WA > 4) ? 4 : uECC_ED25519_VERIFY_WA) - 2)];
     neon_ed2_cached tabA[1u << (((uECC_ED25519_VERIFY_WA > 4) ? 4 : uECC_ED25519_VERIFY_WA) - 2)];
@@ -2765,8 +2780,8 @@ static void neon_ed25519_halfsize_scalarmult(
         P.XY.limb[u][0] = 0u; P.XY.limb[u][1] = (u == 0u) ? 1u : 0u;
         P.ZT.limb[u][0] = (u == 0u) ? 1u : 0u; P.ZT.limb[u][1] = 0u;
     }
-    if (v0) rdig = wmof_next(v0, &rpos, wHalf);
-    adig = wmof_next(v1, &apos, wHalf);
+    if (v0) rdig = wmof_next_fn(v0, &rpos, wHalf);
+    adig = wmof_next_fn(v1, &apos, wHalf);
 
 #if uECC_X25519_COMB
     {
@@ -2800,13 +2815,13 @@ static void neon_ed25519_halfsize_scalarmult(
                 int neg = (rdig < 0);
                 unsigned mag = (unsigned)(neg ? -rdig : rdig);
                 neon_ed2_add(&P, &tabR[mag >> 1], neg);
-                --rpos; rdig = wmof_next(v0, &rpos, wHalf);
+                --rpos; rdig = wmof_next_fn(v0, &rpos, wHalf);
             }
             if (i == apos) {
                 int neg = (adig < 0);
                 unsigned mag = (unsigned)(neg ? -adig : adig);
                 neon_ed2_add(&P, &tabA[mag >> 1], neg);
-                --apos; adig = wmof_next(v1, &apos, wHalf);
+                --apos; adig = wmof_next_fn(v1, &apos, wHalf);
             }
             if (i > 0) neon_ed2_dbl(&P);
         }
@@ -2829,8 +2844,8 @@ static void neon_ed25519_halfsize_scalarmult(
             }
             b0pos = 128;
             b1pos = 128;
-            b0dig = wmof_next(w0_buf, &b0pos, wB);
-            b1dig = wmof_next(w1_buf, &b1pos, (uint8_t)2u);
+            b0dig = wmof_next_fn(w0_buf, &b0pos, wB);
+            b1dig = wmof_next_fn(w1_buf, &b1pos, (uint8_t)2u);
         }
         i = (rpos > apos) ? rpos : apos;
         if (b0pos > i) i = b0pos;
@@ -2841,24 +2856,24 @@ static void neon_ed25519_halfsize_scalarmult(
                 unsigned mag = (unsigned)(neg ? -b0dig : b0dig);
                 neon_ed2_pack_niels(&N, B_odd_tbl + (mag >> 1) * 24u);
                 neon_ed2_add(&P, &N, neg);
-                --b0pos; b0dig = wmof_next(w0_buf, &b0pos, wB);
+                --b0pos; b0dig = wmof_next_fn(w0_buf, &b0pos, wB);
             }
             if (i == b1pos) {
                 neon_ed2_pack_niels(&N, B128_tbl);
                 neon_ed2_add(&P, &N, (b1dig < 0));
-                --b1pos; b1dig = wmof_next(w1_buf, &b1pos, (uint8_t)2u);
+                --b1pos; b1dig = wmof_next_fn(w1_buf, &b1pos, (uint8_t)2u);
             }
             if (i == rpos) {
                 int neg = (rdig < 0);
                 unsigned mag = (unsigned)(neg ? -rdig : rdig);
                 neon_ed2_add(&P, &tabR[mag >> 1], neg);
-                --rpos; rdig = wmof_next(v0, &rpos, wHalf);
+                --rpos; rdig = wmof_next_fn(v0, &rpos, wHalf);
             }
             if (i == apos) {
                 int neg = (adig < 0);
                 unsigned mag = (unsigned)(neg ? -adig : adig);
                 neon_ed2_add(&P, &tabA[mag >> 1], neg);
-                --apos; adig = wmof_next(v1, &apos, wHalf);
+                --apos; adig = wmof_next_fn(v1, &apos, wHalf);
             }
             if (i > 0) neon_ed2_dbl(&P);
         }

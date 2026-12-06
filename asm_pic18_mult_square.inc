@@ -46,6 +46,9 @@
 #ifndef uECC_PIC18_LOOP2
     #define uECC_PIC18_LOOP2 1
 #endif
+#if (uECC_PIC18_LOOP2 < 0) || (uECC_PIC18_LOOP2 > 1)
+    #error "uECC_PIC18_LOOP2 must be 0 or 1"
+#endif
 
 /* W (>= 1) products into (a2:a1:a0), from FSR0 up and FSR1 down, as a loop: one MAC if W is
    odd, then a loop of two MACs (9.5 cycles per product on average). */

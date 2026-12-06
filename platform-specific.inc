@@ -222,6 +222,7 @@ uECC_MSP430_HWMULT as 0 (and optionally compile with -mhwmult=none). */
         !defined(__MSP430I2XXGENERIC__) && !defined(__MSP430i2XXGENERIC__)
         #if __has_include(<msp430.h>)
             #include <msp430.h>
+            #define uECC_MSP430_HAVE_DEVICE_HEADER 1
             /* The device headers define short status-register bit names. */
             #undef C
             #undef Z
@@ -243,6 +244,14 @@ uECC_MSP430_HWMULT as 0 (and optionally compile with -mhwmult=none). */
 #if (uECC_MSP430_HWMULT != 0) && (uECC_MSP430_HWMULT != 16) && (uECC_MSP430_HWMULT != 32)
     #error "uECC_MSP430_HWMULT must be 0, 16, or 32"
 #endif
+#if defined(uECC_MSP430_HAVE_DEVICE_HEADER) && !defined(uECC_MSP430_MPY_BASE)
+    #if (uECC_MSP430_HWMULT == 32) && !defined(__MSP430_HAS_MPY32__)
+        #error "uECC_MSP430_HWMULT=32 requires an MSP430 device with MPY32 (__MSP430_HAS_MPY32__)"
+    #endif
+    #if (uECC_MSP430_HWMULT == 16) && !defined(__MSP430_HAS_MPY__) && !defined(__MSP430_HAS_MPY32__)
+        #error "uECC_MSP430_HWMULT=16 requires an MSP430 device with MPY16/MPY32 (__MSP430_HAS_MPY__)"
+    #endif
+#endif
 
 /* uECC_MSP430_MPY_BASE - MSP430 only: address of the multiplier registers (MPY at +0, MPYS +2,
 MAC +4, MACS +6, OP2 +8, RESLO +0xA, RESHI +0xC, SUMEXT +0xE, and for MPY32 the registers from
@@ -258,6 +267,9 @@ is also read for this when uECC_MSP430_HWMULT is defined explicitly. */
     #else
         #define uECC_MSP430_MPY_BASE 0x0130
     #endif
+#endif
+#if (uECC_MSP430_MPY_BASE < 0) || (uECC_MSP430_MPY_BASE & 1)
+    #error "uECC_MSP430_MPY_BASE must be a non-negative even peripheral address"
 #endif
 
 /* uECC_MSP430_DISABLE_INTERRUPTS - MSP430 only, with a hardware multiplier. If enabled
