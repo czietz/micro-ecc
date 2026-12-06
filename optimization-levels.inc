@@ -2208,7 +2208,8 @@
     #endif
     #if uECC_SUPPORTS_CURVE25519 && (uECC_X25519_COMB == 6) && \
         ((uECC_IS_ARM32_OR_THUMB2 && uECC_ARM_USE_UMAAL) || \
-         (uECC_PLATFORM == uECC_avr) || (uECC_PLATFORM == uECC_pic18) || \
+         (((uECC_PLATFORM == uECC_avr) || (uECC_PLATFORM == uECC_pic18)) && \
+          !uECC_MCU_X25519_COMB_ASM) || \
          (uECC_PLATFORM == uECC_pic24))
         #warning "uECC_X25519_COMB=6 (t5T4) is larger and slower than uECC_X25519_COMB=5 (t4T8) on this target"
     #endif

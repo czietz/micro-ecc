@@ -1169,7 +1169,7 @@ typedef struct {
     neon_fe2 T2Z2; /* lane 0 = 2d*T, lane 1 = 2*Z */
 } neon_ed2_cached;
 
-#if uECC_SUPPORTS_ed25519
+#if uECC_SUPPORTS_ed25519 || uECC_USE_X25519_COMB_AFFINE2
 static const uint32_t NEON_FE2_2P[10] = {
     0x07FFFFDAu, 0x03FFFFFEu, 0x07FFFFFEu, 0x03FFFFFEu, 0x07FFFFFEu,
     0x03FFFFFEu, 0x07FFFFFEu, 0x03FFFFFEu, 0x07FFFFFEu, 0x03FFFFFEu

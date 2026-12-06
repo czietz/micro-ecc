@@ -8250,7 +8250,10 @@ static int uECC_sign_with_k_internal(const uint8_t *private_key,
 
     uECC_vli_set(s, p, num_words);
     if (num_n_words > num_words) {
-        uECC_vli_clear(s + num_words, (wordcount_t)(num_n_words - num_words));
+        wordcount_t w;
+        for (w = num_words; w < num_n_words; ++w) {
+            s[w] = 0;
+        }
     }
 #if !uECC_MODN_GENERIC && uECC_SAFEGCD_HAS_SCALED
     ecdsa_sign_compute_s(s, k, tmp, p + uECC_MAX_WORDS, private_key, message_hash, hash_size, num_n_words, curve);
@@ -13696,13 +13699,15 @@ static int weier_lattice_reduce_n(uECC_word_t *v0_out,
     unsigned iter, i;
 
     /* Initial basis of {(c0, c1) : c0 * u2 == c1 (mod n)}: u = (0, n), v = (1, u2). */
-    uECC_vli_clear(u0, (wordcount_t)lw);
-    uECC_vli_clear(u1, (wordcount_t)lw);
+    uECC_vli_clear(u0, nnw);
+    u0[nnw] = 0ull;
     uECC_vli_set(u1, curve->n, nnw);
-    uECC_vli_clear(v0, (wordcount_t)lw);
+    u1[nnw] = 0ull;
+    uECC_vli_clear(v0, nnw);
+    v0[nnw] = 0ull;
     v0[0] = 1ull;
-    uECC_vli_clear(v1, (wordcount_t)lw);
     uECC_vli_set(v1, u2, nnw);
+    v1[nnw] = 0ull;
 
     for (iter = 0u; iter < 120u; ++iter) {
         unsigned bu0 = weier_lat_sbitlen(pu0, lw);
@@ -13945,13 +13950,15 @@ static int weier_lattice_reduce_n(uECC_word_t *v0_out,
     unsigned bu, bv, iter;
 
     /* Initial basis of {(c0, c1) : c0 * u2 == c1 (mod n)}: u = (0, n), v = (1, u2). */
-    uECC_vli_clear(u0, (wordcount_t)lw);
-    uECC_vli_clear(u1, (wordcount_t)lw);
+    uECC_vli_clear(u0, nnw);
+    u0[nnw] = 0u;
     uECC_vli_set(u1, curve->n, nnw);
-    uECC_vli_clear(v0, (wordcount_t)lw);
+    u1[nnw] = 0u;
+    uECC_vli_clear(v0, nnw);
+    v0[nnw] = 0u;
     v0[0] = 1u;
-    uECC_vli_clear(v1, (wordcount_t)lw);
     uECC_vli_set(v1, u2, nnw);
+    v1[nnw] = 0u;
 
     bu = (unsigned)uECC_CURVE_NUM_N_BITS(curve);
     bv = weier_lat_sbitlen(v1, lw);

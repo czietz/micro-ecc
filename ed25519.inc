@@ -1945,7 +1945,8 @@ uECC_CT_NOINLINE static int ed25519_lattice_reduce_8L(uint8_t v0_out[32],
     unsigned bu, bv, iter, i, best_bl = 133u;
 
     /* Initial basis of {(c0, c1) : c0 * k == c1 (mod 8*L)}: u = (0, 8*L), v = (1, k). */
-    uECC_vli_clear(u0, uECC_ED25519_LAT_WORDS);
+    uECC_vli_clear(u0, uECC_X25519_WORDS);
+    u0[uECC_X25519_WORDS] = 0u;
     {
         uECC_word_t carry = 0u;
         for (i = 0u; i < (unsigned)uECC_X25519_WORDS; ++i) {
@@ -1955,7 +1956,8 @@ uECC_CT_NOINLINE static int ed25519_lattice_reduce_8L(uint8_t v0_out[32],
         }
         u1[uECC_X25519_WORDS] = carry; /* 0 since 8*L < 2^256 */
     }
-    uECC_vli_clear(v0, uECC_ED25519_LAT_WORDS);
+    uECC_vli_clear(v0, uECC_X25519_WORDS);
+    v0[uECC_X25519_WORDS] = 0u;
     v0[0] = 1u;
     sc25519_from_bytes(v1, k_bytes);
     v1[uECC_X25519_WORDS] = 0u;

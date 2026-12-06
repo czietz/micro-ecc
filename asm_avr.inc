@@ -195,8 +195,8 @@ static uint16_t uECC_avr_s14_mul_lo(uint16_t a, uint16_t b) {
 /* With uECC_ENABLE_VLI_API or uECC_MODN_GENERIC, clear/set/rshift1 may be called with arbitrary
    lengths (including 0 or 2 * curve_words in uECC_point_add() / uECC_vli_mmod()), so always
    use dynamic dispatch and a loop fallback when num_words > uECC_MAX_WORDS. */
-#define uECC_AVR_MISC_DYN ((uECC_MAX_WORDS != uECC_MIN_WORDS) || uECC_ENABLE_VLI_API || uECC_MODN_GENERIC)
-#define uECC_AVR_MISC_ARB (uECC_ENABLE_VLI_API || uECC_MODN_GENERIC)
+#define uECC_AVR_MISC_DYN ((uECC_MAX_WORDS != uECC_MIN_WORDS) || uECC_ENABLE_VLI_API || uECC_MODN_GENERIC || (uECC_OPTIMIZATION_LEVEL == 0))
+#define uECC_AVR_MISC_ARB (uECC_ENABLE_VLI_API || uECC_MODN_GENERIC || (uECC_OPTIMIZATION_LEVEL == 0))
 
 /* On >128 KB flash devices (__AVR_HAVE_EIJMP_EICALL__), computed eijmp using 16-bit
    pm_lo8/pm_hi8 jumps into the wrong 128 KB flash half whenever code is linked at or
