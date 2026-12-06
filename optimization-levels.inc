@@ -44,9 +44,9 @@
    maps Brainpool curves onto their isomorphic RFC 5639 a = -3 twisted curves (x' = x*Z^2,
    y' = y*Z^3) fused directly into Montgomery domain entry/exit (0 extra multiplications).
    Eliminates generic-a Jacobian doubling so Brainpool uses the faster, smaller a = -3 paths.
-   Default 0 until L1-L6 Pareto sweep. */
+   Default: 1 at L >= 1 on all targets. */
 #ifndef uECC_BRAINPOOL_TWIST
-    #define uECC_BRAINPOOL_TWIST 0
+    #define uECC_BRAINPOOL_TWIST (uECC_OPTIMIZATION_LEVEL >= 1)
 #endif
 #if (uECC_BRAINPOOL_TWIST < 0) || (uECC_BRAINPOOL_TWIST > 1)
     #error "uECC_BRAINPOOL_TWIST must be 0 or 1"
@@ -61,21 +61,6 @@
     (uECC_SUPPORTS_NIST_A_MINUS_3 || uECC_USE_BRAINPOOL_TWIST)
 #define uECC_NUM_DBL_VARIANTS \
     (uECC_SUPPORTS_A_MINUS_3 + (uECC_SUPPORTS_secp256k1 != 0) + uECC_SUPPORTS_GENERIC_A)
-
-/* uECC_UNIFIED_MONT_L1 - Routes all enabled Weierstrass curves through a single shared generic
-   Montgomery field arithmetic engine (uECC_vli_mont_redc / uECC_vli_mont_mult) with on-the-fly
-   m0inv, R mod p, and R^2 mod p, compiling out all per-curve fast reductions (C and assembly),
-   static Montgomery ROM tables (mont_one, mont_r2, mont_G), and the separate ECDSA mod-n
-   Montgomery engine / n_inv ROM tables. Clean no-op when !uECC_HAS_WEIERSTRASS or
-   uECC_OPTIMIZATION_LEVEL == 0. Default: 0 (opt-in until L1-L6 Pareto sweep). */
-#ifndef uECC_UNIFIED_MONT_L1
-    #define uECC_UNIFIED_MONT_L1 0
-#endif
-#if (uECC_UNIFIED_MONT_L1 < 0) || (uECC_UNIFIED_MONT_L1 > 1)
-    #error "uECC_UNIFIED_MONT_L1 must be 0 or 1"
-#endif
-#define uECC_USE_UNIFIED_MONT \
-    (uECC_UNIFIED_MONT_L1 && uECC_HAS_WEIERSTRASS && (uECC_OPTIMIZATION_LEVEL > 0))
 
 #define uECC_ONLY_SECP160R1 (uECC_SUPPORTS_secp160r1 && \
     !uECC_SUPPORTS_secp192r1 && !uECC_SUPPORTS_secp224r1 && \
@@ -94,6 +79,7 @@
     !uECC_SUPPORTS_secp160r1 && !uECC_SUPPORTS_secp192r1 && \
     !uECC_SUPPORTS_secp224r1 && !uECC_SUPPORTS_secp256r1 && \
     !uECC_SUPPORTS_secp384r1 && !uECC_SUPPORTS_BRAINPOOL)
+#define uECC_ONLY_BRAINPOOLP256R1 (uECC_SUPPORTS_brainpoolP256r1 && !uECC_MULTI_CURVE)
 /* Bit-size predicates (true if any enabled curve has that field bit length). */
 #define uECC_SUPPORTS_160 (uECC_SUPPORTS_secp160r1 != 0)
 #define uECC_SUPPORTS_192 (uECC_SUPPORTS_secp192r1 != 0)
@@ -136,33 +122,73 @@
       ((uECC_PLATFORM == uECC_arm) || (uECC_PLATFORM == uECC_arm_thumb) || \
        (uECC_PLATFORM == uECC_arm_thumb2))))
 
+/* uECC_UNIFIED_MONT_L1 - Routes all enabled Weierstrass curves through a single shared generic
+   Montgomery field arithmetic engine (uECC_vli_mont_redc / uECC_vli_mont_mult) with on-the-fly
+   m0inv, R mod p, and R^2 mod p, compiling out all per-curve fast reductions (C and assembly),
+   static Montgomery ROM tables (mont_one, mont_r2, mont_G), and the separate ECDSA mod-n
+   Montgomery engine / n_inv ROM tables. Clean no-op when !uECC_HAS_WEIERSTRASS or
+   uECC_OPTIMIZATION_LEVEL == 0.
+   Default: L1 on ARM/RISC-V (except UMAAL ARM single-curve brainpoolP256r1) and L1 multi-curve
+   on x86-64, AArch64, MSP430, MIPS32, and AVR; opt-in (0) on PIC18/PIC24/dsPIC33A. */
+#ifndef uECC_UNIFIED_MONT_L1
+    #if (uECC_OPTIMIZATION_LEVEL != 1) || !uECC_HAS_WEIERSTRASS
+        #define uECC_UNIFIED_MONT_L1 0
+    #elif uECC_IS_ARM || uECC_IS_RISCV_ASM
+        #define uECC_UNIFIED_MONT_L1 \
+            (!(uECC_IS_ARM32_OR_THUMB2 && uECC_ARM_USE_UMAAL && uECC_ONLY_BRAINPOOLP256R1))
+    #elif (uECC_PLATFORM == uECC_x86_64) || (uECC_PLATFORM == uECC_arm64) || \
+          (uECC_PLATFORM == uECC_msp430) || (uECC_PLATFORM == uECC_mips) || \
+          (uECC_PLATFORM == uECC_avr)
+        #define uECC_UNIFIED_MONT_L1 uECC_MULTI_CURVE
+    #else
+        #define uECC_UNIFIED_MONT_L1 0
+    #endif
+#endif
+#if (uECC_UNIFIED_MONT_L1 < 0) || (uECC_UNIFIED_MONT_L1 > 1)
+    #error "uECC_UNIFIED_MONT_L1 must be 0 or 1"
+#endif
+#define uECC_USE_UNIFIED_MONT \
+    (uECC_UNIFIED_MONT_L1 && uECC_HAS_WEIERSTRASS && (uECC_OPTIMIZATION_LEVEL > 0))
+
 /* uECC_ARM64_ASM - Enables AArch64 (ARM64) inline assembly for shared VLI, Montgomery,
    Weierstrass curve-specific field kernels, and F_{2^255-19} Curve25519/Ed25519 kernels.
-   Default: 0 (opt-in via -DuECC_ARM64_ASM=1 at optimization level >= 1). */
+   Default: L1+ on AArch64 with 64-bit words and GNU inline asm. */
 #ifndef uECC_ARM64_ASM
-    #define uECC_ARM64_ASM 0
+    #define uECC_ARM64_ASM \
+        ((uECC_PLATFORM == uECC_arm64) && (uECC_WORD_SIZE == 8) && \
+         uECC_HAVE_GNU_ASM && (uECC_OPTIMIZATION_LEVEL >= 1))
 #endif
 
 /* uECC_ARM64_SAFEGCD62 - Uses 62-bit signed-limb SafeGCD (asm_arm64_safegcd.inc) in place
    of 30-bit s30 when uECC_SAFEGCD == 1 on AArch64 with GNU asm and __int128.
-   Default: 0 (opt-in via -DuECC_ARM64_SAFEGCD62=1 at optimization level >= 1). */
+   Default: L1+ on AArch64 when uECC_ARM64_ASM and __int128 are available. */
 #ifndef uECC_ARM64_SAFEGCD62
-    #define uECC_ARM64_SAFEGCD62 0
+    #define uECC_ARM64_SAFEGCD62 \
+        ((uECC_PLATFORM == uECC_arm64) && (uECC_WORD_SIZE == 8) && uECC_HAVE_GNU_ASM && \
+         SUPPORTS_INT128 && uECC_ARM64_ASM && (uECC_OPTIMIZATION_LEVEL >= 1))
 #endif
 
 /* uECC_ARM64_DESKTOP_TABLES - Enables desktop-tier 0-doubling precomputed fixed-base tables
    (w=7 Weierstrass, w=6 Ed25519/X25519, reusing x64_desktop_tables.inc) and 128-bit NEON
    constant-time table scanners (with GPR fallback for +nosimd) on AArch64.
-   Default: 0 (opt-in via -DuECC_ARM64_DESKTOP_TABLES=1 at optimization level >= 1). */
+   Default: L6 on little-endian AArch64 with uECC_ARM64_ASM. */
 #ifndef uECC_ARM64_DESKTOP_TABLES
-    #define uECC_ARM64_DESKTOP_TABLES 0
+    #if (uECC_PLATFORM == uECC_arm64) && (uECC_WORD_SIZE == 8) && uECC_HAVE_GNU_ASM && \
+        uECC_ARM64_ASM && (uECC_OPTIMIZATION_LEVEL >= 6) && \
+        !((defined(__BYTE_ORDER__) && defined(__ORDER_LITTLE_ENDIAN__) && \
+           (__BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__)) || defined(__AARCH64EB__))
+        #define uECC_ARM64_DESKTOP_TABLES 1
+    #else
+        #define uECC_ARM64_DESKTOP_TABLES 0
+    #endif
 #endif
 
 /* uECC_ARM64_SHA_ASM - Enables ARMv8.0 Crypto SHA-256 and ARMv8.2 Crypto SHA-512 compression
    (asm_arm64_sha.inc) with compile-time fast path and runtime HWCAP/sysctl dispatch on AArch64.
-   Default: 0 (opt-in via -DuECC_ARM64_SHA_ASM=1 at optimization level >= 1). */
+   Default: L3+ on AArch64 with GNU inline asm. */
 #ifndef uECC_ARM64_SHA_ASM
-    #define uECC_ARM64_SHA_ASM 0
+    #define uECC_ARM64_SHA_ASM \
+        ((uECC_PLATFORM == uECC_arm64) && uECC_HAVE_GNU_ASM && (uECC_OPTIMIZATION_LEVEL >= 3))
 #endif
 
 /* uECC_EMBEDDED_SHA_ASM - Enables embedded SHA-256 and SHA-512 assembly compression kernels
@@ -171,33 +197,45 @@
    without an embedded SHA assembly backend or when built-in SHA is disabled.
    Default: 0 (opt-in via -DuECC_EMBEDDED_SHA_ASM=1 until Pareto sweep). */
 #ifndef uECC_EMBEDDED_SHA_ASM
-    #define uECC_EMBEDDED_SHA_ASM 0
-#endif
-
-/* uECC_MCU_X25519_FUSED - Enables zero-stack fused fe25519_mul / fe25519_sq folding *38
-   inline on embedded MCUs (dsPIC33A, MIPS32/microMIPS, PIC24, MSP430 MPY16/MPY32, AVR)
-   at optimization level >= 1. Clean no-op at L0, on non-MCU targets, or when
-   !uECC_SUPPORTS_CURVE25519.
-   Default: 0 (opt-in via -DuECC_MCU_X25519_FUSED=1 until Pareto sweep). */
-#ifndef uECC_MCU_X25519_FUSED
-    #define uECC_MCU_X25519_FUSED 0
+    #if (uECC_OPTIMIZATION_LEVEL == 0)
+        #define uECC_EMBEDDED_SHA_ASM 0
+    #elif uECC_IS_ARM32_OR_THUMB2 || (uECC_PLATFORM == uECC_pic18)
+        #define uECC_EMBEDDED_SHA_ASM 1
+    #elif (uECC_PLATFORM == uECC_msp430)
+        #define uECC_EMBEDDED_SHA_ASM (uECC_OPTIMIZATION_LEVEL >= 3)
+    #elif uECC_IS_ARM_THUMB || (uECC_PLATFORM == uECC_avr)
+        #define uECC_EMBEDDED_SHA_ASM (uECC_OPTIMIZATION_LEVEL >= 4)
+    #else
+        #define uECC_EMBEDDED_SHA_ASM 0
+    #endif
 #endif
 
 /* uECC_MCU_SAFEGCD_ASM - Enables native integer-only SafeGCD assembly on dsPIC33A (s30)
    and PIC24 (s14) at optimization level >= 1 (zero DSP, zero PIC24 DO instructions).
    Clean no-op at L0, when uECC_SAFEGCD == 0, or on other targets.
-   Default: 0 (opt-in via -DuECC_MCU_SAFEGCD_ASM=1 until Pareto sweep). */
+   Default: L1+ on PIC24 and dsPIC33A. */
 #ifndef uECC_MCU_SAFEGCD_ASM
-    #define uECC_MCU_SAFEGCD_ASM 0
+    #define uECC_MCU_SAFEGCD_ASM \
+        (((uECC_PLATFORM == uECC_pic24) || (uECC_PLATFORM == uECC_dspic33a)) && \
+         (uECC_OPTIMIZATION_LEVEL >= 1))
 #endif
 
 /* uECC_MCU_X25519_COMB_ASM - Enables constant-time assembly fe25519_comb_select on
    all 6 embedded MCUs (dsPIC33A, PIC24, MIPS32/microMIPS, MSP430/MSP430X, PIC18, AVR)
    at optimization level >= 1. Clean no-op at L0, when !uECC_X25519_COMB, or on non-MCU
    targets.
-   Default: 0 (opt-in via -DuECC_MCU_X25519_COMB_ASM=1 until Pareto sweep). */
+   Default: L1+ on PIC18/PIC24/dsPIC33A/AVR; L3+ on MSP430/MIPS32 (where comb activates). */
 #ifndef uECC_MCU_X25519_COMB_ASM
-    #define uECC_MCU_X25519_COMB_ASM 0
+    #if (uECC_OPTIMIZATION_LEVEL == 0)
+        #define uECC_MCU_X25519_COMB_ASM 0
+    #elif (uECC_PLATFORM == uECC_pic18) || (uECC_PLATFORM == uECC_pic24) || \
+          (uECC_PLATFORM == uECC_dspic33a) || (uECC_PLATFORM == uECC_avr)
+        #define uECC_MCU_X25519_COMB_ASM 1
+    #elif (uECC_PLATFORM == uECC_msp430) || (uECC_PLATFORM == uECC_mips)
+        #define uECC_MCU_X25519_COMB_ASM (uECC_OPTIMIZATION_LEVEL >= 3)
+    #else
+        #define uECC_MCU_X25519_COMB_ASM 0
+    #endif
 #endif
 
 /* uECC_MCU_KARATSUBA_PACK - Enables embedded Karatsuba and streaming optimizations at
@@ -213,7 +251,16 @@
    Clean no-op at L0 or on other targets.
    Default: 0 (opt-in via -DuECC_MCU_KARATSUBA_PACK=1 until Pareto sweep). */
 #ifndef uECC_MCU_KARATSUBA_PACK
-    #define uECC_MCU_KARATSUBA_PACK 0
+    #if (uECC_OPTIMIZATION_LEVEL == 0)
+        #define uECC_MCU_KARATSUBA_PACK 0
+    #elif (uECC_PLATFORM == uECC_pic18) || (uECC_PLATFORM == uECC_pic24) || \
+          (uECC_PLATFORM == uECC_dspic33a)
+        #define uECC_MCU_KARATSUBA_PACK 1
+    #elif (uECC_PLATFORM == uECC_msp430)
+        #define uECC_MCU_KARATSUBA_PACK (uECC_MSP430_HWMULT == 32)
+    #else
+        #define uECC_MCU_KARATSUBA_PACK 0
+    #endif
 #endif
 #if (uECC_MCU_KARATSUBA_PACK < 0) || (uECC_MCU_KARATSUBA_PACK > 1)
     #error "uECC_MCU_KARATSUBA_PACK must be 0 or 1"
@@ -229,7 +276,21 @@
    platforms, or when neither secp256r1 (with uECC_USE_P256_MONT) nor secp256k1 is enabled.
    Default: 0 (opt-in via -DuECC_MCU_WEIER_FUSED=1 until Pareto sweep). */
 #ifndef uECC_MCU_WEIER_FUSED
-    #define uECC_MCU_WEIER_FUSED 0
+    #if (uECC_OPTIMIZATION_LEVEL == 0)
+        #define uECC_MCU_WEIER_FUSED 0
+    #elif (uECC_PLATFORM == uECC_mips)
+        #define uECC_MCU_WEIER_FUSED (!uECC_MULTI_CURVE || (uECC_OPTIMIZATION_LEVEL >= 6))
+    #elif (uECC_PLATFORM == uECC_dspic33a)
+        #define uECC_MCU_WEIER_FUSED \
+            ((uECC_OPTIMIZATION_LEVEL == 1) || uECC_ONLY_SECP256K1 || \
+             ((uECC_OPTIMIZATION_LEVEL >= 5) && !uECC_MULTI_CURVE))
+    #elif (uECC_PLATFORM == uECC_msp430) && (uECC_MSP430_HWMULT == 32)
+        #define uECC_MCU_WEIER_FUSED \
+            ((!uECC_MULTI_CURVE && (uECC_OPTIMIZATION_LEVEL == 1)) || \
+             (uECC_MULTI_CURVE && (uECC_OPTIMIZATION_LEVEL >= 5)))
+    #else
+        #define uECC_MCU_WEIER_FUSED 0
+    #endif
 #endif
 #if (uECC_MCU_WEIER_FUSED < 0) || (uECC_MCU_WEIER_FUSED > 1)
     #error "uECC_MCU_WEIER_FUSED must be 0 or 1"
@@ -253,7 +314,39 @@
    Clean byte-for-byte no-op at L0 and on non-target platforms (x86-64/AArch64/RISC-V).
    Default: 0 (opt-in via -DuECC_EMBEDDED_INV_OPT=1 until Pareto sweep). */
 #ifndef uECC_EMBEDDED_INV_OPT
-    #define uECC_EMBEDDED_INV_OPT 0
+    #if (uECC_OPTIMIZATION_LEVEL == 0)
+        #define uECC_EMBEDDED_INV_OPT 0
+    #elif uECC_IS_ARM_THUMB
+        #define uECC_EMBEDDED_INV_OPT (uECC_OPTIMIZATION_LEVEL >= 2)
+    #elif uECC_IS_ARM32_OR_THUMB2
+        #define uECC_EMBEDDED_INV_OPT \
+            ((uECC_OPTIMIZATION_LEVEL >= 4) || \
+             (uECC_CONSTANT_TIME && uECC_HAS_WEIERSTRASS && (uECC_OPTIMIZATION_LEVEL >= 2)))
+    #elif (uECC_PLATFORM == uECC_mips)
+        #define uECC_EMBEDDED_INV_OPT \
+            ((uECC_OPTIMIZATION_LEVEL >= (uECC_ONLY_CURVE25519 ? 4 : 3)) || \
+             (uECC_CONSTANT_TIME && uECC_HAS_WEIERSTRASS && (uECC_OPTIMIZATION_LEVEL >= 2)))
+    #elif (uECC_PLATFORM == uECC_msp430)
+        #if (uECC_MSP430_HWMULT != 0)
+            #define uECC_EMBEDDED_INV_OPT \
+                ((uECC_OPTIMIZATION_LEVEL >= 6) || \
+                 (uECC_CONSTANT_TIME && uECC_HAS_WEIERSTRASS && (uECC_OPTIMIZATION_LEVEL >= 2)))
+        #else
+            #define uECC_EMBEDDED_INV_OPT \
+                ((uECC_OPTIMIZATION_LEVEL >= (uECC_MULTI_CURVE ? 5 : 4)) || \
+                 (uECC_CONSTANT_TIME && uECC_HAS_WEIERSTRASS && (uECC_OPTIMIZATION_LEVEL >= 2)))
+        #endif
+    #elif (uECC_PLATFORM == uECC_pic18)
+        #define uECC_EMBEDDED_INV_OPT \
+            ((uECC_OPTIMIZATION_LEVEL >= 6) || \
+             (uECC_CONSTANT_TIME && uECC_HAS_WEIERSTRASS && (uECC_OPTIMIZATION_LEVEL >= 4)))
+    #elif (uECC_PLATFORM == uECC_avr)
+        #define uECC_EMBEDDED_INV_OPT \
+            ((uECC_OPTIMIZATION_LEVEL >= 6) || \
+             (uECC_CONSTANT_TIME && uECC_HAS_WEIERSTRASS && (uECC_OPTIMIZATION_LEVEL >= 5)))
+    #else
+        #define uECC_EMBEDDED_INV_OPT 0
+    #endif
 #endif
 #if (uECC_EMBEDDED_INV_OPT < 0) || (uECC_EMBEDDED_INV_OPT > 1)
     #error "uECC_EMBEDDED_INV_OPT must be 0 or 1"
@@ -271,7 +364,13 @@
    RV32/RV64 builds without __riscv_zba / __riscv_zbb.
    Default: 0 (opt-in via -DuECC_RV_BITMANIP=1 on RISC-V at optimization level >= 1). */
 #ifndef uECC_RV_BITMANIP
-    #define uECC_RV_BITMANIP 0
+    #if ((uECC_PLATFORM == uECC_riscv32) || (uECC_PLATFORM == uECC_riscv64)) && \
+        uECC_HAVE_GNU_ASM && (uECC_OPTIMIZATION_LEVEL >= 1) && \
+        (defined(__riscv_zba) || defined(__riscv_zbb))
+        #define uECC_RV_BITMANIP 1
+    #else
+        #define uECC_RV_BITMANIP 0
+    #endif
 #endif
 #if uECC_RV_BITMANIP && defined(__riscv_zba)
     #define uECC_RV_HAS_ZBA 1
@@ -291,7 +390,13 @@
    Clean no-op at L0 or on non-RISC-V targets.
    Default: 0 (opt-in via -DuECC_RV_CT_MODADDSUB=1 until Pareto sweep). */
 #ifndef uECC_RV_CT_MODADDSUB
-    #define uECC_RV_CT_MODADDSUB 0
+    #if uECC_IS_RISCV64_ASM
+        #define uECC_RV_CT_MODADDSUB (uECC_OPTIMIZATION_LEVEL >= 2)
+    #elif uECC_IS_RISCV32_ASM
+        #define uECC_RV_CT_MODADDSUB (uECC_OPTIMIZATION_LEVEL >= 6)
+    #else
+        #define uECC_RV_CT_MODADDSUB 0
+    #endif
 #endif
 #if (uECC_RV_CT_MODADDSUB < 0) || (uECC_RV_CT_MODADDSUB > 1)
     #error "uECC_RV_CT_MODADDSUB must be 0 or 1"
@@ -316,7 +421,15 @@
    ed25519_L_mu / ed25519_L_R1 ROM tables. Clean no-op when !uECC_SUPPORTS_ed25519.
    Default: 0 (opt-in via -DuECC_SC25519_FOLD=1 until Pareto sweep). */
 #ifndef uECC_SC25519_FOLD
-    #define uECC_SC25519_FOLD 0
+    #if (uECC_OPTIMIZATION_LEVEL == 0)
+        #define uECC_SC25519_FOLD 0
+    #elif (uECC_PLATFORM == uECC_x86_64) || (uECC_PLATFORM == uECC_arm64) || uECC_IS_ARM
+        #define uECC_SC25519_FOLD 1
+    #elif uECC_IS_RISCV_ASM || ((uECC_PLATFORM == uECC_msp430) && (uECC_MSP430_HWMULT == 32))
+        #define uECC_SC25519_FOLD (uECC_OPTIMIZATION_LEVEL >= 4)
+    #else
+        #define uECC_SC25519_FOLD 0
+    #endif
 #endif
 #if (uECC_SC25519_FOLD < 0) || (uECC_SC25519_FOLD > 1)
     #error "uECC_SC25519_FOLD must be 0 or 1"
@@ -330,7 +443,11 @@
    Clean no-op when !uECC_SUPPORTS_CURVE25519 or !uECC_X25519_COMB.
    Default: 0 (opt-in via -DuECC_C25519_COMB_ODD=1 until Pareto sweep). */
 #ifndef uECC_C25519_COMB_ODD
-    #define uECC_C25519_COMB_ODD 0
+    #if (uECC_PLATFORM == uECC_pic18)
+        #define uECC_C25519_COMB_ODD (uECC_OPTIMIZATION_LEVEL >= 5)
+    #else
+        #define uECC_C25519_COMB_ODD (uECC_OPTIMIZATION_LEVEL >= 3)
+    #endif
 #endif
 #if (uECC_C25519_COMB_ODD < 0) || (uECC_C25519_COMB_ODD > 1)
     #error "uECC_C25519_COMB_ODD must be 0 or 1"
@@ -343,7 +460,20 @@
    Clean no-op when !uECC_NEED_MOD_SQRT or only secp224r1 / Curve25519 is enabled.
    Default: 0 (opt-in via -DuECC_MODSQRT_ADDCHAIN=1 until Pareto sweep). */
 #ifndef uECC_MODSQRT_ADDCHAIN
-    #define uECC_MODSQRT_ADDCHAIN 0
+    #if (uECC_OPTIMIZATION_LEVEL == 0)
+        #define uECC_MODSQRT_ADDCHAIN 0
+    #elif (uECC_PLATFORM == uECC_pic18)
+        #define uECC_MODSQRT_ADDCHAIN 1
+    #elif (uECC_PLATFORM == uECC_pic24) || (uECC_PLATFORM == uECC_dspic33a) || \
+          (uECC_PLATFORM == uECC_avr)
+        #define uECC_MODSQRT_ADDCHAIN (uECC_OPTIMIZATION_LEVEL >= 2)
+    #elif (uECC_PLATFORM == uECC_x86_64) || (uECC_PLATFORM == uECC_arm64)
+        #define uECC_MODSQRT_ADDCHAIN (uECC_OPTIMIZATION_LEVEL >= 4)
+    #elif (uECC_PLATFORM == uECC_msp430) || (uECC_PLATFORM == uECC_mips)
+        #define uECC_MODSQRT_ADDCHAIN ((uECC_OPTIMIZATION_LEVEL >= 5) && !uECC_MULTI_CURVE)
+    #else
+        #define uECC_MODSQRT_ADDCHAIN 0
+    #endif
 #endif
 #if (uECC_MODSQRT_ADDCHAIN < 0) || (uECC_MODSQRT_ADDCHAIN > 1)
     #error "uECC_MODSQRT_ADDCHAIN must be 0 or 1"
@@ -356,7 +486,18 @@
    Clean no-op when built-in SHA and ECDSA are disabled.
    Default: 0 (opt-in via -DuECC_SHA_OPT=1 until Pareto sweep). */
 #ifndef uECC_SHA_OPT
-    #define uECC_SHA_OPT 0
+    #if (uECC_OPTIMIZATION_LEVEL == 0)
+        #define uECC_SHA_OPT 0
+    #elif uECC_IS_ARM || uECC_IS_RISCV64_ASM
+        #define uECC_SHA_OPT 1
+    #elif (uECC_PLATFORM == uECC_mips) || (uECC_PLATFORM == uECC_dspic33a)
+        #define uECC_SHA_OPT (uECC_OPTIMIZATION_LEVEL >= 3)
+    #elif (uECC_PLATFORM == uECC_x86_64) || (uECC_PLATFORM == uECC_arm64) || \
+          uECC_IS_RISCV32_ASM || (uECC_PLATFORM == uECC_pic18) || (uECC_PLATFORM == uECC_pic24)
+        #define uECC_SHA_OPT (uECC_OPTIMIZATION_LEVEL >= 4)
+    #else
+        #define uECC_SHA_OPT 0
+    #endif
 #endif
 #if (uECC_SHA_OPT < 0) || (uECC_SHA_OPT > 1)
     #error "uECC_SHA_OPT must be 0 or 1"
@@ -368,7 +509,13 @@
    Clean no-op when !uECC_HAS_ECDSA or uECC_VERIFY_METHOD != 0.
    Default: 0 (opt-in via -DuECC_VERIFY_NO_GPQ=1 until Pareto sweep). */
 #ifndef uECC_VERIFY_NO_GPQ
-    #define uECC_VERIFY_NO_GPQ 0
+    #if (uECC_OPTIMIZATION_LEVEL == 0)
+        #define uECC_VERIFY_NO_GPQ 0
+    #elif (uECC_PLATFORM == uECC_pic18)
+        #define uECC_VERIFY_NO_GPQ (uECC_HAS_WEIERSTRASS && (uECC_OPTIMIZATION_LEVEL <= 3))
+    #else
+        #define uECC_VERIFY_NO_GPQ (uECC_OPTIMIZATION_LEVEL == 1)
+    #endif
 #endif
 #if (uECC_VERIFY_NO_GPQ < 0) || (uECC_VERIFY_NO_GPQ > 1)
     #error "uECC_VERIFY_NO_GPQ must be 0 or 1"
@@ -383,7 +530,13 @@
      words, unpacking on read with constant-time linear scans.
    Default: 0 (opt-in via -DuECC_COMPACT_TABLES=1 until Pareto sweep). */
 #ifndef uECC_COMPACT_TABLES
-    #define uECC_COMPACT_TABLES 0
+    #if (uECC_OPTIMIZATION_LEVEL == 0)
+        #define uECC_COMPACT_TABLES 0
+    #elif (uECC_PLATFORM == uECC_x86_64) || (uECC_PLATFORM == uECC_arm64)
+        #define uECC_COMPACT_TABLES (uECC_OPTIMIZATION_LEVEL == 5)
+    #else
+        #define uECC_COMPACT_TABLES 1
+    #endif
 #endif
 #if (uECC_COMPACT_TABLES < 0) || (uECC_COMPACT_TABLES > 1)
     #error "uECC_COMPACT_TABLES must be 0 or 1"
@@ -399,7 +552,18 @@
      MIPS32, PIC24 (ff1l), dsPIC33A, and RISC-V Zbb.
    Default: 0 (opt-in via -DuECC_SIZE_CLEANUPS=1 until Pareto sweep). */
 #ifndef uECC_SIZE_CLEANUPS
-    #define uECC_SIZE_CLEANUPS 0
+    #if (uECC_OPTIMIZATION_LEVEL == 0)
+        #define uECC_SIZE_CLEANUPS 0
+    #elif (uECC_PLATFORM == uECC_x86_64)
+        #define uECC_SIZE_CLEANUPS (uECC_OPTIMIZATION_LEVEL <= 5)
+    #elif (uECC_PLATFORM == uECC_pic18)
+        #define uECC_SIZE_CLEANUPS (uECC_OPTIMIZATION_LEVEL >= 4)
+    #elif (uECC_PLATFORM == uECC_pic24)
+        #define uECC_SIZE_CLEANUPS \
+            (uECC_MULTI_CURVE || uECC_SUPPORTS_CURVE25519 || (uECC_OPTIMIZATION_LEVEL >= 4))
+    #else
+        #define uECC_SIZE_CLEANUPS 1
+    #endif
 #endif
 #if (uECC_SIZE_CLEANUPS < 0) || (uECC_SIZE_CLEANUPS > 1)
     #error "uECC_SIZE_CLEANUPS must be 0 or 1"
@@ -414,7 +578,21 @@
    a 384-bit/fused gap, or when corresponding curves are disabled.
    Default: 0 (opt-in via -DuECC_ASM_384_OPT=1 until Pareto sweep). */
 #ifndef uECC_ASM_384_OPT
-    #define uECC_ASM_384_OPT 0
+    #if (uECC_OPTIMIZATION_LEVEL == 0)
+        #define uECC_ASM_384_OPT 0
+    #elif uECC_IS_ARM || uECC_IS_RISCV64_ASM || (uECC_PLATFORM == uECC_dspic33a)
+        #define uECC_ASM_384_OPT (uECC_OPTIMIZATION_LEVEL >= 2)
+    #elif uECC_IS_RISCV32_ASM
+        #define uECC_ASM_384_OPT \
+            ((uECC_OPTIMIZATION_LEVEL >= 6) || \
+             (uECC_SUPPORTS_384 && (uECC_OPTIMIZATION_LEVEL >= 2)) || \
+             (uECC_SUPPORTS_CURVE25519 && (uECC_OPTIMIZATION_LEVEL >= 4)))
+    #elif ((uECC_PLATFORM == uECC_msp430) && (uECC_MSP430_HWMULT != 32)) || \
+          (uECC_PLATFORM == uECC_mips)
+        #define uECC_ASM_384_OPT (uECC_OPTIMIZATION_LEVEL >= 4)
+    #else
+        #define uECC_ASM_384_OPT 0
+    #endif
 #endif
 #if (uECC_ASM_384_OPT < 0) || (uECC_ASM_384_OPT > 1)
     #error "uECC_ASM_384_OPT must be 0 or 1"
@@ -428,7 +606,8 @@
    Requires ARM32/Thumb-2 with UMAAL and uECC_OPTIMIZATION_LEVEL >= 1.
    Default: 0 (opt-in via -DuECC_ARM_M4_NEXTGEN=1 until Pareto sweep). */
 #ifndef uECC_ARM_M4_NEXTGEN
-    #define uECC_ARM_M4_NEXTGEN 0
+    #define uECC_ARM_M4_NEXTGEN \
+        (uECC_IS_ARM32_OR_THUMB2 && uECC_ARM_USE_UMAAL && (uECC_OPTIMIZATION_LEVEL >= 2))
 #endif
 #if (uECC_ARM_M4_NEXTGEN < 0) || (uECC_ARM_M4_NEXTGEN > 1)
     #error "uECC_ARM_M4_NEXTGEN must be 0 or 1"
@@ -502,7 +681,11 @@
    registers (vxor.vv across full VLEN) before returning. Clean byte-for-byte no-op
    at L0 or when __riscv_vector is absent or on non-RISC-V targets. */
 #ifndef uECC_RVV
-    #define uECC_RVV 0
+    #if uECC_IS_RISCV_ASM && (uECC_OPTIMIZATION_LEVEL >= 2) && defined(__riscv_vector)
+        #define uECC_RVV 1
+    #else
+        #define uECC_RVV 0
+    #endif
 #endif
 #if (uECC_RVV < 0) || (uECC_RVV > 1)
     #error "uECC_RVV must be 0 or 1"
@@ -524,7 +707,13 @@
    Clean byte-for-byte no-op at L0 or when __ARM_NEON is absent or on non-ARM32/Thumb-2
    targets. */
 #ifndef uECC_ARM_NEON
-    #define uECC_ARM_NEON 0
+    #if uECC_IS_ARM32_OR_THUMB2 && defined(__ARM_NEON) && \
+        ((uECC_HAS_WEIERSTRASS && (uECC_OPTIMIZATION_LEVEL >= 3)) || \
+         (uECC_SUPPORTS_CURVE25519 && (uECC_OPTIMIZATION_LEVEL >= 6)))
+        #define uECC_ARM_NEON 1
+    #else
+        #define uECC_ARM_NEON 0
+    #endif
 #endif
 #if (uECC_ARM_NEON < 0) || (uECC_ARM_NEON > 1)
     #error "uECC_ARM_NEON must be 0 or 1"
@@ -568,17 +757,20 @@
 #ifndef uECC_ASM_MMOD
     #if (uECC_OPTIMIZATION_LEVEL == 0)
         #define uECC_ASM_MMOD 0
+    #elif uECC_IS_ARM_THUMB
+        #define uECC_ASM_MMOD (uECC_OPTIMIZATION_LEVEL >= 3)
     #elif uECC_IS_ARM
         #define uECC_ASM_MMOD (!uECC_ARM_COMPACT_L1)
     #elif (uECC_PLATFORM == uECC_pic18)
         #define uECC_ASM_MMOD \
-            ((uECC_OPTIMIZATION_LEVEL >= (uECC_MULTI_CURVE ? 5 : 4)) ? 2 : \
+            ((uECC_OPTIMIZATION_LEVEL >= (uECC_ONLY_CURVE25519 ? 4 : 5)) ? 2 : \
              (uECC_OPTIMIZATION_LEVEL >= 2))
     #elif (uECC_PLATFORM == uECC_avr) || (uECC_PLATFORM == uECC_msp430) || \
           (uECC_PLATFORM == uECC_pic24)
         #define uECC_ASM_MMOD (uECC_OPTIMIZATION_LEVEL >= 2)
-    #elif (uECC_PLATFORM == uECC_mips) || (uECC_PLATFORM == uECC_dspic33a) || \
-          uECC_IS_RISCV_ASM
+    #elif (uECC_PLATFORM == uECC_mips)
+        #define uECC_ASM_MMOD (!uECC_MULTI_CURVE || (uECC_OPTIMIZATION_LEVEL >= 2))
+    #elif (uECC_PLATFORM == uECC_dspic33a) || uECC_IS_RISCV_ASM
         #define uECC_ASM_MMOD 1
     #else
         #define uECC_ASM_MMOD 0
@@ -592,7 +784,10 @@
 /* uECC_MMOD_COMPACT - If nonzero (32-bit targets with uECC_ASM_MMOD == 0 and
    uECC_CONSTANT_TIME == 0), uses smaller, variable-time C fast reductions. */
 #ifndef uECC_MMOD_COMPACT
-    #define uECC_MMOD_COMPACT (uECC_ARM_COMPACT_L1 && !uECC_USE_UNIFIED_MONT)
+    #define uECC_MMOD_COMPACT \
+        (((uECC_ARM_COMPACT_L1 || \
+           (uECC_IS_ARM_THUMB && (uECC_OPTIMIZATION_LEVEL == 2) && !uECC_CONSTANT_TIME)) && \
+          !uECC_USE_UNIFIED_MONT))
 #endif
 #if uECC_MMOD_COMPACT && uECC_CONSTANT_TIME
     #error "uECC_MMOD_COMPACT (variable-time reductions) cannot be used with uECC_CONSTANT_TIME"
@@ -602,7 +797,11 @@
    generic uECC_vli_modMult() (shift-and-subtract reduction) instead of Montgomery multiplication
    (smaller on some targets, but slower). Always 1 at level 0. */
 #ifndef uECC_MODN_GENERIC
-    #define uECC_MODN_GENERIC ((uECC_OPTIMIZATION_LEVEL == 0) || (uECC_ARM_COMPACT_L1 && !uECC_USE_UNIFIED_MONT))
+    #define uECC_MODN_GENERIC \
+        ((uECC_OPTIMIZATION_LEVEL == 0) || \
+         ((uECC_ARM_COMPACT_L1 || \
+           (uECC_IS_ARM_THUMB && (uECC_OPTIMIZATION_LEVEL == 2) && !uECC_CONSTANT_TIME)) && \
+          !uECC_USE_UNIFIED_MONT))
 #endif
 #if (uECC_OPTIMIZATION_LEVEL == 0) && !uECC_MODN_GENERIC
     #error "uECC_MODN_GENERIC=0 is not supported at optimization level 0"
@@ -621,13 +820,35 @@
     #elif uECC_IS_ARM32_OR_THUMB2 || (uECC_PLATFORM == uECC_mips) || \
           (uECC_PLATFORM == uECC_dspic33a) || uECC_IS_RISCV_ASM
         #define uECC_ASM_MULT_UNROLL (uECC_OPTIMIZATION_LEVEL >= 2)
-    #elif uECC_IS_ARM_THUMB || (uECC_PLATFORM == uECC_avr)
+    #elif uECC_IS_ARM_THUMB
+        #define uECC_ASM_MULT_UNROLL (uECC_OPTIMIZATION_LEVEL >= 3)
+    #elif (uECC_PLATFORM == uECC_avr)
         #define uECC_ASM_MULT_UNROLL (uECC_OPTIMIZATION_LEVEL >= 4)
-    #elif (uECC_PLATFORM == uECC_msp430) || (uECC_PLATFORM == uECC_pic18) || \
-          (uECC_PLATFORM == uECC_pic24)
+    #elif (uECC_PLATFORM == uECC_pic18)
+        #define uECC_ASM_MULT_UNROLL (uECC_OPTIMIZATION_LEVEL >= (uECC_ONLY_CURVE25519 ? 4 : 5))
+    #elif (uECC_PLATFORM == uECC_msp430) || (uECC_PLATFORM == uECC_pic24)
         #define uECC_ASM_MULT_UNROLL (uECC_OPTIMIZATION_LEVEL >= (uECC_MULTI_CURVE ? 5 : 4))
     #else
         #define uECC_ASM_MULT_UNROLL 0
+    #endif
+#endif
+
+/* uECC_MCU_X25519_FUSED - Enables zero-stack fused fe25519_mul / fe25519_sq folding *38
+   inline on embedded MCUs (dsPIC33A, MIPS32/microMIPS, PIC24, MSP430 MPY16/MPY32, AVR)
+   at optimization level >= 1. Clean no-op at L0, on non-MCU targets, or when
+   !uECC_SUPPORTS_CURVE25519.
+   Default: !uECC_ASM_MULT_UNROLL on PIC24/dsPIC33A/AVR; L2-L3 on MIPS32; 0 on MSP430. */
+#ifndef uECC_MCU_X25519_FUSED
+    #if (uECC_OPTIMIZATION_LEVEL == 0)
+        #define uECC_MCU_X25519_FUSED 0
+    #elif (uECC_PLATFORM == uECC_pic24) || (uECC_PLATFORM == uECC_dspic33a) || \
+          (uECC_PLATFORM == uECC_avr)
+        #define uECC_MCU_X25519_FUSED (!uECC_ASM_MULT_UNROLL)
+    #elif (uECC_PLATFORM == uECC_mips)
+        #define uECC_MCU_X25519_FUSED \
+            ((uECC_OPTIMIZATION_LEVEL >= 2) && (uECC_OPTIMIZATION_LEVEL <= 3))
+    #else
+        #define uECC_MCU_X25519_FUSED 0
     #endif
 #endif
 
@@ -642,7 +863,9 @@
     #elif (uECC_PLATFORM == uECC_avr)
         #define uECC_ASM_ADDSUB_UNROLL (uECC_OPTIMIZATION_LEVEL >= 4)
     #elif (uECC_PLATFORM == uECC_msp430)
-        #if (uECC_MSP430_HWMULT != 0)
+        #if uECC_ONLY_CURVE25519 && !uECC_ENABLE_VLI_API
+            #define uECC_ASM_ADDSUB_UNROLL 0
+        #elif (uECC_MSP430_HWMULT != 0)
             #define uECC_ASM_ADDSUB_UNROLL (uECC_OPTIMIZATION_LEVEL >= 2)
         #else
             #define uECC_ASM_ADDSUB_UNROLL (uECC_OPTIMIZATION_LEVEL >= (uECC_MULTI_CURVE ? 5 : 4))
@@ -660,7 +883,9 @@
 #ifndef uECC_ASM_MODADDSUB
     #if (uECC_OPTIMIZATION_LEVEL == 0) || (uECC_ONLY_CURVE25519 && !uECC_ENABLE_VLI_API)
         #define uECC_ASM_MODADDSUB 0
-    #elif uECC_IS_ARM32_OR_THUMB2 || (uECC_PLATFORM == uECC_dspic33a)
+    #elif uECC_IS_ARM32_OR_THUMB2
+        #define uECC_ASM_MODADDSUB (uECC_CONSTANT_TIME ? (uECC_OPTIMIZATION_LEVEL >= 2) : (uECC_OPTIMIZATION_LEVEL >= 5))
+    #elif (uECC_PLATFORM == uECC_dspic33a)
         #define uECC_ASM_MODADDSUB (uECC_OPTIMIZATION_LEVEL >= 2)
     #elif (uECC_PLATFORM == uECC_avr)
         #define uECC_ASM_MODADDSUB (uECC_OPTIMIZATION_LEVEL >= 6)
@@ -668,10 +893,10 @@
         #if (uECC_MSP430_HWMULT != 0)
             #define uECC_ASM_MODADDSUB (uECC_OPTIMIZATION_LEVEL >= 2)
         #else
-            #define uECC_ASM_MODADDSUB (uECC_OPTIMIZATION_LEVEL >= (uECC_MULTI_CURVE ? 6 : 5))
+            #define uECC_ASM_MODADDSUB (uECC_OPTIMIZATION_LEVEL >= (uECC_MULTI_CURVE ? 5 : 4))
         #endif
     #elif (uECC_PLATFORM == uECC_mips)
-        #define uECC_ASM_MODADDSUB (uECC_OPTIMIZATION_LEVEL >= 4)
+        #define uECC_ASM_MODADDSUB (uECC_OPTIMIZATION_LEVEL >= (uECC_MULTI_CURVE ? 5 : 4))
     #else
         #define uECC_ASM_MODADDSUB 0
     #endif
@@ -699,10 +924,14 @@
 #ifndef uECC_P256_MONTGOMERY
     #if (uECC_OPTIMIZATION_LEVEL == 0)
         #define uECC_P256_MONTGOMERY 0
+    #elif uECC_IS_ARM_THUMB
+        #define uECC_P256_MONTGOMERY (uECC_OPTIMIZATION_LEVEL >= 3)
+    #elif (uECC_PLATFORM == uECC_mips)
+        #define uECC_P256_MONTGOMERY (!uECC_MULTI_CURVE || (uECC_OPTIMIZATION_LEVEL >= 2))
     #elif (uECC_PLATFORM == uECC_dspic33a) || uECC_IS_RISCV64_ASM || uECC_IS_GENERIC_C
         #define uECC_P256_MONTGOMERY 1
     #elif (uECC_PLATFORM == uECC_msp430) && (uECC_MSP430_HWMULT == 0)
-        #define uECC_P256_MONTGOMERY (uECC_OPTIMIZATION_LEVEL >= (uECC_MULTI_CURVE ? 6 : 5))
+        #define uECC_P256_MONTGOMERY (uECC_OPTIMIZATION_LEVEL >= (uECC_MULTI_CURVE ? 5 : 4))
     #elif (uECC_OPTIMIZATION_LEVEL >= 2)
         #define uECC_P256_MONTGOMERY 1
     #else
@@ -738,14 +967,19 @@
                 ((uECC_OPTIMIZATION_LEVEL >= 2) && \
                  (uECC_OPTIMIZATION_LEVEL != (uECC_MULTI_CURVE ? 5 : 4)))
         #endif
-    #elif (uECC_PLATFORM == uECC_pic18) || (uECC_PLATFORM == uECC_pic24)
+    #elif (uECC_PLATFORM == uECC_pic18)
+        #define uECC_SQUARE_FUNC \
+            ((uECC_OPTIMIZATION_LEVEL >= 2) && \
+             (uECC_OPTIMIZATION_LEVEL != (uECC_ONLY_CURVE25519 ? 4 : 5)))
+    #elif (uECC_PLATFORM == uECC_pic24)
         #define uECC_SQUARE_FUNC \
             ((uECC_OPTIMIZATION_LEVEL >= 2) && \
              (uECC_OPTIMIZATION_LEVEL != (uECC_MULTI_CURVE ? 5 : 4)))
     #elif (uECC_PLATFORM == uECC_dspic33a)
-        #define uECC_SQUARE_FUNC (uECC_OPTIMIZATION_LEVEL >= (uECC_MULTI_CURVE ? 6 : 5))
+        #define uECC_SQUARE_FUNC (uECC_OPTIMIZATION_LEVEL >= 5)
     #elif (uECC_PLATFORM == uECC_mips)
-        #define uECC_SQUARE_FUNC (uECC_OPTIMIZATION_LEVEL >= (uECC_MULTI_CURVE ? 6 : 4))
+        #define uECC_SQUARE_FUNC \
+            (uECC_OPTIMIZATION_LEVEL >= (uECC_MULTI_CURVE ? 6 : (uECC_ONLY_CURVE25519 ? 4 : 5)))
     #elif uECC_IS_RISCV_ASM
         #define uECC_SQUARE_FUNC (uECC_OPTIMIZATION_LEVEL >= 4)
     #else
@@ -761,20 +995,19 @@
 #ifndef uECC_SAFEGCD_VT
     #if (uECC_OPTIMIZATION_LEVEL == 0) || uECC_ONLY_CURVE25519
         #define uECC_SAFEGCD_VT 0
-    #elif uECC_IS_ARM32_OR_THUMB2 || (uECC_PLATFORM == uECC_dspic33a) || \
-          (uECC_PLATFORM == uECC_mips) || uECC_IS_RISCV_ASM || \
-          (uECC_IS_GENERIC_C && (uECC_WORD_SIZE >= 4))
+    #elif (uECC_PLATFORM == uECC_x86_64) || (uECC_PLATFORM == uECC_arm64) || \
+          (uECC_PLATFORM == uECC_mips) || uECC_IS_ARM_THUMB
+        #define uECC_SAFEGCD_VT (uECC_OPTIMIZATION_LEVEL >= 3)
+    #elif uECC_IS_ARM32_OR_THUMB2 || (uECC_PLATFORM == uECC_dspic33a) || uECC_IS_RISCV_ASM
         #define uECC_SAFEGCD_VT (uECC_OPTIMIZATION_LEVEL >= 4)
-    #elif uECC_IS_ARM_THUMB && uECC_USE_EMBEDDED_INV_OPT
-        #define uECC_SAFEGCD_VT (uECC_OPTIMIZATION_LEVEL >= 4)
-    #elif uECC_IS_ARM_THUMB
-        #define uECC_SAFEGCD_VT (uECC_OPTIMIZATION_LEVEL >= 5)
+    #elif uECC_IS_GENERIC_C && (uECC_WORD_SIZE >= 4)
+        #define uECC_SAFEGCD_VT (uECC_OPTIMIZATION_LEVEL >= 2)
     #elif (uECC_PLATFORM == uECC_avr)
         #define uECC_SAFEGCD_VT (uECC_OPTIMIZATION_LEVEL >= (uECC_MULTI_CURVE ? 5 : 6))
     #elif (uECC_PLATFORM == uECC_msp430) && (uECC_MSP430_HWMULT != 0)
         #define uECC_SAFEGCD_VT (uECC_OPTIMIZATION_LEVEL >= 6)
     #elif (uECC_PLATFORM == uECC_pic24)
-        #define uECC_SAFEGCD_VT (uECC_OPTIMIZATION_LEVEL >= (uECC_MULTI_CURVE ? 6 : 5))
+        #define uECC_SAFEGCD_VT (uECC_OPTIMIZATION_LEVEL >= 5)
     #else
         #define uECC_SAFEGCD_VT 0
     #endif
@@ -795,9 +1028,10 @@
             (uECC_PLATFORM == uECC_mips) || uECC_IS_RISCV_ASM || \
             (uECC_IS_GENERIC_C && (uECC_WORD_SIZE >= 4))
             #define uECC_SAFEGCD ((uECC_OPTIMIZATION_LEVEL >= 4) ? 1 : 0)
-        #elif uECC_IS_ARM_THUMB || (uECC_PLATFORM == uECC_avr) || \
-              (uECC_PLATFORM == uECC_msp430) || (uECC_PLATFORM == uECC_pic18) || \
-              (uECC_PLATFORM == uECC_pic24)
+        #elif uECC_IS_ARM_THUMB
+            #define uECC_SAFEGCD ((uECC_OPTIMIZATION_LEVEL >= 4) ? 2 : 0)
+        #elif (uECC_PLATFORM == uECC_avr) || (uECC_PLATFORM == uECC_msp430) || \
+              (uECC_PLATFORM == uECC_pic18) || (uECC_PLATFORM == uECC_pic24)
             #define uECC_SAFEGCD ((uECC_OPTIMIZATION_LEVEL >= 6) ? 2 : 0)
         #else
             #define uECC_SAFEGCD 0
@@ -809,17 +1043,14 @@
             #define uECC_SAFEGCD 1
         #endif
     #else
-        #if uECC_IS_ARM32_OR_THUMB2 || (uECC_PLATFORM == uECC_dspic33a) || uECC_IS_RISCV_ASM
-            #define uECC_SAFEGCD ((uECC_OPTIMIZATION_LEVEL >= 4) ? 1 : 0)
-        #elif (uECC_PLATFORM == uECC_mips)
+        #if (uECC_PLATFORM == uECC_x86_64) || (uECC_PLATFORM == uECC_arm64) || \
+            (uECC_PLATFORM == uECC_mips)
             #define uECC_SAFEGCD ((uECC_OPTIMIZATION_LEVEL >= 3) ? 1 : 0)
+        #elif uECC_IS_ARM32_OR_THUMB2 || (uECC_PLATFORM == uECC_dspic33a) || uECC_IS_RISCV_ASM
+            #define uECC_SAFEGCD ((uECC_OPTIMIZATION_LEVEL >= 4) ? 1 : 0)
         #elif uECC_IS_GENERIC_C && (uECC_WORD_SIZE >= 4)
             #define uECC_SAFEGCD ((uECC_OPTIMIZATION_LEVEL >= 2) ? 1 : 0)
-        #elif uECC_SAFEGCD_VT && uECC_IS_ARM_THUMB && uECC_USE_EMBEDDED_INV_OPT && \
-              (uECC_OPTIMIZATION_LEVEL >= 4)
-            #define uECC_SAFEGCD 2
-        #elif uECC_SAFEGCD_VT && uECC_IS_ARM_THUMB && \
-              (uECC_OPTIMIZATION_LEVEL >= 5)
+        #elif uECC_SAFEGCD_VT && uECC_IS_ARM_THUMB && (uECC_OPTIMIZATION_LEVEL >= 3)
             #define uECC_SAFEGCD 2
         #elif uECC_SAFEGCD_VT && (uECC_PLATFORM == uECC_avr) && \
               (uECC_OPTIMIZATION_LEVEL >= (uECC_MULTI_CURVE ? 5 : 6))
@@ -827,11 +1058,7 @@
         #elif uECC_SAFEGCD_VT && (uECC_PLATFORM == uECC_msp430) && (uECC_MSP430_HWMULT != 0) && \
               (uECC_OPTIMIZATION_LEVEL >= 6)
             #define uECC_SAFEGCD 2
-        #elif uECC_SAFEGCD_VT && (uECC_PLATFORM == uECC_pic24) && \
-              (uECC_OPTIMIZATION_LEVEL >= (uECC_MULTI_CURVE ? 6 : 5))
-            #define uECC_SAFEGCD 2
-        #elif uECC_SAFEGCD_VT && (uECC_PLATFORM == uECC_pic18) && \
-              (uECC_OPTIMIZATION_LEVEL >= 6)
+        #elif uECC_SAFEGCD_VT && (uECC_PLATFORM == uECC_pic24) && (uECC_OPTIMIZATION_LEVEL >= 5)
             #define uECC_SAFEGCD 2
         #else
             #define uECC_SAFEGCD 0
@@ -850,7 +1077,8 @@
      deterministic public-B-only constant-time f/g limb shrinking across s62, s30, and s14
      (0 B extra RAM, strictly constant-time). Default: 0. */
 #ifndef uECC_SAFEGCD_OPT
-    #define uECC_SAFEGCD_OPT 0
+    #define uECC_SAFEGCD_OPT \
+        ((uECC_PLATFORM == uECC_arm64) && uECC_ONLY_CURVE25519 && (uECC_OPTIMIZATION_LEVEL >= 6))
 #endif
 #if (uECC_SAFEGCD_OPT < 0) || (uECC_SAFEGCD_OPT > 1)
     #error "uECC_SAFEGCD_OPT must be 0 or 1"
@@ -861,7 +1089,9 @@
    surrounding Montgomery-domain conversions (2M per field inversion) and mod-n Montgomery
    pre-reductions. Gracefully falls back when uECC_SAFEGCD == 0. Default: 0. */
 #ifndef uECC_SAFEGCD_MONT_DIRECT
-    #define uECC_SAFEGCD_MONT_DIRECT 0
+    #define uECC_SAFEGCD_MONT_DIRECT \
+        (((uECC_PLATFORM == uECC_x86_64) || (uECC_PLATFORM == uECC_arm64)) && \
+         (uECC_OPTIMIZATION_LEVEL >= 1) && (uECC_SAFEGCD != 0))
 #endif
 #if (uECC_SAFEGCD_MONT_DIRECT < 0) || (uECC_SAFEGCD_MONT_DIRECT > 1)
     #error "uECC_SAFEGCD_MONT_DIRECT must be 0 or 1"
@@ -872,7 +1102,10 @@
    SafeGCD (asm_riscv32_safegcd.inc) on RV32IM when uECC_SAFEGCD == 1.
    Default: 0 (opt-in via -DuECC_RV_SAFEGCD_ASM=1 on RV32IM/RV64IM at optimization level >= 1). */
 #ifndef uECC_RV_SAFEGCD_ASM
-    #define uECC_RV_SAFEGCD_ASM 0
+    #define uECC_RV_SAFEGCD_ASM \
+        (uECC_IS_RISCV_ASM && \
+         ((uECC_OPTIMIZATION_LEVEL >= 4) || \
+          (uECC_CONSTANT_TIME && uECC_HAS_WEIERSTRASS && (uECC_OPTIMIZATION_LEVEL >= 2))))
 #endif
 
 /* uECC_MODINV_PUB_BINARY - If nonzero, public-data inversions use the binary extended Euclidean
@@ -898,26 +1131,28 @@
     #if !uECC_HAS_WEIERSTRASS || (uECC_OPTIMIZATION_LEVEL <= 2)
         #define uECC_FIXED_BASE_COMB 0
     #elif (uECC_OPTIMIZATION_LEVEL == 3)
-        #define uECC_FIXED_BASE_COMB 1
+        #if (uECC_PLATFORM == uECC_x86_64)
+            #define uECC_FIXED_BASE_COMB 2
+        #else
+            #define uECC_FIXED_BASE_COMB 1
+        #endif
     #elif (uECC_OPTIMIZATION_LEVEL == 4)
-        #if uECC_MULTI_CURVE && \
-            (uECC_IS_ARM_THUMB || (uECC_PLATFORM == uECC_avr))
+        #if (uECC_PLATFORM == uECC_dspic33a) || (uECC_PLATFORM == uECC_avr) || \
+            ((uECC_PLATFORM == uECC_pic24) && !uECC_MULTI_CURVE)
             #define uECC_FIXED_BASE_COMB 1
         #else
             #define uECC_FIXED_BASE_COMB 2
         #endif
     #elif (uECC_OPTIMIZATION_LEVEL == 5)
-        #if !uECC_MULTI_CURVE && \
-            ((uECC_IS_ARM32_OR_THUMB2 && uECC_ARM_USE_UMAAL) || \
-             ((uECC_PLATFORM == uECC_msp430) && (uECC_MSP430_HWMULT != 0)) || \
-             (uECC_PLATFORM == uECC_pic24) || (uECC_PLATFORM == uECC_dspic33a) || \
-             (uECC_PLATFORM == uECC_mips) || uECC_IS_RISCV_ASM)
+        #if (uECC_PLATFORM == uECC_x86_64) || (uECC_PLATFORM == uECC_arm64) || \
+            (uECC_IS_RISCV_ASM && uECC_MULTI_CURVE)
             #define uECC_FIXED_BASE_COMB 3
         #else
             #define uECC_FIXED_BASE_COMB 2
         #endif
     #else /* uECC_OPTIMIZATION_LEVEL >= 6 */
-        #if !uECC_MULTI_CURVE || (uECC_IS_ARM32_OR_THUMB2 && uECC_ARM_USE_UMAAL)
+        #if !uECC_MULTI_CURVE || (uECC_PLATFORM == uECC_x86_64) || (uECC_PLATFORM == uECC_arm64) || \
+            (uECC_IS_ARM32_OR_THUMB2 && uECC_ARM_USE_UMAAL)
             #define uECC_FIXED_BASE_COMB 3
         #else
             #define uECC_FIXED_BASE_COMB 2
@@ -929,21 +1164,22 @@
    4 teeth = 8 points per table (512 B per 256-bit table); 5 teeth = 16 points per table
    (1024 B per 256-bit table). uECC_FIXED_BASE_COMB = c selects 2^(c-1) tables (1, 2, or 4). */
 #ifndef uECC_COMB_TEETH
-    #if (uECC_FIXED_BASE_COMB >= 2) && (uECC_OPTIMIZATION_LEVEL >= 6) && !uECC_MULTI_CURVE
+    #if (uECC_FIXED_BASE_COMB >= 2) && (uECC_OPTIMIZATION_LEVEL >= 6) && \
+        !((uECC_IS_ARM32_OR_THUMB2 && uECC_ARM_USE_UMAAL) && uECC_MULTI_CURVE)
         #define uECC_COMB_TEETH 5
-    #elif (uECC_FIXED_BASE_COMB >= 2) && (uECC_OPTIMIZATION_LEVEL >= 6) && \
-          !(uECC_IS_ARM32_OR_THUMB2 && uECC_ARM_USE_UMAAL)
-        #define uECC_COMB_TEETH 5
-    #elif (uECC_FIXED_BASE_COMB >= 2) && (uECC_OPTIMIZATION_LEVEL == 5) && !uECC_MULTI_CURVE && \
-          ((uECC_IS_ARM32_OR_THUMB2 && !uECC_ARM_USE_UMAAL) || \
-           uECC_IS_ARM_THUMB || (uECC_PLATFORM == uECC_avr) || \
-           ((uECC_PLATFORM == uECC_msp430) && (uECC_MSP430_HWMULT == 0)) || \
-           (uECC_PLATFORM == uECC_pic18) || uECC_IS_GENERIC_C)
-        #define uECC_COMB_TEETH 5
-    #elif (uECC_FIXED_BASE_COMB >= 2) && (uECC_OPTIMIZATION_LEVEL == 5) && uECC_MULTI_CURVE && \
-          ((uECC_PLATFORM == uECC_avr) || (uECC_PLATFORM == uECC_dspic33a) || \
-           (uECC_PLATFORM == uECC_mips) || uECC_IS_RISCV_ASM || uECC_IS_GENERIC_C)
-        #define uECC_COMB_TEETH 5
+    #elif (uECC_FIXED_BASE_COMB >= 2) && (uECC_OPTIMIZATION_LEVEL == 5)
+        #if (uECC_PLATFORM == uECC_x86_64) || (uECC_PLATFORM == uECC_arm64) || \
+            uECC_IS_ARM_THUMB || (uECC_PLATFORM == uECC_mips) || \
+            ((uECC_PLATFORM == uECC_msp430) && (uECC_MSP430_HWMULT == 32))
+            #define uECC_COMB_TEETH 5
+        #elif (uECC_PLATFORM == uECC_avr) && uECC_MULTI_CURVE
+            #define uECC_COMB_TEETH 5
+        #elif !uECC_MULTI_CURVE && \
+              (uECC_IS_ARM32_OR_THUMB2 || uECC_IS_RISCV_ASM || (uECC_PLATFORM == uECC_msp430))
+            #define uECC_COMB_TEETH 5
+        #else
+            #define uECC_COMB_TEETH 4
+        #endif
     #else
         #define uECC_COMB_TEETH 4
     #endif
@@ -968,7 +1204,8 @@
    ct_select_doubled_affine() at i == 0. Clean no-op when 0, at L0, when !uECC_CONSTANT_TIME,
    when !uECC_FIXED_BASE_COMB, or when !uECC_HAS_WEIERSTRASS. Default 0 until L1-L6 Pareto sweep. */
 #ifndef uECC_RCB_COMB_ENDGAME
-    #define uECC_RCB_COMB_ENDGAME 0
+    #define uECC_RCB_COMB_ENDGAME \
+        ((uECC_OPTIMIZATION_LEVEL >= 6) || (uECC_FIXED_BASE_COMB >= 3))
 #endif
 #if (uECC_RCB_COMB_ENDGAME < 0) || (uECC_RCB_COMB_ENDGAME > 1)
     #error "uECC_RCB_COMB_ENDGAME must be 0 or 1"
@@ -986,8 +1223,10 @@
     #elif uECC_IS_ARM32_OR_THUMB2 || (uECC_PLATFORM == uECC_msp430) || \
           (uECC_PLATFORM == uECC_dspic33a) || uECC_IS_RISCV_ASM || uECC_ARM64_ASM
         #define uECC_COMB_SELECT_FAST 2
-    #elif uECC_IS_ARM_THUMB || (uECC_PLATFORM == uECC_mips)
+    #elif uECC_IS_ARM_THUMB
         #define uECC_COMB_SELECT_FAST ((uECC_OPTIMIZATION_LEVEL >= 5) ? 2 : 1)
+    #elif (uECC_PLATFORM == uECC_mips)
+        #define uECC_COMB_SELECT_FAST ((uECC_OPTIMIZATION_LEVEL >= 4) ? 2 : 1)
     #elif (uECC_PLATFORM == uECC_pic24)
         #define uECC_COMB_SELECT_FAST ((uECC_OPTIMIZATION_LEVEL >= 6) ? 2 : 1)
     #elif uECC_IS_GENERIC_C
@@ -1074,11 +1313,27 @@
 #ifndef uECC_MULT_WINDOW
     #if !uECC_HAS_WEIERSTRASS || (uECC_IS_ARM32_OR_THUMB2 && uECC_ONLY_SECP160R1)
         #define uECC_MULT_WINDOW 0
-    #elif (uECC_PLATFORM == uECC_x86_64) && (uECC_OPTIMIZATION_LEVEL >= 6) && \
-          (uECC_SUPPORTS_384 || uECC_ONLY_SECP256K1 || uECC_SUPPORTS_brainpoolP256r1)
-        #define uECC_MULT_WINDOW 5
-    #elif (uECC_IS_ARM32_OR_THUMB2 && !uECC_ARM_USE_UMAAL && uECC_MULTI_CURVE) || \
-          uECC_IS_GENERIC_C
+    #elif (uECC_PLATFORM == uECC_x86_64)
+        #if (uECC_OPTIMIZATION_LEVEL >= 6)
+            #define uECC_MULT_WINDOW 5
+        #elif (uECC_OPTIMIZATION_LEVEL >= 4)
+            #define uECC_MULT_WINDOW 4
+        #else
+            #define uECC_MULT_WINDOW 0
+        #endif
+    #elif (uECC_PLATFORM == uECC_arm64)
+        #if (uECC_OPTIMIZATION_LEVEL >= 6) && \
+            (uECC_ONLY_SECP256K1 || (uECC_SUPPORTS_384 && !uECC_MULTI_CURVE))
+            #define uECC_MULT_WINDOW 5
+        #else
+            #define uECC_MULT_WINDOW 0
+        #endif
+    #elif uECC_ONLY_SECP256K1 && (uECC_OPTIMIZATION_LEVEL >= 6)
+        #define uECC_MULT_WINDOW 4
+    #elif (uECC_IS_ARM_THUMB || ((uECC_PLATFORM == uECC_msp430) && (uECC_MSP430_HWMULT == 0))) && \
+          (uECC_OPTIMIZATION_LEVEL >= 6)
+        #define uECC_MULT_WINDOW 4
+    #elif uECC_IS_GENERIC_C
         #if (uECC_OPTIMIZATION_LEVEL >= 6)
             #define uECC_MULT_WINDOW 4
         #elif (uECC_OPTIMIZATION_LEVEL >= 5)
@@ -1086,19 +1341,9 @@
         #else
             #define uECC_MULT_WINDOW 0
         #endif
-    #elif (uECC_PLATFORM == uECC_pic18) && uECC_SUPPORTS_384
-        /* Keep each per-coordinate window table (<= 144 B) inside a 256-byte PIC18 RAM bank. */
-        #if (uECC_OPTIMIZATION_LEVEL >= 6)
-            #define uECC_MULT_WINDOW 3
-        #else
-            #define uECC_MULT_WINDOW 0
-        #endif
     #else
-        #if (uECC_OPTIMIZATION_LEVEL >= 6)
-            #define uECC_MULT_WINDOW 4
-        #else
-            #define uECC_MULT_WINDOW 0
-        #endif
+        /* uECC_HAMBURG_COZ=1 (MW=0) dominates MW=4 in code, RAM, and speed on 13 of 15 arches. */
+        #define uECC_MULT_WINDOW 0
     #endif
 #endif
 
@@ -1112,7 +1357,17 @@
    1 - Hamburg complete Co-Z Montgomery ladder (8M + 3S + 7A per bit; handles all scalars
        1..n-1 including edge cases 1, n-2, n-1, with lower peak stack RAM). */
 #ifndef uECC_HAMBURG_COZ
-    #define uECC_HAMBURG_COZ 0
+    #if (uECC_OPTIMIZATION_LEVEL == 0) || uECC_MULT_WINDOW
+        #define uECC_HAMBURG_COZ 0
+    #elif (uECC_PLATFORM == uECC_x86_64)
+        #define uECC_HAMBURG_COZ ((uECC_OPTIMIZATION_LEVEL >= 2) && (uECC_OPTIMIZATION_LEVEL <= 3))
+    #elif (uECC_PLATFORM == uECC_arm64)
+        #define uECC_HAMBURG_COZ (uECC_OPTIMIZATION_LEVEL >= 2)
+    #elif (uECC_PLATFORM == uECC_msp430) || (uECC_PLATFORM == uECC_mips)
+        #define uECC_HAMBURG_COZ ((uECC_OPTIMIZATION_LEVEL >= 2) || uECC_MULTI_CURVE)
+    #else
+        #define uECC_HAMBURG_COZ 1
+    #endif
 #endif
 
 #if (uECC_HAMBURG_COZ < 0) || (uECC_HAMBURG_COZ > 1)
@@ -1127,7 +1382,20 @@
    Clean no-op when 0, at L0, or when !uECC_HAS_WEIERSTRASS.
    Default: 0 (opt-in until Pareto sweep). */
 #ifndef uECC_COZ_DBLU
-    #define uECC_COZ_DBLU 0
+    #if (uECC_OPTIMIZATION_LEVEL == 0)
+        #define uECC_COZ_DBLU 0
+    #elif (uECC_PLATFORM == uECC_arm64)
+        #define uECC_COZ_DBLU \
+            ((uECC_OPTIMIZATION_LEVEL >= 6) || \
+             ((uECC_OPTIMIZATION_LEVEL == 1) && uECC_USE_UNIFIED_MONT))
+    #elif (uECC_PLATFORM == uECC_dspic33a)
+        #define uECC_COZ_DBLU (!uECC_HAMBURG_COZ)
+    #elif (uECC_PLATFORM == uECC_pic18) || (uECC_PLATFORM == uECC_pic24) || \
+          (uECC_PLATFORM == uECC_avr)
+        #define uECC_COZ_DBLU 0
+    #else
+        #define uECC_COZ_DBLU (uECC_OPTIMIZATION_LEVEL >= 6)
+    #endif
 #endif
 #if (uECC_COZ_DBLU < 0) || (uECC_COZ_DBLU > 1)
     #error "uECC_COZ_DBLU must be 0 or 1"
@@ -1139,7 +1407,35 @@
    programs directly over caller pointer register files (zero extra big-int stack buffers).
    Platform assembly point overrides remain intact. Default: 0. */
 #ifndef uECC_POINT_VM
-    #define uECC_POINT_VM 0
+    #if (uECC_OPTIMIZATION_LEVEL == 0)
+        #define uECC_POINT_VM 0
+    #elif uECC_IS_ARM_THUMB
+        #define uECC_POINT_VM \
+            (uECC_HAS_WEIERSTRASS ? (uECC_OPTIMIZATION_LEVEL <= 5) : (uECC_OPTIMIZATION_LEVEL == 1))
+    #elif (uECC_PLATFORM == uECC_msp430)
+        #if (uECC_MSP430_HWMULT != 0)
+            #define uECC_POINT_VM \
+                (uECC_ONLY_CURVE25519 ? (uECC_OPTIMIZATION_LEVEL == 1) : \
+                 (uECC_OPTIMIZATION_LEVEL <= (uECC_MULTI_CURVE ? 3 : 2)))
+        #else
+            #define uECC_POINT_VM \
+                (uECC_ONLY_CURVE25519 ? (uECC_OPTIMIZATION_LEVEL <= 2) : \
+                 (uECC_OPTIMIZATION_LEVEL <= 3))
+        #endif
+    #elif (uECC_PLATFORM == uECC_mips)
+        #define uECC_POINT_VM \
+            (uECC_ONLY_X25519 ? 0 : \
+             uECC_ONLY_CURVE25519 ? (uECC_OPTIMIZATION_LEVEL == 1) : \
+             (uECC_OPTIMIZATION_LEVEL <= 2))
+    #elif (uECC_PLATFORM == uECC_dspic33a)
+        #define uECC_POINT_VM (uECC_OPTIMIZATION_LEVEL <= 3)
+    #elif (uECC_PLATFORM == uECC_avr)
+        #define uECC_POINT_VM (uECC_OPTIMIZATION_LEVEL <= 2)
+    #elif (uECC_PLATFORM == uECC_x86_64) || (uECC_PLATFORM == uECC_arm64)
+        #define uECC_POINT_VM (!uECC_ONLY_X25519 && (uECC_OPTIMIZATION_LEVEL == 1))
+    #else
+        #define uECC_POINT_VM (uECC_OPTIMIZATION_LEVEL == 1)
+    #endif
 #endif
 
 #if (uECC_POINT_VM < 0) || (uECC_POINT_VM > 1)
@@ -1158,7 +1454,15 @@
      and fe25519_pow250m1()/fe25519_inv().
    Default: 0 (opt-in until L1-L6 Pareto sweep). */
 #ifndef uECC_LOW_RAM_CT
-    #define uECC_LOW_RAM_CT 0
+    #if (uECC_OPTIMIZATION_LEVEL == 0)
+        #define uECC_LOW_RAM_CT 0
+    #elif (uECC_PLATFORM == uECC_x86_64)
+        #define uECC_LOW_RAM_CT (uECC_OPTIMIZATION_LEVEL <= 5)
+    #elif (uECC_PLATFORM == uECC_arm64) || uECC_IS_ARM || uECC_IS_RISCV_ASM
+        #define uECC_LOW_RAM_CT 1
+    #else
+        #define uECC_LOW_RAM_CT (uECC_SUPPORTS_CURVE25519 || uECC_CONSTANT_TIME)
+    #endif
 #endif
 
 #if (uECC_LOW_RAM_CT < 0) || (uECC_LOW_RAM_CT > 1)
@@ -1198,7 +1502,9 @@
    enabled Weierstrass curve; opt-in (0) when multiple Weierstrass curves are enabled. */
 #ifndef uECC_SECP256K1_GLV
     #define uECC_SECP256K1_GLV \
-        (uECC_HAS_ECDSA && (uECC_ONLY_SECP256K1 || ((uECC_PLATFORM == uECC_x86_64) && uECC_SUPPORTS_secp256k1)) && \
+        (uECC_HAS_ECDSA && \
+         (uECC_ONLY_SECP256K1 || \
+          (((uECC_PLATFORM == uECC_x86_64) || (uECC_PLATFORM == uECC_arm64)) && uECC_SUPPORTS_secp256k1)) && \
          (uECC_OPTIMIZATION_LEVEL >= 6))
 #endif
 
@@ -1227,25 +1533,20 @@
 #ifndef uECC_VERIFY_METHOD
     #if !uECC_HAS_ECDSA
         #define uECC_VERIFY_METHOD 0
-    #elif (uECC_OPTIMIZATION_LEVEL >= 6)
-        #define uECC_VERIFY_METHOD 3
-    #elif (uECC_OPTIMIZATION_LEVEL == 5)
-        #if uECC_MULTI_CURVE && \
-            ((uECC_PLATFORM == uECC_msp430) || (uECC_PLATFORM == uECC_pic18) || \
-             (uECC_PLATFORM == uECC_pic24))
-            #define uECC_VERIFY_METHOD 1
-        #else
-            #define uECC_VERIFY_METHOD 3
-        #endif
-    #elif (uECC_OPTIMIZATION_LEVEL == 4)
-        #if (uECC_PLATFORM == uECC_msp430) || uECC_IS_GENERIC_C || \
-            (uECC_MULTI_CURVE && ((uECC_PLATFORM == uECC_pic18) || (uECC_PLATFORM == uECC_pic24)))
-            #define uECC_VERIFY_METHOD 1
-        #else
-            #define uECC_VERIFY_METHOD 0
-        #endif
-    #else
-        #define uECC_VERIFY_METHOD 0
+    #elif (uECC_PLATFORM == uECC_x86_64) || (uECC_PLATFORM == uECC_arm64) || \
+          (uECC_PLATFORM == uECC_msp430)
+        #define uECC_VERIFY_METHOD ((uECC_OPTIMIZATION_LEVEL >= 3) ? 3 : 0)
+    #elif uECC_IS_ARM || uECC_IS_RISCV_ASM || (uECC_PLATFORM == uECC_mips) || \
+          (uECC_PLATFORM == uECC_pic18)
+        #define uECC_VERIFY_METHOD ((uECC_OPTIMIZATION_LEVEL >= 4) ? 3 : 0)
+    #elif (uECC_PLATFORM == uECC_pic24)
+        #define uECC_VERIFY_METHOD \
+            ((uECC_OPTIMIZATION_LEVEL >= (uECC_MULTI_CURVE ? 4 : 5)) ? 3 : 0)
+    #elif (uECC_PLATFORM == uECC_dspic33a) || (uECC_PLATFORM == uECC_avr)
+        #define uECC_VERIFY_METHOD ((uECC_OPTIMIZATION_LEVEL >= 5) ? 3 : 0)
+    #else /* Generic C */
+        #define uECC_VERIFY_METHOD ((uECC_OPTIMIZATION_LEVEL >= 5) ? 3 : \
+                                    (uECC_OPTIMIZATION_LEVEL >= 4) ? 1 : 0)
     #endif
 #endif
 #if (uECC_VERIFY_METHOD < 0) || (uECC_VERIFY_METHOD > 3)
@@ -1258,12 +1559,14 @@
    small-model ROM with uECC_CONSTANT_TIME=1, and on secp256k1-only GLV builds), and 5 at
    level 6 elsewhere. Values 6..8 are opt-in. */
 #ifndef uECC_VERIFY_G_WINDOW
-    #if (uECC_PLATFORM == uECC_x86_64) && (uECC_OPTIMIZATION_LEVEL >= 6)
+    #if ((uECC_PLATFORM == uECC_x86_64) || (uECC_PLATFORM == uECC_arm64)) && \
+        (uECC_OPTIMIZATION_LEVEL >= 5)
         #define uECC_VERIFY_G_WINDOW 8
-    #elif (uECC_PLATFORM == uECC_x86_64) && (uECC_OPTIMIZATION_LEVEL == 5)
-        #define uECC_VERIFY_G_WINDOW 6
+    #elif ((uECC_PLATFORM == uECC_x86_64) || (uECC_PLATFORM == uECC_arm64)) && \
+          (uECC_OPTIMIZATION_LEVEL == 4)
+        #define uECC_VERIFY_G_WINDOW 5
     #elif (uECC_OPTIMIZATION_LEVEL >= 6) && \
-        !((uECC_PLATFORM == uECC_msp430) && (uECC_MSP430_HWMULT == 0) && uECC_MULTI_CURVE) && \
+        !((uECC_PLATFORM == uECC_msp430) && (uECC_MSP430_HWMULT != 32) && uECC_MULTI_CURVE) && \
         !(uECC_SECP256K1_GLV && uECC_ONLY_SECP256K1)
         #define uECC_VERIFY_G_WINDOW 5
     #else
@@ -1273,8 +1576,23 @@
 /* uECC_VERIFY_Q_WINDOW - wMOF window width for Q with uECC_VERIFY_METHOD 3: 2^(W-2) - 1
    extra affine points {3, 5, ..., 2^(W-1) - 1} * Q are kept on the stack (3..5). */
 #ifndef uECC_VERIFY_Q_WINDOW
-    #if (uECC_PLATFORM == uECC_x86_64) && (uECC_OPTIMIZATION_LEVEL >= 6)
+    #if ((uECC_PLATFORM == uECC_x86_64) || (uECC_PLATFORM == uECC_arm64)) && \
+        (uECC_OPTIMIZATION_LEVEL >= 5)
         #define uECC_VERIFY_Q_WINDOW 5
+    #elif (uECC_IS_ARM || uECC_IS_RISCV_ASM)
+        #if (uECC_OPTIMIZATION_LEVEL >= 6)
+            #define uECC_VERIFY_Q_WINDOW 5
+        #elif (uECC_OPTIMIZATION_LEVEL == 4)
+            #define uECC_VERIFY_Q_WINDOW 3
+        #else
+            #define uECC_VERIFY_Q_WINDOW 4
+        #endif
+    #elif (uECC_PLATFORM == uECC_msp430) && (uECC_OPTIMIZATION_LEVEL == 3)
+        #define uECC_VERIFY_Q_WINDOW 3
+    #elif (uECC_PLATFORM == uECC_mips) && !uECC_MULTI_CURVE && (uECC_OPTIMIZATION_LEVEL == 4)
+        #define uECC_VERIFY_Q_WINDOW 3
+    #elif (uECC_PLATFORM == uECC_pic24) && uECC_MULTI_CURVE && (uECC_OPTIMIZATION_LEVEL == 4)
+        #define uECC_VERIFY_Q_WINDOW 3
     #elif (uECC_PLATFORM == uECC_pic18) && uECC_SUPPORTS_384
         /* Keep tabQ (96 B) inside a 256-byte PIC18 RAM bank (W=4 needs 288 B for secp384r1). */
         #define uECC_VERIFY_Q_WINDOW 3
@@ -1296,7 +1614,56 @@
    separate verify_G / ed25519_B_odd ROM tables. Has no effect when no fixed-base table is
    enabled (e.g. L0-L2). Default: 0. */
 #ifndef uECC_VERIFY_COMB_REUSE
-    #define uECC_VERIFY_COMB_REUSE 0
+    #if (uECC_OPTIMIZATION_LEVEL <= 2)
+        #define uECC_VERIFY_COMB_REUSE 0
+    #elif (uECC_PLATFORM == uECC_x86_64) || (uECC_PLATFORM == uECC_arm64)
+        #define uECC_VERIFY_COMB_REUSE \
+            ((uECC_OPTIMIZATION_LEVEL == 3) || (uECC_OPTIMIZATION_LEVEL >= 6))
+    #elif uECC_IS_ARM32_OR_THUMB2
+        #define uECC_VERIFY_COMB_REUSE \
+            ((uECC_OPTIMIZATION_LEVEL == 4) || \
+             ((uECC_OPTIMIZATION_LEVEL == 5) && !uECC_MULTI_CURVE))
+    #elif uECC_IS_ARM_THUMB || uECC_IS_RISCV_ASM
+        #define uECC_VERIFY_COMB_REUSE \
+            ((uECC_OPTIMIZATION_LEVEL == 4) || (uECC_OPTIMIZATION_LEVEL == 5))
+    #elif (uECC_PLATFORM == uECC_msp430)
+        #if uECC_ONLY_CURVE25519
+            #define uECC_VERIFY_COMB_REUSE \
+                ((uECC_OPTIMIZATION_LEVEL == 3) || (uECC_OPTIMIZATION_LEVEL == 4))
+        #elif (uECC_MSP430_HWMULT == 32)
+            #define uECC_VERIFY_COMB_REUSE \
+                ((uECC_OPTIMIZATION_LEVEL == 3) || (uECC_OPTIMIZATION_LEVEL == 5) || \
+                 (!uECC_MULTI_CURVE && (uECC_OPTIMIZATION_LEVEL == 4)))
+        #elif (uECC_MSP430_HWMULT == 16)
+            #define uECC_VERIFY_COMB_REUSE \
+                ((uECC_OPTIMIZATION_LEVEL == 3) || (uECC_OPTIMIZATION_LEVEL == 5) || \
+                 (!uECC_MULTI_CURVE && (uECC_OPTIMIZATION_LEVEL == 4)) || \
+                 (uECC_MULTI_CURVE && (uECC_OPTIMIZATION_LEVEL >= 6)))
+        #else /* MSP430 SW */
+            #define uECC_VERIFY_COMB_REUSE \
+                (uECC_MULTI_CURVE ? (uECC_OPTIMIZATION_LEVEL >= 3) : \
+                 ((uECC_OPTIMIZATION_LEVEL >= 3) && (uECC_OPTIMIZATION_LEVEL <= 5)))
+        #endif
+    #elif (uECC_PLATFORM == uECC_mips)
+        #define uECC_VERIFY_COMB_REUSE \
+            (uECC_ONLY_CURVE25519 ? 0 : \
+             uECC_MULTI_CURVE ? ((uECC_OPTIMIZATION_LEVEL == 4) || (uECC_OPTIMIZATION_LEVEL == 5)) : \
+             (uECC_OPTIMIZATION_LEVEL == 5))
+    #elif (uECC_PLATFORM == uECC_pic18)
+        #define uECC_VERIFY_COMB_REUSE \
+            (!uECC_ONLY_CURVE25519 && \
+             ((uECC_OPTIMIZATION_LEVEL == 4) || (uECC_OPTIMIZATION_LEVEL == 5)))
+    #elif (uECC_PLATFORM == uECC_pic24)
+        #define uECC_VERIFY_COMB_REUSE \
+            (!uECC_ONLY_CURVE25519 && \
+             (uECC_MULTI_CURVE ? ((uECC_OPTIMIZATION_LEVEL == 4) || (uECC_OPTIMIZATION_LEVEL == 5)) : \
+              (uECC_OPTIMIZATION_LEVEL == 5)))
+    #elif (uECC_PLATFORM == uECC_dspic33a) || (uECC_PLATFORM == uECC_avr)
+        #define uECC_VERIFY_COMB_REUSE \
+            (!uECC_ONLY_CURVE25519 && (uECC_OPTIMIZATION_LEVEL == 5))
+    #else
+        #define uECC_VERIFY_COMB_REUSE 0
+    #endif
 #endif
 #if (uECC_VERIFY_COMB_REUSE < 0) || (uECC_VERIFY_COMB_REUSE > 1)
     #error "uECC_VERIFY_COMB_REUSE must be 0 or 1"
@@ -1309,7 +1676,16 @@
    (odd v0 with gcd(v0, 8*L) == 1). Clean no-op when !uECC_SUPPORTS_ed25519.
    Default: 0 (opt-in until Pareto sweep). */
 #ifndef uECC_ED25519_HALFSIZE_VERIFY
-    #define uECC_ED25519_HALFSIZE_VERIFY 0
+    #if (uECC_PLATFORM == uECC_x86_64)
+        #define uECC_ED25519_HALFSIZE_VERIFY (uECC_OPTIMIZATION_LEVEL >= 4)
+    #elif (uECC_PLATFORM == uECC_arm64)
+        #define uECC_ED25519_HALFSIZE_VERIFY (uECC_OPTIMIZATION_LEVEL >= 5)
+    #elif uECC_IS_ARM || uECC_IS_RISCV_ASM || (uECC_PLATFORM == uECC_msp430) || \
+          (uECC_PLATFORM == uECC_mips)
+        #define uECC_ED25519_HALFSIZE_VERIFY (uECC_OPTIMIZATION_LEVEL >= 6)
+    #else
+        #define uECC_ED25519_HALFSIZE_VERIFY 0
+    #endif
 #endif
 #if (uECC_ED25519_HALFSIZE_VERIFY < 0) || (uECC_ED25519_HALFSIZE_VERIFY > 1)
     #error "uECC_ED25519_HALFSIZE_VERIFY must be 0 or 1"
@@ -1325,7 +1701,19 @@
    Clean no-op when 0, at L0, or when !uECC_SUPPORTS_ed25519 || !uECC_SUPPORTS_x25519.
    Default: 0 (opt-in until Pareto sweep). */
 #ifndef uECC_ED25519_FAST_SUBGROUP
-    #define uECC_ED25519_FAST_SUBGROUP 0
+    #if (uECC_OPTIMIZATION_LEVEL == 0)
+        #define uECC_ED25519_FAST_SUBGROUP 0
+    #elif (uECC_PLATFORM == uECC_pic18) || (uECC_PLATFORM == uECC_pic24) || \
+          (uECC_PLATFORM == uECC_dspic33a) || (uECC_PLATFORM == uECC_avr)
+        #define uECC_ED25519_FAST_SUBGROUP (uECC_OPTIMIZATION_LEVEL >= 2)
+    #elif (uECC_PLATFORM == uECC_x86_64) || (uECC_PLATFORM == uECC_arm64) || \
+          (uECC_PLATFORM == uECC_msp430) || (uECC_PLATFORM == uECC_mips)
+        #define uECC_ED25519_FAST_SUBGROUP (uECC_OPTIMIZATION_LEVEL >= 3)
+    #elif uECC_IS_ARM || uECC_IS_RISCV_ASM
+        #define uECC_ED25519_FAST_SUBGROUP (uECC_OPTIMIZATION_LEVEL >= 5)
+    #else
+        #define uECC_ED25519_FAST_SUBGROUP (uECC_OPTIMIZATION_LEVEL >= 3)
+    #endif
 #endif
 #if (uECC_ED25519_FAST_SUBGROUP < 0) || (uECC_ED25519_FAST_SUBGROUP > 1)
     #error "uECC_ED25519_FAST_SUBGROUP must be 0 or 1"
@@ -1340,7 +1728,19 @@
    Clean no-op when 0, at L0, or when !uECC_SUPPORT_RECOVER_PUBKEY || !uECC_HAS_ECDSA
    || !uECC_FIXED_BASE_COMB. Default: 0 (opt-in until Pareto sweep). */
 #ifndef uECC_VERIFY_RECOVERABLE_HALFSIZE
-    #define uECC_VERIFY_RECOVERABLE_HALFSIZE 0
+    #if (uECC_OPTIMIZATION_LEVEL == 0)
+        #define uECC_VERIFY_RECOVERABLE_HALFSIZE 0
+    #elif (uECC_PLATFORM == uECC_arm64)
+        #define uECC_VERIFY_RECOVERABLE_HALFSIZE (uECC_OPTIMIZATION_LEVEL >= 4)
+    #elif (uECC_PLATFORM == uECC_x86_64)
+        #define uECC_VERIFY_RECOVERABLE_HALFSIZE (uECC_OPTIMIZATION_LEVEL >= 5)
+    #elif uECC_IS_ARM || uECC_IS_RISCV_ASM || (uECC_PLATFORM == uECC_mips)
+        #define uECC_VERIFY_RECOVERABLE_HALFSIZE (uECC_OPTIMIZATION_LEVEL >= 6)
+    #elif (uECC_PLATFORM == uECC_msp430)
+        #define uECC_VERIFY_RECOVERABLE_HALFSIZE ((uECC_OPTIMIZATION_LEVEL >= 6) && !uECC_MULTI_CURVE)
+    #else
+        #define uECC_VERIFY_RECOVERABLE_HALFSIZE 0
+    #endif
 #endif
 #if (uECC_VERIFY_RECOVERABLE_HALFSIZE < 0) || (uECC_VERIFY_RECOVERABLE_HALFSIZE > 1)
     #error "uECC_VERIFY_RECOVERABLE_HALFSIZE must be 0 or 1"
@@ -1349,25 +1749,22 @@
 /* uECC_VERIFY_NO_FINAL_INV - If nonzero, uECC_verify() checks the Jacobian result directly
    (X == r * Z^2 or X == (r + n) * Z^2 mod p) instead of computing a final field inversion 1/Z. */
 #ifndef uECC_VERIFY_NO_FINAL_INV
-    #if (uECC_OPTIMIZATION_LEVEL <= 3)
+    #if (uECC_OPTIMIZATION_LEVEL <= 1)
         #define uECC_VERIFY_NO_FINAL_INV 0
-    #elif (uECC_PLATFORM == uECC_msp430)
-        #if (uECC_MSP430_HWMULT != 0)
-            #define uECC_VERIFY_NO_FINAL_INV (uECC_OPTIMIZATION_LEVEL >= 4)
-        #else
-            #define uECC_VERIFY_NO_FINAL_INV (uECC_OPTIMIZATION_LEVEL >= (uECC_MULTI_CURVE ? 4 : 6))
-        #endif
-    #elif (uECC_PLATFORM == uECC_x86_64)
+    #elif (uECC_PLATFORM == uECC_arm64)
+        #define uECC_VERIFY_NO_FINAL_INV (uECC_OPTIMIZATION_LEVEL >= 2)
+    #elif (uECC_PLATFORM == uECC_x86_64) || uECC_IS_RISCV_ASM || (uECC_PLATFORM == uECC_msp430)
+        #define uECC_VERIFY_NO_FINAL_INV (uECC_OPTIMIZATION_LEVEL >= 3)
+    #elif uECC_IS_ARM
         #define uECC_VERIFY_NO_FINAL_INV (uECC_OPTIMIZATION_LEVEL >= 4)
-    #elif uECC_IS_ARM32_OR_THUMB2 || uECC_IS_ARM_THUMB || \
-          (uECC_PLATFORM == uECC_avr) || uECC_IS_RISCV_ASM || uECC_IS_GENERIC_C
+    #elif (uECC_PLATFORM == uECC_mips)
+        #define uECC_VERIFY_NO_FINAL_INV (uECC_OPTIMIZATION_LEVEL >= (uECC_MULTI_CURVE ? 6 : 4))
+    #elif (uECC_PLATFORM == uECC_pic18) || (uECC_PLATFORM == uECC_avr)
         #define uECC_VERIFY_NO_FINAL_INV (uECC_OPTIMIZATION_LEVEL >= 5)
-    #elif (uECC_PLATFORM == uECC_pic18)
-        #define uECC_VERIFY_NO_FINAL_INV (uECC_OPTIMIZATION_LEVEL >= (uECC_MULTI_CURVE ? 6 : 5))
     #elif (uECC_PLATFORM == uECC_pic24) || (uECC_PLATFORM == uECC_dspic33a)
         #define uECC_VERIFY_NO_FINAL_INV (uECC_OPTIMIZATION_LEVEL >= 6)
-    #elif (uECC_PLATFORM == uECC_mips)
-        #define uECC_VERIFY_NO_FINAL_INV (uECC_MULTI_CURVE && (uECC_OPTIMIZATION_LEVEL >= 6))
+    #elif uECC_IS_GENERIC_C
+        #define uECC_VERIFY_NO_FINAL_INV (uECC_OPTIMIZATION_LEVEL >= 5)
     #else
         #define uECC_VERIFY_NO_FINAL_INV 0
     #endif
@@ -1383,19 +1780,28 @@
    On ARM/Thumb-2 with UMAAL, multi-curve builds already link uECC_vli_mult() so mode 2 adds
    0 B (enabled at L3+); single-curve builds defer it to L6. Non-UMAAL ARM keeps 0. */
 #ifndef uECC_MODN_MULT
-    #if uECC_IS_ARM32_OR_THUMB2
+    #if (uECC_PLATFORM == uECC_x86_64)
+        #define uECC_MODN_MULT ((uECC_OPTIMIZATION_LEVEL >= 2) ? 2 : 0)
+    #elif uECC_IS_ARM32_OR_THUMB2
         #if uECC_ARM_USE_UMAAL
-            #define uECC_MODN_MULT \
-                ((uECC_OPTIMIZATION_LEVEL >= (uECC_MULTI_CURVE ? 3 : 6)) ? 2 : 0)
+            #define uECC_MODN_MULT ((uECC_OPTIMIZATION_LEVEL >= 6) ? 2 : 0)
         #else
             #define uECC_MODN_MULT 0
         #endif
-    #elif (uECC_PLATFORM == uECC_pic24) || \
-          ((uECC_PLATFORM == uECC_msp430) && (uECC_MSP430_HWMULT == 0))
+    #elif (uECC_PLATFORM == uECC_msp430)
+        #if (uECC_MSP430_HWMULT != 0)
+            #define uECC_MODN_MULT \
+                ((!uECC_MULTI_CURVE || (uECC_OPTIMIZATION_LEVEL >= 2)) ? 2 : 0)
+        #else
+            #define uECC_MODN_MULT ((uECC_OPTIMIZATION_LEVEL >= (uECC_MULTI_CURVE ? 5 : 4)) ? 2 : 0)
+        #endif
+    #elif (uECC_PLATFORM == uECC_pic24)
         #define uECC_MODN_MULT ((uECC_OPTIMIZATION_LEVEL >= (uECC_MULTI_CURVE ? 5 : 4)) ? 2 : 0)
     #elif (uECC_PLATFORM == uECC_dspic33a)
         #define uECC_MODN_MULT ((uECC_OPTIMIZATION_LEVEL >= 2) ? 2 : 0)
-    #elif (uECC_PLATFORM == uECC_mips) || uECC_IS_RISCV_ASM
+    #elif (uECC_PLATFORM == uECC_mips)
+        #define uECC_MODN_MULT ((uECC_OPTIMIZATION_LEVEL >= (uECC_MULTI_CURVE ? 4 : 2)) ? 2 : 0)
+    #elif uECC_IS_RISCV_ASM
         #define uECC_MODN_MULT ((uECC_OPTIMIZATION_LEVEL >= (uECC_MULTI_CURVE ? 5 : 2)) ? 2 : 0)
     #else
         #define uECC_MODN_MULT 2
@@ -1431,7 +1837,7 @@
    at level >= 3 on UMAAL targets. */
 #ifndef uECC_ARM_P256_FUSED_MULTICURVE
     #define uECC_ARM_P256_FUSED_MULTICURVE \
-        (uECC_IS_ARM32_OR_THUMB2 && uECC_ARM_USE_UMAAL && (uECC_OPTIMIZATION_LEVEL >= 3))
+        (uECC_IS_ARM32_OR_THUMB2 && (uECC_OPTIMIZATION_LEVEL >= 2))
 #endif
 
 /* uECC_ARM_P256_FUSED - If nonzero on ARM / Thumb-2 (with uECC_ASM_MMOD and secp256r1
@@ -1498,7 +1904,7 @@
     #ifdef uECC_PIC18_HELPERS
         #define uECC_PIC18_ASM_CLEAR uECC_PIC18_HELPERS
     #else
-        #define uECC_PIC18_ASM_CLEAR (uECC_OPTIMIZATION_LEVEL >= (uECC_MULTI_CURVE ? 6 : 5))
+        #define uECC_PIC18_ASM_CLEAR (uECC_OPTIMIZATION_LEVEL >= 6)
     #endif
 #endif
 
@@ -1508,10 +1914,10 @@
 #ifndef uECC_MSP430_ASM_ISZERO
     #ifdef uECC_MSP430_HELPERS
         #define uECC_MSP430_ASM_ISZERO uECC_MSP430_HELPERS
-    #elif (uECC_PLATFORM == uECC_msp430)
+    #elif (uECC_PLATFORM == uECC_msp430) && !(uECC_ONLY_CURVE25519 && !uECC_ENABLE_VLI_API)
         #define uECC_MSP430_ASM_ISZERO \
             ((uECC_MSP430_HWMULT != 0) ? (uECC_OPTIMIZATION_LEVEL >= 2) : \
-             (uECC_OPTIMIZATION_LEVEL >= 5))
+             (uECC_OPTIMIZATION_LEVEL >= (uECC_MULTI_CURVE ? 5 : 4)))
     #else
         #define uECC_MSP430_ASM_ISZERO 0
     #endif
@@ -1531,6 +1937,8 @@
    assembly shrinks code size by ~586 B). */
 #ifndef uECC_X25519_ASM_FE
     #if (uECC_PLATFORM == uECC_pic18)
+        #define uECC_X25519_ASM_FE (uECC_OPTIMIZATION_LEVEL >= 1)
+    #elif (uECC_PLATFORM == uECC_msp430) && (uECC_MSP430_HWMULT != 0) && uECC_ONLY_X25519
         #define uECC_X25519_ASM_FE (uECC_OPTIMIZATION_LEVEL >= 1)
     #elif uECC_IS_ARM_THUMB && uECC_USE_EMBEDDED_INV_OPT
         #define uECC_X25519_ASM_FE (uECC_OPTIMIZATION_LEVEL >= 1)
@@ -1586,14 +1994,10 @@
     #elif (uECC_PLATFORM == uECC_pic18)
         #define uECC_X25519_ASM_HELPERS (uECC_OPTIMIZATION_LEVEL >= 1)
     #elif (uECC_PLATFORM == uECC_pic24) || (uECC_PLATFORM == uECC_dspic33a) || \
-          (uECC_PLATFORM == uECC_mips) || uECC_IS_RISCV_ASM || \
-          ((uECC_PLATFORM == uECC_msp430) && (uECC_MSP430_HWMULT == 32))
+          (uECC_PLATFORM == uECC_mips) || uECC_IS_RISCV_ASM || (uECC_PLATFORM == uECC_msp430)
         #define uECC_X25519_ASM_HELPERS (uECC_OPTIMIZATION_LEVEL >= 2)
-    #elif uECC_IS_ARM32_OR_THUMB2 || uECC_IS_ARM_THUMB || (uECC_PLATFORM == uECC_avr) || \
-          ((uECC_PLATFORM == uECC_msp430) && (uECC_MSP430_HWMULT == 16))
+    #elif uECC_IS_ARM32_OR_THUMB2 || uECC_IS_ARM_THUMB || (uECC_PLATFORM == uECC_avr)
         #define uECC_X25519_ASM_HELPERS (uECC_OPTIMIZATION_LEVEL >= 3)
-    #elif (uECC_PLATFORM == uECC_msp430) && (uECC_MSP430_HWMULT == 0)
-        #define uECC_X25519_ASM_HELPERS (uECC_OPTIMIZATION_LEVEL >= 5)
     #else
         #define uECC_X25519_ASM_HELPERS 0
     #endif
@@ -1614,9 +2018,9 @@
         #define uECC_X25519_ASM_ADDSUB (uECC_OPTIMIZATION_LEVEL >= 1)
     #elif uECC_IS_ARM32_OR_THUMB2 || (uECC_PLATFORM == uECC_avr) || \
           (uECC_PLATFORM == uECC_pic18) || (uECC_PLATFORM == uECC_pic24) || \
-          (uECC_PLATFORM == uECC_dspic33a)
+          (uECC_PLATFORM == uECC_dspic33a) || (uECC_PLATFORM == uECC_mips)
         #define uECC_X25519_ASM_ADDSUB (uECC_OPTIMIZATION_LEVEL >= 5)
-    #elif (uECC_PLATFORM == uECC_msp430) || (uECC_PLATFORM == uECC_mips) || uECC_IS_RISCV_ASM
+    #elif (uECC_PLATFORM == uECC_msp430) || uECC_IS_RISCV_ASM
         #define uECC_X25519_ASM_ADDSUB (uECC_OPTIMIZATION_LEVEL >= 6)
     #else
         #define uECC_X25519_ASM_ADDSUB 0
@@ -1659,6 +2063,8 @@
         #define uECC_X25519_PTR_SWAP 0
     #elif (uECC_PLATFORM == uECC_pic18)
         #define uECC_X25519_PTR_SWAP (uECC_OPTIMIZATION_LEVEL >= 3)
+    #elif (uECC_PLATFORM == uECC_msp430) && (uECC_MSP430_HWMULT != 0) && uECC_ONLY_X25519
+        #define uECC_X25519_PTR_SWAP (uECC_OPTIMIZATION_LEVEL >= 1)
     #else
         #define uECC_X25519_PTR_SWAP (uECC_OPTIMIZATION_LEVEL >= 2)
     #endif
@@ -1676,14 +2082,37 @@
     #if (uECC_OPTIMIZATION_LEVEL <= 2)
         #define uECC_X25519_COMB 0
     #elif (uECC_OPTIMIZATION_LEVEL == 3)
-        #define uECC_X25519_COMB 1
+        #if (uECC_PLATFORM == uECC_msp430) && (uECC_MSP430_HWMULT == 16)
+            #define uECC_X25519_COMB 2
+        #else
+            #define uECC_X25519_COMB 1
+        #endif
     #elif (uECC_OPTIMIZATION_LEVEL == 4)
-        #define uECC_X25519_COMB 2
-    #elif (uECC_OPTIMIZATION_LEVEL == 5) || !uECC_ONLY_CURVE25519
+        #if (uECC_PLATFORM == uECC_x86_64)
+            #define uECC_X25519_COMB 3
+        #else
+            #define uECC_X25519_COMB 2
+        #endif
+    #elif (uECC_OPTIMIZATION_LEVEL == 5)
+        #if (uECC_PLATFORM == uECC_x86_64)
+            #define uECC_X25519_COMB 6
+        #elif (uECC_PLATFORM == uECC_arm64)
+            #define uECC_X25519_COMB 5
+        #elif (uECC_PLATFORM == uECC_msp430) && (uECC_MSP430_HWMULT == 16)
+            #define uECC_X25519_COMB 2
+        #elif (uECC_PLATFORM == uECC_msp430) && (uECC_MSP430_HWMULT == 0)
+            #define uECC_X25519_COMB 4
+        #else
+            #define uECC_X25519_COMB 3
+        #endif
+    #elif !uECC_ONLY_CURVE25519 && (uECC_PLATFORM != uECC_x86_64) && (uECC_PLATFORM != uECC_arm64)
         #define uECC_X25519_COMB 3
-    #elif uECC_IS_ARM_THUMB || (uECC_IS_ARM32_OR_THUMB2 && !uECC_ARM_USE_UMAAL) || \
+    #elif (uECC_PLATFORM == uECC_x86_64) || (uECC_PLATFORM == uECC_arm64) || \
+          uECC_IS_ARM_THUMB || (uECC_IS_ARM32_OR_THUMB2 && !uECC_ARM_USE_UMAAL) || \
+          uECC_IS_RISCV32_ASM || \
           ((uECC_PLATFORM == uECC_msp430) && (uECC_MSP430_HWMULT != 32)) || \
-          (uECC_PLATFORM == uECC_mips)
+          (uECC_PLATFORM == uECC_mips) || (uECC_PLATFORM == uECC_pic18) || \
+          (uECC_PLATFORM == uECC_dspic33a) || (uECC_PLATFORM == uECC_avr)
         #define uECC_X25519_COMB 6
     #else
         #define uECC_X25519_COMB 5
@@ -1703,7 +2132,12 @@
    SIMD). Clean byte-for-byte no-op when 0, at L0, when !uECC_SUPPORTS_CURVE25519, or when
    !uECC_X25519_COMB. Default 0 until updated L1-L6 Pareto sweep. */
 #ifndef uECC_X25519_COMB_AFFINE2
-    #define uECC_X25519_COMB_AFFINE2 0
+    #if (uECC_PLATFORM == uECC_msp430)
+        #define uECC_X25519_COMB_AFFINE2 \
+            ((uECC_OPTIMIZATION_LEVEL == 3) || (uECC_OPTIMIZATION_LEVEL == 4))
+    #else
+        #define uECC_X25519_COMB_AFFINE2 0
+    #endif
 #endif
 #if (uECC_X25519_COMB_AFFINE2 < 0) || (uECC_X25519_COMB_AFFINE2 > 1)
     #error "uECC_X25519_COMB_AFFINE2 must be 0 or 1"
@@ -1716,11 +2150,19 @@
 #ifndef uECC_ED25519_VERIFY_WB
     #if (uECC_OPTIMIZATION_LEVEL <= 2)
         #define uECC_ED25519_VERIFY_WB 2
+    #elif (uECC_PLATFORM == uECC_mips)
+        #if (uECC_OPTIMIZATION_LEVEL == 3)
+            #define uECC_ED25519_VERIFY_WB 4
+        #elif (uECC_OPTIMIZATION_LEVEL == 4)
+            #define uECC_ED25519_VERIFY_WB 5
+        #else
+            #define uECC_ED25519_VERIFY_WB 6
+        #endif
     #elif (uECC_OPTIMIZATION_LEVEL <= 4)
         #define uECC_ED25519_VERIFY_WB 4
     #elif (uECC_OPTIMIZATION_LEVEL == 5)
         #define uECC_ED25519_VERIFY_WB 5
-    #elif (uECC_PLATFORM == uECC_x86_64) && (uECC_WORD_SIZE == 8)
+    #elif ((uECC_PLATFORM == uECC_x86_64) || (uECC_PLATFORM == uECC_arm64)) && (uECC_WORD_SIZE == 8)
         #define uECC_ED25519_VERIFY_WB 8
     #else
         #define uECC_ED25519_VERIFY_WB 6
@@ -1739,10 +2181,19 @@
 #ifndef uECC_ED25519_VERIFY_WA
     #if (uECC_OPTIMIZATION_LEVEL <= 3)
         #define uECC_ED25519_VERIFY_WA 2
+    #elif (uECC_PLATFORM == uECC_mips)
+        #if (uECC_OPTIMIZATION_LEVEL == 5)
+            #define uECC_ED25519_VERIFY_WA 4
+        #else
+            #define uECC_ED25519_VERIFY_WA 3
+        #endif
     #elif (uECC_OPTIMIZATION_LEVEL <= 5)
         #define uECC_ED25519_VERIFY_WA 3
-    #elif (uECC_PLATFORM == uECC_x86_64)
+    #elif (uECC_PLATFORM == uECC_x86_64) || (uECC_PLATFORM == uECC_arm64)
         #define uECC_ED25519_VERIFY_WA 5
+    #elif uECC_ED25519_HALFSIZE_VERIFY && \
+          (uECC_IS_ARM || uECC_IS_RISCV_ASM || (uECC_PLATFORM == uECC_msp430))
+        #define uECC_ED25519_VERIFY_WA 3
     #else
         #define uECC_ED25519_VERIFY_WA 4
     #endif
@@ -1766,7 +2217,7 @@
         #define uECC_SHA_COMPACT 1
     #elif (uECC_PLATFORM == uECC_pic18) && ((uECC_OPTIMIZATION_LEVEL <= 3) || !uECC_NEED_BUILTIN_SHA512)
         #define uECC_SHA_COMPACT 1
-    #elif ((uECC_PLATFORM == uECC_msp430) && ((uECC_OPTIMIZATION_LEVEL <= 3) || (uECC_CONSTANT_TIME && uECC_NEED_BUILTIN_SHA512))) || \
+    #elif (uECC_PLATFORM == uECC_msp430) || \
           ((uECC_PLATFORM == uECC_pic24) && (uECC_OPTIMIZATION_LEVEL <= 3))
         #define uECC_SHA_COMPACT 2
     #elif (uECC_WORD_SIZE == 4) && (uECC_OPTIMIZATION_LEVEL <= 2)
@@ -1787,7 +2238,8 @@
     #define uECC_X25519_USE_SAFEGCD \
         (uECC_SUPPORTS_CURVE25519 && \
          (((uECC_SAFEGCD == 1) && (uECC_HAS_WEIERSTRASS || (uECC_OPTIMIZATION_LEVEL >= 4))) || \
-          ((uECC_SAFEGCD == 2) && (uECC_HAS_WEIERSTRASS || (uECC_OPTIMIZATION_LEVEL >= 6)))))
+          ((uECC_SAFEGCD == 2) && \
+           (uECC_HAS_WEIERSTRASS || (uECC_OPTIMIZATION_LEVEL >= (uECC_IS_ARM_THUMB ? 4 : 6))))))
 #endif
 
 /* uECC_ARM_SECP256K1_FUSED - Enables stackless ARM Cortex-M4 UMAAL fused secp256k1
@@ -1814,7 +2266,9 @@
    operations and single-dispatch fused scalar-multiplication/verify loops (BMI2+ADX
    and baseline x86-64). Default: 0 (opt-in until Pareto sweep). */
 #ifndef uECC_X64_P256_POINT_ASM
-    #define uECC_X64_P256_POINT_ASM 0
+    #define uECC_X64_P256_POINT_ASM \
+        ((uECC_PLATFORM == uECC_x86_64) && (uECC_WORD_SIZE == 8) && \
+         uECC_HAVE_GNU_ASM && (uECC_OPTIMIZATION_LEVEL >= 4))
 #endif
 #define uECC_USE_X64_P256_POINT_ASM \
     (uECC_X64_P256_POINT_ASM && uECC_USE_P256_MONT)
@@ -1836,7 +2290,9 @@
    secp256r1 & brainpoolP256r1). Default: 0 (opt-in until Pareto sweep). Clean no-op
    when !uECC_HAS_WEIERSTRASS or when IFMA is unavailable at compile/runtime. */
 #ifndef uECC_X64_IFMA_WEIERSTRASS
-    #define uECC_X64_IFMA_WEIERSTRASS 0
+    #define uECC_X64_IFMA_WEIERSTRASS \
+        ((uECC_PLATFORM == uECC_x86_64) && (uECC_WORD_SIZE == 8) && \
+         uECC_HAVE_GNU_ASM && (uECC_OPTIMIZATION_LEVEL >= 6))
 #endif
 #define uECC_USE_X64_IFMA_WEIER \
     (uECC_X64_IFMA_WEIERSTRASS && uECC_HAS_WEIERSTRASS && \
@@ -1849,7 +2305,9 @@
    iterations (X64-9). Default: 0 (opt-in until Pareto sweep). Clean no-op at L0 and
    on non-x86-64 targets. */
 #ifndef uECC_X64_FRONTIER_OPT
-    #define uECC_X64_FRONTIER_OPT 0
+    #define uECC_X64_FRONTIER_OPT \
+        ((uECC_PLATFORM == uECC_x86_64) && (uECC_WORD_SIZE == 8) && \
+         uECC_HAVE_GNU_ASM && (uECC_OPTIMIZATION_LEVEL >= 5))
 #endif
 #if (uECC_X64_FRONTIER_OPT < 0) || (uECC_X64_FRONTIER_OPT > 1)
     #error "uECC_X64_FRONTIER_OPT must be 0 or 1"
@@ -1863,7 +2321,9 @@
    the 640-byte W[80]/WK[80] stack array). Default: 0 (opt-in until Pareto sweep).
    Clean no-op at L0, on non-x86-64 targets, or when built-in SHA-512 is disabled. */
 #ifndef uECC_X64_SHA512_OPT
-    #define uECC_X64_SHA512_OPT 0
+    #define uECC_X64_SHA512_OPT \
+        ((uECC_PLATFORM == uECC_x86_64) && (uECC_WORD_SIZE == 8) && \
+         uECC_HAVE_GNU_ASM && (uECC_OPTIMIZATION_LEVEL >= 4))
 #endif
 #if (uECC_X64_SHA512_OPT < 0) || (uECC_X64_SHA512_OPT > 1)
     #error "uECC_X64_SHA512_OPT must be 0 or 1"
@@ -1890,7 +2350,7 @@
    SHA-NI kernels at runtime. Default: L2+ when x86-64 GNU assembly is enabled. */
 #ifndef uECC_X64_RUNTIME_DISPATCH
     #if (uECC_PLATFORM == uECC_x86_64) && (uECC_WORD_SIZE == 8) && uECC_HAVE_GNU_ASM && \
-        (uECC_OPTIMIZATION_LEVEL >= 2) && \
+        (uECC_OPTIMIZATION_LEVEL >= 4) && \
         (uECC_X64_ASM || uECC_X25519_X64_ASM || uECC_X25519_X64_AVX2 || uECC_USE_X64_P256_POINT_ASM || \
          uECC_USE_X64_P384_MONT || uECC_USE_X64_MONT6_BASE || uECC_USE_X64_IFMA_WEIER || \
          uECC_USE_X64_FRONTIER_OPT || uECC_USE_X64_SHA512_OPT || uECC_USE_X64_K256_5X52) && \

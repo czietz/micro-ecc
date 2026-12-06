@@ -3398,7 +3398,8 @@ static const uECC_word_t ed25519_sqrt_m121666[uECC_X25519_WORDS] uECC_COMB_PROGM
 /* Variable-time Legendre/Jacobi symbol (in / p) for public inputs modulo p = 2^255 - 19.
    Returns +1 if in is a nonzero quadratic residue, -1 if non-residue, 0 if in == 0 mod p.
    Strictly for public keys (uECC_ed25519_public_key_to_x25519); never called on secrets. */
-#if (uECC_WORD_SIZE == 8) && SUPPORTS_INT128 && (uECC_OPTIMIZATION_LEVEL >= 2) && !uECC_LOW_RAM_CT
+#if (uECC_WORD_SIZE == 8) && SUPPORTS_INT128 && (uECC_OPTIMIZATION_LEVEL >= 2) && \
+    (!uECC_LOW_RAM_CT || ((uECC_PLATFORM == uECC_arm64) && (uECC_OPTIMIZATION_LEVEL >= 6)))
 
 static unsigned ed25519_ctz64(uint64_t x) {
 #if (defined(__GNUC__) || defined(__clang__)) && (!defined(__riscv) || defined(__riscv_zbb))

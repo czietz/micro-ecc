@@ -2423,7 +2423,7 @@ static void x64_ifma_mult_comb_G_##C(uECC_word_t *result, \
 
 /* ---------- 4. ECDSA Verify (YMM-only Shamir wMOF: wG=8 desktop window 0 at L6,
    curve->verify_G at L3-L5, or comb_G + wMOF when uECC_WEIER_VERIFY_COMB_REUSE=1) ---------- */
-#if (uECC_NEED_NON_GLV_VERIFY && (uECC_VERIFY_METHOD == 3)) || uECC_USE_VERIFY_RECOVERABLE_HALFSIZE
+#if uECC_HAS_ECDSA && ((uECC_NEED_NON_GLV_VERIFY && (uECC_VERIFY_METHOD == 3)) || uECC_USE_VERIFY_RECOVERABLE_HALFSIZE)
 
 #if uECC_SUPPORT_RECOVER_PUBKEY
     #define IW_STORE_RY(NL, U52_TO_U64, ry_, tmp_) do { \
@@ -2479,7 +2479,7 @@ static void x64_ifma_mult_comb_G_##C(uECC_word_t *result, \
 
 #endif /* (uECC_NEED_NON_GLV_VERIFY && (uECC_VERIFY_METHOD == 3)) || uECC_USE_VERIFY_RECOVERABLE_HALFSIZE */
 
-#if uECC_NEED_NON_GLV_VERIFY && (uECC_VERIFY_METHOD == 3)
+#if uECC_HAS_ECDSA && uECC_NEED_NON_GLV_VERIFY && (uECC_VERIFY_METHOD == 3)
 #if (uECC_X64_DESKTOP_TABLES && uECC_WEIER_DESKTOP_ACTIVE) || !uECC_WEIER_VERIFY_COMB_REUSE
 #if uECC_X64_DESKTOP_TABLES && uECC_WEIER_DESKTOP_ACTIVE
     #define IW_VER_G_TBL(DTBL_SYM) (DTBL_SYM)
@@ -3036,7 +3036,7 @@ static int x64_ifma_mult_comb_G(uECC_word_t *result,
 }
 #endif
 
-#if uECC_NEED_NON_GLV_VERIFY && (uECC_VERIFY_METHOD == 3)
+#if uECC_HAS_ECDSA && uECC_NEED_NON_GLV_VERIFY && (uECC_VERIFY_METHOD == 3)
 uECC_MAYBE_UNUSED
 static int x64_ifma_verify_wmof(int *handled,
                                 uECC_word_t *rx,

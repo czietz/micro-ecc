@@ -11223,9 +11223,13 @@ static int EccPoint_double_mult_wmof(uECC_word_t *rx,
 #endif /* uECC_NEED_NON_GLV_VERIFY */
 #endif /* uECC_VERIFY_METHOD == 3 */
 
+#endif /* uECC_SUPPORTS_ECDSA */
+
 #if uECC_ACTIVE_X64_IFMA_WEIER
 #include "asm_x64_ifma_weier.inc"
 #endif
+
+#if uECC_SUPPORTS_ECDSA
 
 
 #if uECC_USE_SECP256K1_GLV

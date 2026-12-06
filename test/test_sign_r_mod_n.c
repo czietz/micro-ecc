@@ -147,6 +147,12 @@ static int lift_x_on_curve(uECC_word_t *y_out,
 #if uECC_RFC6979_CONFORMANT && uECC_SUPPORTS_SHA256
 /* Compute the first two valid RFC 6979 candidate nonces k1, k2 in [1, n - 1]
    for (private_key, message_hash) using built-in SHA-256. */
+static void test_update_V(const uECC_HashContext *hash_context, uint8_t *K, uint8_t *V) {
+    HMAC_init(hash_context, K);
+    HMAC_update(hash_context, V, hash_context->result_size);
+    HMAC_finish(hash_context, K, V);
+}
+
 static int compute_rfc6979_k1_k2(uECC_word_t *k1_out,
                                  uECC_word_t *k2_out,
                                  const uint8_t *private_key,
@@ -177,7 +183,7 @@ static int compute_rfc6979_k1_k2(uECC_word_t *k1_out,
     HMAC_update(&hc.uECC, private_key, num_n_bytes);
     HMAC_update(&hc.uECC, octets, num_n_bytes);
     HMAC_finish(&hc.uECC, K, K);
-    update_V(&hc.uECC, K, V);
+    test_update_V(&hc.uECC, K, V);
 
     HMAC_init(&hc.uECC, K);
     V[hc.uECC.result_size] = 0x01;
@@ -185,13 +191,13 @@ static int compute_rfc6979_k1_k2(uECC_word_t *k1_out,
     HMAC_update(&hc.uECC, private_key, num_n_bytes);
     HMAC_update(&hc.uECC, octets, num_n_bytes);
     HMAC_finish(&hc.uECC, K, K);
-    update_V(&hc.uECC, K, V);
+    test_update_V(&hc.uECC, K, V);
 
     for (tries = 0; tries < 64u && found < 2u; ++tries) {
         uECC_word_t T[uECC_MAX_WORDS];
         unsigned t_len = 0;
         while (t_len < num_n_bytes) {
-            update_V(&hc.uECC, K, V);
+            test_update_V(&hc.uECC, K, V);
             for (i = 0; i < hc.uECC.result_size && t_len < num_n_bytes; ++i) {
                 octets[t_len++] = V[i];
             }
@@ -209,7 +215,7 @@ static int compute_rfc6979_k1_k2(uECC_word_t *k1_out,
         V[hc.uECC.result_size] = 0x00;
         HMAC_update(&hc.uECC, V, hc.uECC.result_size + 1);
         HMAC_finish(&hc.uECC, K, K);
-        update_V(&hc.uECC, K, V);
+        test_update_V(&hc.uECC, K, V);
     }
     return found == 2u;
 }
