@@ -1185,7 +1185,8 @@
         #define uECC_DBL_3M5S 1
     #elif !uECC_CONSTANT_TIME && \
           (uECC_IS_ARM_THUMB || (uECC_PLATFORM == uECC_avr) || \
-           (uECC_PLATFORM == uECC_pic24))
+           (uECC_PLATFORM == uECC_pic24) || \
+           ((uECC_PLATFORM == uECC_msp430) && (uECC_MSP430_HWMULT == 16) && uECC_SQUARE_FUNC))
         #define uECC_DBL_3M5S 1
     #else
         #define uECC_DBL_3M5S 0
@@ -1193,28 +1194,16 @@
 #endif
 
 /* uECC_MODHALF_SINGLE_PASS - If 1, compute a / 2 mod p in a single double-word pass
-   (faster and smaller on MIPS). */
+   (faster and smaller on MIPS and RISC-V). */
 #ifndef uECC_MODHALF_SINGLE_PASS
-    #if (uECC_PLATFORM == uECC_mips)
+    #if (uECC_PLATFORM == uECC_mips) || uECC_IS_RISCV_ASM
         #define uECC_MODHALF_SINGLE_PASS 1
     #else
         #define uECC_MODHALF_SINGLE_PASS 0
     #endif
 #endif
 
-/* uECC_MADD_HMV - Selects the affine-to-Jacobian mixed addition formula for window/comb loops:
-   0 - madd-2007-bl (7M + 4S, 5 modAdd + 9 modSub, 5 temporaries; best when S << M).
-   1 - madd-2004-hmv (8M + 3S, 1 modAdd + 6 modSub, 4 temporaries). */
-#ifndef uECC_MADD_HMV
-    #if uECC_IS_ARM_THUMB || (uECC_PLATFORM == uECC_pic18) || \
-        ((uECC_PLATFORM == uECC_msp430) && (uECC_MSP430_HWMULT == 0))
-        #define uECC_MADD_HMV 0
-    #else
-        #define uECC_MADD_HMV 1
-    #endif
-#endif
-
-/* uECC_SELW_TREE - If 1, use a binary-tree mask selection (3 masks for W=4, 2 for W=3)
+/* uECC_SELW_TREE - If 1, use a binary-tree mask selection (3 masks for W=4)
    (fewer live masks and smaller code on all targets except PIC18). */
 #ifndef uECC_SELW_TREE
     #if (uECC_PLATFORM == uECC_pic18)
@@ -1264,6 +1253,19 @@
 
 #if uECC_MULT_WINDOW && (uECC_MULT_WINDOW != 4) && (uECC_MULT_WINDOW != 5)
     #error "uECC_MULT_WINDOW must be 0, 4, or 5"
+#endif
+
+/* uECC_MADD_HMV - Selects the affine-to-Jacobian mixed addition formula for window/comb loops:
+   0 - madd-2007-bl (7M + 4S, 5 modAdd + 9 modSub, 5 temporaries; best when S << M).
+   1 - madd-2004-hmv (8M + 3S, 1 modAdd + 6 modSub, 4 temporaries). */
+#ifndef uECC_MADD_HMV
+    #if (uECC_IS_ARM_THUMB && !uECC_CONSTANT_TIME && uECC_MULT_WINDOW) || \
+        ((uECC_PLATFORM == uECC_pic18) && (!uECC_ASM_MULT_UNROLL || (uECC_SUPPORTS_384 && !uECC_MULTI_CURVE))) || \
+        ((uECC_PLATFORM == uECC_msp430) && (uECC_MSP430_HWMULT == 0))
+        #define uECC_MADD_HMV 0
+    #else
+        #define uECC_MADD_HMV 1
+    #endif
 #endif
 
 /* uECC_HAMBURG_COZ - Selects Mike Hamburg's TCHES 2020 (ePrint 2020/437) complete Co-Z
@@ -1373,8 +1375,10 @@
         #define uECC_LOW_RAM_CT 0
     #elif (uECC_PLATFORM == uECC_x86_64)
         #define uECC_LOW_RAM_CT (uECC_OPTIMIZATION_LEVEL <= 5)
-    #elif (uECC_PLATFORM == uECC_arm64) || uECC_IS_ARM || uECC_IS_RISCV_ASM
+    #elif (uECC_PLATFORM == uECC_arm64) || uECC_IS_ARM32_OR_THUMB2 || uECC_IS_RISCV_ASM
         #define uECC_LOW_RAM_CT 1
+    #elif uECC_IS_ARM_THUMB
+        #define uECC_LOW_RAM_CT uECC_SUPPORTS_CURVE25519
     #else
         #define uECC_LOW_RAM_CT (uECC_SUPPORTS_CURVE25519 || uECC_CONSTANT_TIME)
     #endif
@@ -1463,9 +1467,9 @@
 
 /* uECC_VERIFY_G_WINDOW - wMOF window width for G with uECC_VERIFY_METHOD 3: the ROM table
    holds 2^(W-2) affine points {1, 3, ..., 2^(W-1) - 1} * G per enabled curve (4..8).
-   Defaults to 4 at levels <= 5 (and at level 6 on multi-curve MSP430 SW to stay inside 48 KB
-   small-model ROM with uECC_CONSTANT_TIME=1, and on secp256k1-only GLV builds), and 5 at
-   level 6 elsewhere. Values 6..8 are opt-in. */
+   Defaults to 4 at levels <= 5 (and at level 6 on multi-curve MSP430 MPY16/SW to stay inside
+   48 KB small-model ROM with uECC_CONSTANT_TIME=1), and 5 at level 6 elsewhere (5 at L4 and
+   8 at L5+ on x86-64/ARM64). Values 6..8 are opt-in on embedded targets. */
 #ifndef uECC_VERIFY_G_WINDOW
     #if ((uECC_PLATFORM == uECC_x86_64) || (uECC_PLATFORM == uECC_arm64)) && \
         (uECC_OPTIMIZATION_LEVEL >= 5)
@@ -1474,8 +1478,7 @@
           (uECC_OPTIMIZATION_LEVEL == 4)
         #define uECC_VERIFY_G_WINDOW 5
     #elif (uECC_OPTIMIZATION_LEVEL >= 6) && \
-        !((uECC_PLATFORM == uECC_msp430) && (uECC_MSP430_HWMULT != 32) && uECC_MULTI_CURVE) && \
-        !(uECC_SECP256K1_GLV && uECC_ONLY_SECP256K1)
+        !((uECC_PLATFORM == uECC_msp430) && (uECC_MSP430_HWMULT != 32) && uECC_MULTI_CURVE)
         #define uECC_VERIFY_G_WINDOW 5
     #else
         #define uECC_VERIFY_G_WINDOW 4
