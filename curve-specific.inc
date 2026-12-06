@@ -1316,6 +1316,9 @@ static void double_jacobian_generic_a(uECC_word_t * X1,
 #endif
 
 /* Square a n times (n >= 1) in curve's active field domain; safe when r == a. */
+#if uECC_USE_X64_K256_5X52
+uECC_MAYBE_UNUSED
+#endif
 static void mod_sqrt_sq_n(uECC_word_t *r,
                           const uECC_word_t *a,
                           unsigned n,
@@ -1387,6 +1390,11 @@ static void mod_sqrt_secp256r1(uECC_word_t *a, uECC_Curve curve) {
 #if uECC_SUPPORTS_secp256k1
 /* secp256k1: (p + 1) / 4 = (((2^223 - 1) * 2^23 + (2^22 - 1)) * 2^6 + 3) * 2^2 -> 253S + 13M (was 254S + 247M). */
 uECC_NOINLINE static void mod_sqrt_secp256k1(uECC_word_t *a, uECC_Curve curve) {
+#if uECC_USE_X64_K256_5X52
+    (void)curve;
+    x64_k256_fe52_mod_sqrt_4x64(a);
+    return;
+#else
     uECC_word_t x2[num_words_secp256k1];
     uECC_word_t x3[num_words_secp256k1];
     uECC_word_t x22[num_words_secp256k1];
@@ -1422,6 +1430,7 @@ uECC_NOINLINE static void mod_sqrt_secp256k1(uECC_word_t *a, uECC_Curve curve) {
     vli_field_mult(r, r, x2, curve);
     mod_sqrt_sq_n(r, r, 2u, curve);
     vli_field_from_internal(a, r, curve);
+#endif
 }
 #endif
 
