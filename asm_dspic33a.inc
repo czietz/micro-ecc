@@ -8,7 +8,7 @@
 
    Calling convention (XC-DSC, dsPIC33A): arguments in W0-W7, return value in W0, W0-W7
    caller-saved, W8-W13 callee-saved (the compiler saves the ones listed as clobbers), W14 frame
-   pointer, W15 stack pointer. W14 and W15 are not used here.
+   pointer, W15 stack pointer. W14 is not used; any temporary W15 stack scratch is balanced and restored.
 
    Constant time: loop counts and branches depend only on num_words, never on the data. The
    32x32->64-bit multiply (MULUU.d into a W register pair) takes one cycle whatever the operands,
@@ -591,7 +591,7 @@ static void ct_select_comb_point(uECC_word_t *out,
         __asm__ volatile (
             uECC_33A_SC_ALL
             : [a0] "=&r" (a0), [a1] "=&r" (a1), [a2] "=&r" (a2), [a3] "=&r" (a3),
-              [mk] "=&r" (mk), [t] "=&r" (t), [p] "+r" (p), [mp] "+r" (mp)
+              [mk] "=&r" (mk), [t] "=&r" (t), [p] "+&r" (p), [mp] "+&r" (mp)
             : [st] "r" (st)
             : "cc", "memory"
         );

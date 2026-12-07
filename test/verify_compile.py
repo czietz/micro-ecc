@@ -662,18 +662,16 @@ def check_h12_earlyclobber():
     import subprocess
     errs = []
 
-    # 1. Static inline-ASM operand audit on asm_msp430.inc, asm_riscv32.inc, asm_riscv64.inc.
-    for fn in ("asm_msp430.inc", "asm_riscv32.inc", "asm_riscv64.inc",
-               "asm_x64_desktop.inc", "asm_x25519_x64_desktop.inc",
-               "asm_x25519_x64_ifma.inc", "asm_x64_simd.inc", "asm_x64_sha.inc"):
-        raw = open(os.path.join(REPO_ROOT, fn), encoding="utf-8").read()
-        txt = re.sub(r"/\*.*?\*/", lambda m: "\n" * m.group(0).count("\n"), raw, flags=re.S)
-        for m in re.finditer(r"__asm__\s*(?:volatile\s*)?\(", txt):
+    # 1. Static inline-ASM operand & clobber audits across architectures.
+    def _iter_asm_blocks(fname):
+        raw = open(os.path.join(REPO_ROOT, fname), encoding="utf-8").read()
+        src = re.sub(r"/\*.*?\*/", lambda m: "\n" * m.group(0).count("\n"), raw, flags=re.S)
+        for m in re.finditer(r"__asm__\s*(?:volatile\s*)?\(", src):
             start = m.end()
             depth, i, in_str = 1, start, False
-            while i < len(txt) and depth > 0:
-                c = txt[i]
-                if c == '"' and (i == 0 or txt[i - 1] != "\\"):
+            while i < len(src) and depth > 0:
+                c = src[i]
+                if c == '"' and (i == 0 or src[i - 1] != "\\"):
                     in_str = not in_str
                 elif not in_str:
                     if c == "(":
@@ -681,7 +679,7 @@ def check_h12_earlyclobber():
                     elif c == ")":
                         depth -= 1
                 i += 1
-            body = txt[start:i - 1]
+            body = src[start:i - 1]
             parts, cur, pdepth, in_str = [], [], 0, False
             for j, c in enumerate(body):
                 if c == '"' and (j == 0 or body[j - 1] != "\\"):
@@ -697,6 +695,16 @@ def check_h12_earlyclobber():
                         continue
                 cur.append(c)
             parts.append("".join(cur))
+            lineno = src[:m.start()].count("\n") + 1
+            yield lineno, parts
+
+    # 1a. Early-clobber (&) audit on multi-instruction blocks with inputs.
+    for fn in ("asm_msp430.inc", "asm_riscv32.inc", "asm_riscv64.inc",
+               "asm_riscv_rvv.inc", "asm_x64_desktop.inc",
+               "asm_x25519_x64_desktop.inc", "asm_x25519_x64_ifma.inc",
+               "asm_x64_simd.inc", "asm_x64_sha.inc", "asm_x64_safegcd.inc",
+               "asm_mips_weier_fused.inc", "asm_pic24.inc", "asm_dspic33a.inc"):
+        for lineno, parts in _iter_asm_blocks(fn):
             if len(parts) < 3:
                 continue
             asm_tmpl, outs, ins = parts[0], parts[1].strip(), parts[2].strip()
@@ -712,9 +720,42 @@ def check_h12_earlyclobber():
                     continue
                 if re.search(r'"mov %\[sk\], r(9|10)', asm_tmpl) and "r12" in outs:
                     continue
-            lineno = txt[:m.start()].count("\n") + 1
             errs.append((f"h12_static_{fn}_{lineno}",
                          f"{fn}:{lineno}: read-write operand missing early-clobber '&' with inputs ({outs})"))
+
+    # 1b. x86-64 EVEX/vzeroupper clobber & constraint invariants.
+    for fn in sorted(f for f in os.listdir(REPO_ROOT) if f.startswith("asm_") and "x64" in f and f.endswith(".inc")):
+        for lineno, parts in _iter_asm_blocks(fn):
+            asm_tmpl = parts[0]
+            outs = parts[1] if len(parts) > 1 else ""
+            ins = parts[2] if len(parts) > 2 else ""
+            clob = parts[3] if len(parts) > 3 else ""
+            if re.search(r"\bvmovdqa\b", asm_tmpl) and re.search(r'"[^"]*v[^"]*"', outs + ins):
+                errs.append((f"x64_evex_vmovdqa_{fn}_{lineno}",
+                             f"{fn}:{lineno}: VEX-only vmovdqa paired with EVEX 'v' constraint (use vmovdqa64/vmovdqa32)"))
+            if "vzeroupper" in asm_tmpl:
+                has_ymm = all(f'"ymm{k}"' in clob for k in range(16))
+                has_zmm = all(f'"zmm{k}"' in clob for k in range(16))
+                if not (has_ymm or has_zmm):
+                    errs.append((f"x64_vzeroupper_clobber_{fn}_{lineno}",
+                                 f"{fn}:{lineno}: vzeroupper missing ymm0..ymm15 or zmm0..zmm15 clobbers"))
+
+    # 1c. MSP430 must never list frame pointer r4 in clobbers (save/restore inside asm).
+    msp_x25519_text = open(os.path.join(REPO_ROOT, "asm_x25519_8_16.inc"), encoding="utf-8").read()
+    msp_x25519_start = msp_x25519_text[:msp_x25519_text.index("uECC_msp430")].count("\n") + 1
+    for fn, min_line in (("asm_msp430.inc", 1), ("asm_x25519_8_16.inc", msp_x25519_start)):
+        for lineno, parts in _iter_asm_blocks(fn):
+            if lineno >= min_line and len(parts) >= 4 and '"r4"' in parts[3]:
+                errs.append((f"msp430_r4_clobber_{fn}_{lineno}",
+                             f"{fn}:{lineno}: MSP430 asm lists frame pointer r4 in clobbers"))
+
+    # 1d. RVV blocks executing vset*vl* must clobber vl and vtype.
+    for lineno, parts in _iter_asm_blocks("asm_riscv_rvv.inc"):
+        if len(parts) >= 4 and re.search(r"\bvset(?:i)?vl", parts[0]):
+            clob = parts[3]
+            if "uECC_RVV_CLOBBER_ALL_V" not in clob and not ('"vl"' in clob and '"vtype"' in clob):
+                errs.append((f"rvv_vl_vtype_{lineno}",
+                             f"asm_riscv_rvv.inc:{lineno}: vset*vl* missing vl/vtype clobbers"))
 
     # 2. Live Clang -O2 codegen checks (runs whenever clang supports the targets).
     clang = shutil.which("clang")

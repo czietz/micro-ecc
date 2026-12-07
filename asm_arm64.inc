@@ -1188,7 +1188,7 @@ uECC_CT_NOINLINE static void arm64_mont_redc_4(uint64_t *result,
                               const uint64_t *product,
                               const uint64_t *mod,
                               uint64_t m0inv) {
-    __asm__ ("" : "+r"(mod));
+    uECC_BARRIER_R(mod);
     uint64_t m0 = mod[0], m1 = mod[1], m2 = mod[2], m3 = mod[3];
     uint64_t t0, t1, t2, t3, top, c, q, u0, u1, u2, u3;
 #define ARM64_MR4_STEP(OFF, U0, U1, U2, U3) \
@@ -1251,7 +1251,7 @@ uECC_CT_NOINLINE static void arm64_mont_mult_4(uint64_t *result,
                               const uint64_t *mod,
                               uint64_t m0inv) {
     uint64_t b0 = b[0], b1 = b[1], b2 = b[2], b3 = b[3];
-    __asm__ ("" : "+r"(mod));
+    uECC_BARRIER_R(mod);
     uint64_t m0 = mod[0], m1 = mod[1], m2 = mod[2], m3 = mod[3];
     uint64_t t0, t1, t2, t3, t4, top, q, u0, u1, u2, u3;
 #define ARM64_MM4_RED(U0, U1, U2, U3, U4, TOP) \

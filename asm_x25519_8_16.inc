@@ -5352,6 +5352,12 @@ uECC_NOINLINE static void fe25519_comb_select(uint16_t *niels_out,
     register uint16_t r15 __asm__("r15") = (uint16_t)neg;
     (void)tmp;
     __asm__ volatile (
+#if uECC_MSP430_CPUX
+        FE25519_MSP430_PUSHM " #7, r10 \n\t"
+#else
+        "push r4 \n\t" "push r5 \n\t" "push r6 \n\t" "push r7 \n\t"
+        "push r8 \n\t" "push r9 \n\t" "push r10 \n\t"
+#endif
         /* r12=out, r13=tbl_chunk, r14=idx, r15=neg,
            r6..r9=accum(4 words), r10=chunk_cnt(12), r11=p, r4=m, r5=mask/tmp */
         "mov #12, r10 \n\t"
@@ -5431,9 +5437,15 @@ uECC_NOINLINE static void fe25519_comb_select(uint16_t *niels_out,
         "subc #0, 26(r13) \n\t"
         "subc #0, 28(r13) \n\t"
         "subc #0, 30(r13) \n\t"
+#if uECC_MSP430_CPUX
+        FE25519_MSP430_POPM " #7, r10 \n\t"
+#else
+        "pop r10 \n\t" "pop r9 \n\t" "pop r8 \n\t" "pop r7 \n\t"
+        "pop r6 \n\t" "pop r5 \n\t" "pop r4 \n\t"
+#endif
         : "+r" (r12), "+r" (r13), "+r" (r14), "+r" (r15)
         :
-        : "r4", "r5", "r6", "r7", "r8", "r9", "r10", "r11", "cc", "memory"
+        : "r11", "cc", "memory"
     );
 }
 #define asm_fe25519_comb_select 1

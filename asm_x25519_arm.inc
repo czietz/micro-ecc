@@ -1632,7 +1632,7 @@ uECC_NOINLINE static void fe25519_comb_select(uint32_t *niels_out,
             ".syntax unified \n\t"
             uECC_T1_X25519_SC_ALL
             RESUME_SYNTAX
-            : [a0] "+l" (a0), [a1] "+l" (a1), [mk] "=&l" (mk), [p] "+l" (p)
+            : [a0] "+&l" (a0), [a1] "+&l" (a1), [mk] "=&l" (mk), [p] "+&l" (p)
             : [st] "r" (st), [mp] "l" (masks)
             : "r4", "r5", "cc", "memory"
         );
@@ -1739,9 +1739,9 @@ static void fe25519_addsub(uint32_t *sum uECC_MAYBE_UNUSED,
     "adcs  " #cout ", r4 \n\t" \
     "stmia r0!, {r5} \n\t"
 
-static __attribute__((naked, noinline, used))
+__attribute__((naked, noinline, used, visibility("hidden")))
 void uECC_fe25519_reduce_tail_thumb1(void) __asm__("uECC_fe25519_reduce_tail_thumb1");
-static __attribute__((naked, noinline, used))
+__attribute__((naked, noinline, used, visibility("hidden")))
 void uECC_fe25519_reduce_tail_thumb1(void) {
     __asm__ volatile (
         ".syntax unified \n\t"

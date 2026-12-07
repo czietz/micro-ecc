@@ -2386,8 +2386,8 @@ static void uECC_mips_mul8_split(uint32_t *lo,
         ".set pop \n\t"
         : [a] "=&r" (a), [b] "=&r" (b), [t] "=&r" (t), [h] "=&r" (h), [x] "=&r" (x),
           [c2] "=&r" (c2), [pa] "=&r" (pa), [pb] "=&r" (pb), [cnt] "=&r" (cnt),
-          [cnt0] "=&r" (cnt0), [endb] "=&r" (endb), [r] "+r" (r), [pa0] "+r" (pa0),
-          [pb0] "+r" (pb0)
+          [cnt0] "=&r" (cnt0), [endb] "=&r" (endb), [r] "+&r" (r), [pa0] "+&r" (pa0),
+          [pb0] "+&r" (pb0)
         : [hi] "r" (hi)
         : "hi", "lo", "memory"
     );

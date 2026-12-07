@@ -622,7 +622,7 @@ uECC_INLINE void s62_pornin_extract(const uint64_t *a,
         "testq  %[ch], %[ch]\n\t"
         "cmovzq %[a0], %[xa]\n\t"
         "cmovzq %[b0], %[xb]\n\t"
-        : [xa] "+r"(xa), [xb] "+r"(xb)
+        : [xa] "+&r"(xa), [xb] "+&r"(xb)
         : [ch] "r"(ch), [a0] "r"(a[0]), [b0] "r"(b[0])
         : "cc"
     );

@@ -694,7 +694,7 @@ uECC_NOINLINE static void fe25519_add(uint16_t *r, const uint16_t *a, const uint
         uECC_PIC24_X25519_FOLD_ADD("w0")
         : "+r" (w0), "+r" (w1), "+r" (w2)
         :
-        : "w4", "w5", "w7", "cc", "memory"
+        : "w4", "w5", "w7", "RCOUNT", "cc", "memory"
     );
 }
 #define asm_fe25519_add 1
@@ -710,7 +710,7 @@ uECC_NOINLINE static void fe25519_sub(uint16_t *r, const uint16_t *a, const uint
         uECC_PIC24_X25519_FOLD_SUB("w0")
         : "+r" (w0), "+r" (w1), "+r" (w2)
         :
-        : "w4", "w5", "w7", "cc", "memory"
+        : "w4", "w5", "w7", "RCOUNT", "cc", "memory"
     );
 }
 #define asm_fe25519_sub 1
@@ -763,7 +763,7 @@ uECC_NOINLINE static void fe25519_mul121665(uint16_t *r, const uint16_t *a) {
         "addc w8, [w0], [w0] \n\t"
         : "+r" (w0), "+r" (w1)
         :
-        : "w2", "w3", "w4", "w5", "w6", "w7", "w8", "w9", "cc", "memory"
+        : "w2", "w3", "w4", "w5", "w6", "w7", "w8", "w9", "RCOUNT", "cc", "memory"
     );
 }
 #define asm_fe25519_mul121665 1
@@ -807,7 +807,7 @@ uECC_NOINLINE static void fe25519_mul9(uint16_t *r, const uint16_t *a) {
         "add w4, [w0], [w0] \n\t"
         : "+r" (w0), "+r" (w1)
         :
-        : "w2", "w3", "w4", "w5", "w6", "w7", "cc", "memory"
+        : "w2", "w3", "w4", "w5", "w6", "w7", "RCOUNT", "cc", "memory"
     );
 }
 #define asm_fe25519_mul9 1
@@ -876,7 +876,7 @@ uECC_NOINLINE static void fe25519_addsub(uint16_t *sum,
         uECC_PIC24_X25519_FOLD_SUB("w1")
         : "+r" (w0), "+r" (w1), "+r" (w2), "+r" (w3)
         :
-        : "w4", "w5", "w7", "cc", "memory"
+        : "w4", "w5", "w7", "RCOUNT", "cc", "memory"
     );
 }
 #define asm_fe25519_addsub 1
@@ -3431,7 +3431,7 @@ uECC_NOINLINE static void fe25519_mul(uint16_t *r, const uint16_t *a, const uint
         "sub #30, w15 \n\t"
         : "+r" (w0), "+r" (w1), "+r" (w2)
         :
-        : "w3", "w4", "w5", "w6", "w7", "w8", "w9", "w10", "w11", "w12", "w13", "cc", "memory"
+        : "w3", "w4", "w5", "w6", "w7", "w8", "w9", "w10", "w11", "w12", "w13", "RCOUNT", "cc", "memory"
     );
 }
 #define asm_fe25519_mul 1
@@ -3612,7 +3612,7 @@ uECC_NOINLINE static void fe25519_sq(uint16_t *r, const uint16_t *a) {
         "sub #30, w15 \n\t"
         : "+r" (w0), "+r" (w1)
         :
-        : "w2", "w3", "w4", "w5", "w6", "w7", "w8", "w9", "w10", "w11", "w12", "w13", "cc", "memory"
+        : "w2", "w3", "w4", "w5", "w6", "w7", "w8", "w9", "w10", "w11", "w12", "w13", "RCOUNT", "cc", "memory"
     );
 }
 #define asm_fe25519_sq 1

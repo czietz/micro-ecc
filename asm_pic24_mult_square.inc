@@ -891,7 +891,7 @@ static void vli_square_10(uECC_word_t *result, const uECC_word_t *left) {
         "pop w2 \n\t"
         : "+r" (w0), "+r" (w1)
         :
-        : "w2", "w3", "w4", "w5", "w6", "w7", "w8", "w9", "w10", "w11", "w12", "w13", "cc", "memory"
+        : "w2", "w3", "w4", "w5", "w6", "w7", "w8", "w9", "w10", "w11", "w12", "w13", "RCOUNT", "cc", "memory"
     );
 }
 #define uECC_PIC24_SQUARE_10 1
@@ -2090,7 +2090,7 @@ static void vli_square_12(uECC_word_t *result, const uECC_word_t *left) {
         "pop w2 \n\t"
         : "+r" (w0), "+r" (w1)
         :
-        : "w2", "w3", "w4", "w5", "w6", "w7", "w8", "w9", "w10", "w11", "w12", "w13", "cc", "memory"
+        : "w2", "w3", "w4", "w5", "w6", "w7", "w8", "w9", "w10", "w11", "w12", "w13", "RCOUNT", "cc", "memory"
     );
 }
 #define uECC_PIC24_SQUARE_12 1
@@ -3648,7 +3648,7 @@ static void vli_square_14(uECC_word_t *result, const uECC_word_t *left) {
         "pop w2 \n\t"
         : "+r" (w0), "+r" (w1)
         :
-        : "w2", "w3", "w4", "w5", "w6", "w7", "w8", "w9", "w10", "w11", "w12", "w13", "cc", "memory"
+        : "w2", "w3", "w4", "w5", "w6", "w7", "w8", "w9", "w10", "w11", "w12", "w13", "RCOUNT", "cc", "memory"
     );
 }
 #define uECC_PIC24_SQUARE_14 1
@@ -4918,7 +4918,7 @@ static void vli_square_16(uECC_word_t *result, const uECC_word_t *left) {
         "pop w2 \n\t"
         : "+r" (w0), "+r" (w1)
         :
-        : "w2", "w3", "w4", "w5", "w6", "w7", "w8", "w9", "w10", "w11", "w12", "w13", "cc", "memory"
+        : "w2", "w3", "w4", "w5", "w6", "w7", "w8", "w9", "w10", "w11", "w12", "w13", "RCOUNT", "cc", "memory"
     );
 }
 #define uECC_PIC24_SQUARE_16 1

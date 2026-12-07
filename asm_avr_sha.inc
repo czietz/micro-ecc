@@ -17,12 +17,6 @@
 #if (uECC_PLATFORM == uECC_avr) && uECC_HAVE_GNU_ASM && uECC_EMBEDDED_SHA_ASM && \
     (uECC_OPTIMIZATION_LEVEL >= 1)
 
-#if defined(__AVR_HAVE_LPMX__)
-    #define uECC_AVR_LPM_R0 "lpm r0, Z+ \n\t"
-#else
-    #define uECC_AVR_LPM_R0 "lpm \n\t" "adiw r30, 1 \n\t"
-#endif
-
 /* ============================================================================
    AVR SHA-256 Compression (4-byte register-resident rotates + PROGMEM lpm)
    ============================================================================ */
@@ -67,22 +61,40 @@ uECC_CT_NOINLINE static void avr_sha256_add32(uint8_t dst[4], const uint8_t src[
         "ld   r18, X \n\t" "ld   r0, Z+ \n\t" "adc  r18, r0 \n\t" "st   X+, r18 \n\t"
         : "+x" (x), "+z" (z)
         :
-        : "r18", "cc", "memory"
+        : "r0", "r18", "cc", "memory"
     );
 }
 
 uECC_CT_NOINLINE static void avr_sha256_add32_pgm(uint8_t dst[4], const uint8_t *kp) {
     uint8_t *x = dst;
     const uint8_t *z = kp;
+#if defined(__AVR_HAVE_LPMX__)
     __asm__ volatile (
-        "ld   r18, X \n\t" uECC_AVR_LPM_R0 "add  r18, r0 \n\t" "st   X+, r18 \n\t"
-        "ld   r18, X \n\t" uECC_AVR_LPM_R0 "adc  r18, r0 \n\t" "st   X+, r18 \n\t"
-        "ld   r18, X \n\t" uECC_AVR_LPM_R0 "adc  r18, r0 \n\t" "st   X+, r18 \n\t"
-        "ld   r18, X \n\t" uECC_AVR_LPM_R0 "adc  r18, r0 \n\t" "st   X+, r18 \n\t"
+        "ld   r18, X \n\t" "lpm  r0, Z+ \n\t" "add  r18, r0 \n\t" "st   X+, r18 \n\t"
+        "ld   r18, X \n\t" "lpm  r0, Z+ \n\t" "adc  r18, r0 \n\t" "st   X+, r18 \n\t"
+        "ld   r18, X \n\t" "lpm  r0, Z+ \n\t" "adc  r18, r0 \n\t" "st   X+, r18 \n\t"
+        "ld   r18, X \n\t" "lpm  r0, Z+ \n\t" "adc  r18, r0 \n\t" "st   X+, r18 \n\t"
         : "+x" (x), "+z" (z)
         :
-        : "r18", "cc", "memory"
+        : "r0", "r18", "cc", "memory"
     );
+#else
+    /* Classic AVR lacks lpm r0, Z+; adiw r30, 1 overwrites SREG C, so preload
+       all 4 PROGMEM bytes into caller-saved registers before the add/adc chain. */
+    __asm__ volatile (
+        "lpm  \n\t" "mov  r19, r0 \n\t" "adiw r30, 1 \n\t"
+        "lpm  \n\t" "mov  r20, r0 \n\t" "adiw r30, 1 \n\t"
+        "lpm  \n\t" "mov  r21, r0 \n\t" "adiw r30, 1 \n\t"
+        "lpm  \n\t"
+        "ld   r18, X \n\t" "add  r18, r19 \n\t" "st   X+, r18 \n\t"
+        "ld   r18, X \n\t" "adc  r18, r20 \n\t" "st   X+, r18 \n\t"
+        "ld   r18, X \n\t" "adc  r18, r21 \n\t" "st   X+, r18 \n\t"
+        "ld   r18, X \n\t" "adc  r18, r0  \n\t" "st   X+, r18 \n\t"
+        : "+x" (x), "+z" (z)
+        :
+        : "r0", "r18", "r19", "r20", "r21", "cc", "memory"
+    );
+#endif
 }
 
 /* out = S1(e) = ROTR(6) ^ ROTR(11) ^ ROTR(25) */
@@ -103,7 +115,7 @@ uECC_CT_NOINLINE static void avr_sha256_S1(uint8_t out[4], const uint8_t e[4]) {
         AVR_XOR4_X
         : "+x" (x), "+z" (z)
         :
-        : "r18", "r19", "r20", "r21", "cc", "memory"
+        : "r0", "r18", "r19", "r20", "r21", "cc", "memory"
     );
 }
 
@@ -125,7 +137,7 @@ uECC_CT_NOINLINE static void avr_sha256_S0(uint8_t out[4], const uint8_t a[4]) {
         AVR_XOR4_X
         : "+x" (x), "+z" (z)
         :
-        : "r18", "r19", "r20", "r21", "cc", "memory"
+        : "r0", "r18", "r19", "r20", "r21", "cc", "memory"
     );
 }
 
@@ -147,7 +159,7 @@ uECC_CT_NOINLINE static void avr_sha256_s0(uint8_t out[4], const uint8_t w[4]) {
         AVR_XOR4_X
         : "+x" (x), "+z" (z)
         :
-        : "r18", "r19", "r20", "r21", "cc", "memory"
+        : "r0", "r18", "r19", "r20", "r21", "cc", "memory"
     );
 }
 
@@ -171,7 +183,7 @@ uECC_CT_NOINLINE static void avr_sha256_s1(uint8_t out[4], const uint8_t w[4]) {
         AVR_XOR4_X
         : "+x" (x), "+z" (z)
         :
-        : "r18", "r19", "r20", "r21", "cc", "memory"
+        : "r0", "r18", "r19", "r20", "r21", "cc", "memory"
     );
 }
 
@@ -325,26 +337,52 @@ uECC_CT_NOINLINE static void avr_sha512_add64(uint8_t dst[8], const uint8_t src[
         "ld   r18, X \n\t" "ld   r0, Z+ \n\t" "adc  r18, r0 \n\t" "st   X+, r18 \n\t"
         : "+x" (x), "+z" (z)
         :
-        : "r18", "cc", "memory"
+        : "r0", "r18", "cc", "memory"
     );
 }
 
 uECC_CT_NOINLINE static void avr_sha512_add64_pgm(uint8_t dst[8], const uint8_t *kp) {
     uint8_t *x = dst;
     const uint8_t *z = kp;
+#if defined(__AVR_HAVE_LPMX__)
     __asm__ volatile (
-        "ld   r18, X \n\t" uECC_AVR_LPM_R0 "add  r18, r0 \n\t" "st   X+, r18 \n\t"
-        "ld   r18, X \n\t" uECC_AVR_LPM_R0 "adc  r18, r0 \n\t" "st   X+, r18 \n\t"
-        "ld   r18, X \n\t" uECC_AVR_LPM_R0 "adc  r18, r0 \n\t" "st   X+, r18 \n\t"
-        "ld   r18, X \n\t" uECC_AVR_LPM_R0 "adc  r18, r0 \n\t" "st   X+, r18 \n\t"
-        "ld   r18, X \n\t" uECC_AVR_LPM_R0 "adc  r18, r0 \n\t" "st   X+, r18 \n\t"
-        "ld   r18, X \n\t" uECC_AVR_LPM_R0 "adc  r18, r0 \n\t" "st   X+, r18 \n\t"
-        "ld   r18, X \n\t" uECC_AVR_LPM_R0 "adc  r18, r0 \n\t" "st   X+, r18 \n\t"
-        "ld   r18, X \n\t" uECC_AVR_LPM_R0 "adc  r18, r0 \n\t" "st   X+, r18 \n\t"
+        "ld   r18, X \n\t" "lpm  r0, Z+ \n\t" "add  r18, r0 \n\t" "st   X+, r18 \n\t"
+        "ld   r18, X \n\t" "lpm  r0, Z+ \n\t" "adc  r18, r0 \n\t" "st   X+, r18 \n\t"
+        "ld   r18, X \n\t" "lpm  r0, Z+ \n\t" "adc  r18, r0 \n\t" "st   X+, r18 \n\t"
+        "ld   r18, X \n\t" "lpm  r0, Z+ \n\t" "adc  r18, r0 \n\t" "st   X+, r18 \n\t"
+        "ld   r18, X \n\t" "lpm  r0, Z+ \n\t" "adc  r18, r0 \n\t" "st   X+, r18 \n\t"
+        "ld   r18, X \n\t" "lpm  r0, Z+ \n\t" "adc  r18, r0 \n\t" "st   X+, r18 \n\t"
+        "ld   r18, X \n\t" "lpm  r0, Z+ \n\t" "adc  r18, r0 \n\t" "st   X+, r18 \n\t"
+        "ld   r18, X \n\t" "lpm  r0, Z+ \n\t" "adc  r18, r0 \n\t" "st   X+, r18 \n\t"
         : "+x" (x), "+z" (z)
         :
-        : "r18", "cc", "memory"
+        : "r0", "r18", "cc", "memory"
     );
+#else
+    /* Classic AVR lacks lpm r0, Z+; adiw r30, 1 overwrites SREG C, so preload
+       all 8 PROGMEM bytes into caller-saved registers before the add/adc chain. */
+    __asm__ volatile (
+        "lpm  \n\t" "mov  r19, r0 \n\t" "adiw r30, 1 \n\t"
+        "lpm  \n\t" "mov  r20, r0 \n\t" "adiw r30, 1 \n\t"
+        "lpm  \n\t" "mov  r21, r0 \n\t" "adiw r30, 1 \n\t"
+        "lpm  \n\t" "mov  r22, r0 \n\t" "adiw r30, 1 \n\t"
+        "lpm  \n\t" "mov  r23, r0 \n\t" "adiw r30, 1 \n\t"
+        "lpm  \n\t" "mov  r24, r0 \n\t" "adiw r30, 1 \n\t"
+        "lpm  \n\t" "mov  r25, r0 \n\t" "adiw r30, 1 \n\t"
+        "lpm  \n\t"
+        "ld   r18, X \n\t" "add  r18, r19 \n\t" "st   X+, r18 \n\t"
+        "ld   r18, X \n\t" "adc  r18, r20 \n\t" "st   X+, r18 \n\t"
+        "ld   r18, X \n\t" "adc  r18, r21 \n\t" "st   X+, r18 \n\t"
+        "ld   r18, X \n\t" "adc  r18, r22 \n\t" "st   X+, r18 \n\t"
+        "ld   r18, X \n\t" "adc  r18, r23 \n\t" "st   X+, r18 \n\t"
+        "ld   r18, X \n\t" "adc  r18, r24 \n\t" "st   X+, r18 \n\t"
+        "ld   r18, X \n\t" "adc  r18, r25 \n\t" "st   X+, r18 \n\t"
+        "ld   r18, X \n\t" "adc  r18, r0  \n\t" "st   X+, r18 \n\t"
+        : "+x" (x), "+z" (z)
+        :
+        : "r0", "r18", "r19", "r20", "r21", "r22", "r23", "r24", "r25", "cc", "memory"
+    );
+#endif
 }
 
 /* out = s0(w) = ROTR(1) ^ ROTR(8) ^ SHR(7) */
@@ -367,7 +405,7 @@ uECC_CT_NOINLINE static void avr_sha512_s0(uint8_t out[8], const uint8_t w[8]) {
         AVR_XOR8_X
         : "+x" (x), "+z" (z)
         :
-        : "r18", "r19", "r20", "r21", "r22", "r23", "r24", "r25", "cc", "memory"
+        : "r0", "r18", "r19", "r20", "r21", "r22", "r23", "r24", "r25", "cc", "memory"
     );
 }
 
@@ -396,7 +434,7 @@ uECC_CT_NOINLINE static void avr_sha512_s1(uint8_t out[8], const uint8_t w[8]) {
         AVR_XOR8_X
         : "+x" (x), "+z" (z)
         :
-        : "r18", "r19", "r20", "r21", "r22", "r23", "r24", "r25", "cc", "memory"
+        : "r0", "r18", "r19", "r20", "r21", "r22", "r23", "r24", "r25", "cc", "memory"
     );
 }
 
@@ -418,7 +456,7 @@ uECC_CT_NOINLINE static void avr_sha512_S1(uint8_t out[8], const uint8_t e[8]) {
         AVR_XOR8_X
         : "+x" (x), "+z" (z)
         :
-        : "r18", "r19", "r20", "r21", "r22", "r23", "r24", "r25", "cc", "memory"
+        : "r0", "r18", "r19", "r20", "r21", "r22", "r23", "r24", "r25", "cc", "memory"
     );
 }
 
@@ -440,7 +478,7 @@ uECC_CT_NOINLINE static void avr_sha512_S0(uint8_t out[8], const uint8_t a[8]) {
         AVR_XOR8_X
         : "+x" (x), "+z" (z)
         :
-        : "r18", "r19", "r20", "r21", "r22", "r23", "r24", "r25", "cc", "memory"
+        : "r0", "r18", "r19", "r20", "r21", "r22", "r23", "r24", "r25", "cc", "memory"
     );
 }
 

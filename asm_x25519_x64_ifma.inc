@@ -371,7 +371,13 @@ uECC_INLINE void x64_ifma_wipe_ymm_and_vzeroupper(void) {
           "memory"
     );
 #else
-    __asm__ volatile ("vzeroupper" : : : "memory");
+    __asm__ volatile (
+        "vzeroupper"
+        : :
+        : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7",
+          "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15",
+          "memory"
+    );
 #endif
 }
 #endif /* uECC_USE_X64_FRONTIER_OPT */

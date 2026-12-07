@@ -2104,7 +2104,7 @@ static void ct_select_comb_point(uECC_word_t *out,
             ".syntax unified \n\t"
             uECC_T1_SC_ALL
             RESUME_SYNTAX
-            : [a0] "+l" (a0), [a1] "+l" (a1), [mk] "=&l" (mk), [p] "+l" (p)
+            : [a0] "+&l" (a0), [a1] "+&l" (a1), [mk] "=&l" (mk), [p] "+&l" (p)
             : [st] "r" (st), [mp] "l" (masks)
             : "r4", "r5", "cc", "memory"
         );

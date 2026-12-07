@@ -563,7 +563,7 @@ uECC_CT_NOINLINE static void thumb1_sha256_compress(uint32_t state[8],
                 "bics  %[ch2], %[e] \n\t"
                 "eors  %[ch1], %[ch2] \n\t"
                 RESUME_SYNTAX
-                : [ch1] "+l" (ch1), [ch2] "+l" (ch2)
+                : [ch1] "+&l" (ch1), [ch2] "+l" (ch2)
                 : [e] "l" (e)
                 : "cc"
             );
@@ -627,7 +627,7 @@ static __inline__ __attribute__((always_inline)) uint64_t thumb1_ch64(uint64_t e
         "ands  %[f0], %[e0] \n\t"  "bics  %[g0], %[e0] \n\t"  "eors  %[f0], %[g0] \n\t"
         "ands  %[f1], %[e1] \n\t"  "bics  %[g1], %[e1] \n\t"  "eors  %[f1], %[g1] \n\t"
         RESUME_SYNTAX
-        : [f0] "+l" (f0), [g0] "+l" (g0), [f1] "+l" (f1), [g1] "+l" (g1)
+        : [f0] "+&l" (f0), [g0] "+&l" (g0), [f1] "+&l" (f1), [g1] "+l" (g1)
         : [e0] "l" (e0), [e1] "l" (e1)
         : "cc"
     );

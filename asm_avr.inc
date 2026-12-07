@@ -606,7 +606,7 @@ uECC_VLI_MAYBE_UNUSED uECC_VLI_API uECC_word_t uECC_vli_add(uECC_word_t *result,
         "mov %[clb], __zero_reg__ \n\t"
         "adc %[clb], %[clb] \n\t" /* Store carry bit. */
 
-        : "+z" (result), "+x" (left), "+r" (y_ptr),
+        : "+&z" (result), "+&x" (left), "+&r" (y_ptr),
           [clb] "=&r" (carry), [rb] "=&r" (right_byte)
     #if (uECC_MAX_WORDS == uECC_MIN_WORDS) || \
         ((uECC_MIN_WORDS == 20) && ((uECC_MAX_WORDS == 21) || (uECC_MAX_WORDS == 32)))
@@ -725,7 +725,7 @@ uECC_VLI_MAYBE_UNUSED uECC_VLI_API uECC_word_t uECC_vli_sub(uECC_word_t *result,
         "mov %[clb], __zero_reg__ \n\t"
         "adc %[clb], %[clb] \n\t" /* Store carry bit. */
 
-        : "+z" (result), "+x" (left), "+r" (y_ptr),
+        : "+&z" (result), "+&x" (left), "+&r" (y_ptr),
           [clb] "=&r" (carry), [rb] "=&r" (right_byte)
     #if (uECC_MAX_WORDS == uECC_MIN_WORDS) || \
         ((uECC_MIN_WORDS == 20) && ((uECC_MAX_WORDS == 21) || (uECC_MAX_WORDS == 32)))
@@ -967,7 +967,7 @@ uECC_VLI_API void uECC_vli_modAdd(uECC_word_t *result,
         "or %[mask], %[cmask] \n\t"       /* 0xFF if subtract mod, 0x00 otherwise */
         "movw r28, %[mod] \n\t"           /* Y = &mod[0]; Z is still &result[0] */
         AVR_MOD_CHAIN(AVR_MOD_CT_SUB_FIRST, AVR_MOD_CT_SBC_BYTE, "p3")
-        : "+z" (result), "+x" (left), "+r" (y_ptr),
+        : "+&z" (result), "+&x" (left), "+&r" (y_ptr),
           [a] "=&r" (a), [b] "=&r" (b), [mask] "=&r" (mask), [cmask] "=&r" (cmask)
         : [mod] "r" (mod), [num] "r" ((uint8_t)num_words)
 #ifdef AVR_MOD_NEEDS_EXTRA
@@ -1008,7 +1008,7 @@ uECC_VLI_API void uECC_vli_modSub(uECC_word_t *result,
         "sbc r31, __zero_reg__ \n\t"      /* Z = &result[0] */
         "movw r28, %[mod] \n\t"           /* Y = &mod[0] */
         AVR_MOD_CHAIN(AVR_MOD_CT_ADD_FIRST, AVR_MOD_CT_ADC_BYTE, "p2")
-        : "+z" (result), "+x" (left), "+r" (y_ptr),
+        : "+&z" (result), "+&x" (left), "+&r" (y_ptr),
           [a] "=&r" (a), [b] "=&r" (b), [mask] "=&r" (mask)
         : [mod] "r" (mod), [num] "r" ((uint8_t)num_words)
 #ifdef AVR_MOD_NEEDS_EXTRA
@@ -1144,7 +1144,7 @@ uECC_VLI_API void uECC_vli_modAdd(uECC_word_t *result,
         "movw r28, %[mod] \n\t"           /* Y = &mod[0] */
         AVR_MOD_CHAIN(AVR_MOD_VT_SUB_FIRST, AVR_MOD_VT_SBC_BYTE, "p2")
         "vt_done_%=: \n\t"
-        : "+z" (result), "+x" (left), "+r" (y_ptr),
+        : "+&z" (result), "+&x" (left), "+&r" (y_ptr),
           [a] "=&r" (a), [b] "=&r" (b), [cnt] "=&r" (cnt)
         : [mod] "r" (mod), [num] "r" ((uint8_t)num_words)
 #ifdef AVR_MOD_NEEDS_EXTRA
@@ -1187,7 +1187,7 @@ uECC_VLI_API void uECC_vli_modSub(uECC_word_t *result,
         "movw r28, %[mod] \n\t"           /* Y = &mod[0] */
         AVR_MOD_CHAIN(AVR_MOD_VT_ADD_FIRST, AVR_MOD_VT_ADC_BYTE, "p2")
         "vt_done_%=: \n\t"
-        : "+z" (result), "+x" (left), "+r" (y_ptr),
+        : "+&z" (result), "+&x" (left), "+&r" (y_ptr),
           [a] "=&r" (a), [b] "=&r" (b)
         : [mod] "r" (mod), [num] "r" ((uint8_t)num_words)
 #ifdef AVR_MOD_NEEDS_EXTRA
@@ -1894,8 +1894,8 @@ uECC_VLI_API void uECC_vli_square(
         "st z+, %[r0] \n\t"  /* Store last result byte. */
         "eor r1, r1 \n\t" /* fix r1 to be 0 again */
 
-        : [result] "+r" (result),
-          [r0] "+r" (r0), [r1] "+r" (r1), [r2] "+r" (r2), [zero] "+r" (zero),
+        : [result] "+&r" (result),
+          [r0] "+&r" (r0), [r1] "+&r" (r1), [r2] "+&r" (r2), [zero] "+r" (zero),
           [k] "=&a" (k)
         : [orig] "r" (left), [max] "r" ((uint8_t)(2 * num_words)),
           [num] "r" (num_words)
@@ -1978,7 +1978,7 @@ static void ct_select_comb_point(uECC_word_t *out,
         "ld %[t], Z+ \n\t" "and %[t], %[mask] \n\t" "ld r0, X \n\t" "eor r0, %[mask] \n\t" "adc r0, %[t] \n\t" "st X+, r0 \n\t"
         "dec %[cnt] \n\t"
         "brne 3b \n\t"
-        : "+x" (out), "+z" (tbl), [neg] "+r" (neg),
+        : "+&x" (out), "+&z" (tbl), [neg] "+r" (neg),
           [m] "=&d" (m), [mask] "=&r" (mask), [t] "=&r" (t), [cnt] "=&r" (cnt)
         : [nw] "r" (nw), [stride] "r" (stride), [idx] "r" (idx), [pp] "r" (pp)
         : "r0", "r18", "r19", "r20", "r21", "r22", "r23", "r24", "r25", "cc", "memory"
@@ -2171,7 +2171,7 @@ static void uECC_vli_mont_redc(uECC_word_t *result,
         "clr  __zero_reg__ \n\t"
         : "+z" (ap)
         :
-        : "r2", "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10", "r11", "r12",
+        : "r0", "r2", "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10", "r11", "r12",
           "r13", "r14", "r15", "r16", "r17", "r18", "r19", "r20", "r21", "r22",
           "r23", "r24", "r25", "r26", "r27", "cc", "memory"
     );

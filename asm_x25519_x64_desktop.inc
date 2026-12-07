@@ -489,7 +489,8 @@ uECC_INLINE void x64_ifma_niels8_vec_cneg(x64_u64x8 C[5],
         : [c0] "=v"(c0), [c1] "=v"(c1), [c2] "=v"(c2), [c3] "=v"(c3), [c4] "=v"(c4)
         : [ypa] "v"(ypa), [yma] "v"(yma), [d2a] "v"(d2a),
           [ypb] "v"(ypb), [ymb] "v"(ymb), [d2b] "v"(d2b),
-          [k] "r"(consts), [km] "r"(km), [c44] "r"(c44)
+          [k] "r"(consts), [km] "r"(km), [c44] "r"(c44),
+          "m"(*(const uint64_t (*)[48])consts)
         : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5",
           "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "k1", "k2"
     );
@@ -534,7 +535,8 @@ uECC_INLINE void x64_ifma_niels4_vec(x64_u64x4 C[5],
         "vpsrlq      $12, %%ymm3, %%ymm4\n\t"
         "vpandq      %%ymm8, %%ymm4, %[c4]\n\t"
         : [c0] "=&v"(c0), [c1] "=&v"(c1), [c2] "=&v"(c2), [c3] "=&v"(c3), [c4] "=&v"(c4)
-        : [yp] "v"(yp), [ym] "v"(ym), [d2] "v"(d2), [k] "r"(consts4)
+        : [yp] "v"(yp), [ym] "v"(ym), [d2] "v"(d2), [k] "r"(consts4),
+          "m"(*(const uint64_t (*)[8])consts4)
         : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8"
     );
     C[0] = c0; C[1] = c1; C[2] = c2; C[3] = c3; C[4] = c4;
@@ -571,7 +573,13 @@ uECC_INLINE void x64_ed25519_wipe_zmm_and_vzeroupper(void) {
           "memory"
     );
 #else
-    __asm__ volatile ("vzeroupper" : : : "memory");
+    __asm__ volatile (
+        "vzeroupper"
+        : :
+        : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7",
+          "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15",
+          "memory"
+    );
 #endif
 }
 #endif /* uECC_USE_X64_FRONTIER_OPT */
@@ -663,7 +671,7 @@ static void x64_ed25519_scalarmult_base_desktop_ifma(uint64_t X_out[4],
         uint64_t lx[5], ly[5], lz[5];
         for (i = 0; i < 5; ++i) {
             uint64_t lanes[4] __attribute__((aligned(32)));
-            __asm__ ("vmovdqa %[s], 0(%[p])" : : [s] "v"(PA[i]), [p] "r"(lanes) : "memory");
+            __asm__ ("vmovdqa64 %[s], 0(%[p])" : : [s] "v"(PA[i]), [p] "r"(lanes) : "memory");
             lx[i] = lanes[0];
             ly[i] = lanes[1];
             lz[i] = lanes[2];
@@ -812,7 +820,7 @@ static void x64_ed25519_add_base_desktop_ifma_vt(uint64_t X[4],
 
     for (i = 0; i < 5; ++i) {
         uint64_t lanes[4] __attribute__((aligned(32)));
-        __asm__ ("vmovdqa %[s], 0(%[p])" : : [s] "v"(Pin[i]), [p] "r"(lanes) : "memory");
+        __asm__ ("vmovdqa64 %[s], 0(%[p])" : : [s] "v"(Pin[i]), [p] "r"(lanes) : "memory");
         lx[i] = lanes[0];
         ly[i] = lanes[1];
         lz[i] = lanes[2];
@@ -821,7 +829,13 @@ static void x64_ed25519_add_base_desktop_ifma_vt(uint64_t X[4],
     x64_ifma_51_to_fe(Y, ly);
     x64_ifma_51_to_fe(Z, lz);
 #if uECC_USE_X64_FRONTIER_OPT
-    __asm__ volatile ("vzeroupper" : : : "memory");
+    __asm__ volatile (
+        "vzeroupper"
+        : :
+        : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7",
+          "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15",
+          "memory"
+    );
 #endif
 }
 #endif /* uECC_SUPPORTS_ed25519 && uECC_ED25519_HALFSIZE_VERIFY */

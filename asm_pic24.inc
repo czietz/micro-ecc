@@ -8,7 +8,7 @@
 
    Calling convention (XC16/XC-DSC): arguments in W0-W7, return value in W0, W0-W7 caller-saved,
    W8-W13 callee-saved (the compiler saves the ones listed as clobbers), W14 frame pointer, W15 stack
-   pointer. W14 is not used here.
+   pointer. W14 is not used here (SafeGCD in asm_pic24_safegcd.inc saves/restores it via push/pop).
 
    Loops are closed with CPSEQ (compare and skip, no status change) where the carry must survive
    the loop control, otherwise with DEC + BRA NZ. All loop counts and branches depend only on
@@ -175,7 +175,7 @@ uECC_VLI_MAYBE_UNUSED uECC_VLI_API void uECC_vli_rshift1(uECC_word_t *vli, wordc
         "9: \n\t"
         : "+r" (w0), "+r" (w1)
         :
-        : "cc", "memory"
+        : "RCOUNT", "cc", "memory"
     );
     }
 }
@@ -715,7 +715,7 @@ static void ct_select_comb_point(uECC_word_t *out,
         __asm__ volatile (
             uECC_PIC24_SC_ALL
             : [a0] "=&r" (a0), [a1] "=&r" (a1), [a2] "=&r" (a2), [a3] "=&r" (a3),
-              [mk] "=&r" (mk), [t] "=&r" (t), [p] "+r" (p), [mp] "+r" (mp)
+              [mk] "=&r" (mk), [t] "=&r" (t), [p] "+&r" (p), [mp] "+&r" (mp)
             : [st] "r" (st)
             : "cc", "memory"
         );
